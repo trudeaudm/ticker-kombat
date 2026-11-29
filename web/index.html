@@ -98,7 +98,8 @@ main{padding-block:16px 40px}
     <div class="ov" id="sel">
       <div class="card">
         <h2>Tonight's fight card</h2>
-        <p>Pick a bout, back a fighter, set your stake. Whoever outperforms on each tick lands the hit. Open a 2% lead and it's a knockout.</p>
+        <p>Pick a bout, back a fighter, set your stake. Whoever outperforms on each tick lands the hit. Open a big enough lead and it's a knockout.</p>
+        <p class="mono" style="color:var(--y)" id="feedtag">CHECKING PRICE FEED…</p>
         <div class="bouts" id="bouts"></div>
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
@@ -115,10 +116,10 @@ main{padding-block:16px 40px}
       <ol>
         <li>Each fighter is a Coinbase tokenized stock on Base, priced by Chainlink.</li>
         <li>Every tick, whichever stock outperforms the other throws a hit. Bigger moves hit harder, and jumps fire the fighter's special.</li>
-        <li>Health tracks the running return gap. A rally heals. A 2% lead is a KO, otherwise the better return wins at the bell.</li>
+        <li>Health tracks the running return gap. A rally heals. Open the KO lead (0.2% live, 1% in replay) and it's over, otherwise the better return wins at the bell.</li>
         <li>Winners split the pool and get paid in the winning stock's token.</li>
       </ol>
-      <p class="note">This demo uses simulated ticks from reference prices. Live bouts read Chainlink feeds during market hours.</p>
+      <p class="note">Prices: during US market hours, fights stream live Pyth prices. When the market is closed, they replay a real stretch of the last session, one minute per tick. The onchain arena settles on Chainlink feeds. If no feed is reachable, ticks are simulated and labelled.</p>
     </section>
     <section class="panel">
       <h3>Your corner</h3>
@@ -144,16 +145,54 @@ main{padding-block:16px 40px}
 const $=s=>document.querySelector(s);
 const F={
  NVDA:{n:'NVIDIA',nick:'The Chip Golem',c:'#76d100',d:'#2f6b00',p:182.4,mv:'GPU OVERCLOCK',acc:'pins',addr:'0xb20000000000000000000078ee7ce2fE4908108C'},
- TSLA:{n:'Tesla',nick:'Ludicrous Mode',c:'#ff2a3d',d:'#7a0010',p:409.7,mv:'LUDICROUS DASH',acc:'bolt',addr:'0xb2000000000000000000001e800a7f5189430cD0'},
+ TSLA:{n:'Tesla',nick:'Ludicrous Mode',c:'#ff2a3d',d:'#7a0010',p:398.78,mv:'LUDICROUS DASH',acc:'bolt',addr:'0xb2000000000000000000001e800a7f5189430cD0'},
  AAPL:{n:'Apple',nick:'The Walled Garden',c:'#d9e1ee',d:'#6b7891',p:231.2,mv:'ONE MORE THING',acc:'leaf',addr:'0xb200000000000000000000C2e324d24d7eEcd1fb'},
  MSFT:{n:'Microsoft',nick:'Blue Screen',c:'#19b6ff',d:'#005a8c',p:506.1,mv:'BLUE SCREEN SLAM',acc:'pane',addr:'0xB200000000000000000000Ab99cFa739E253872B'},
  META:{n:'Meta',nick:'The Pivot',c:'#9b7bff',d:'#3d1f9e',p:718.5,mv:'PIVOT KICK',acc:'loop',addr:'0xb2000000000000000000008bC8786B856E61707C'},
- GOOGL:{n:'Alphabet',nick:'Page Rank',c:'#ffc414',d:'#8a5a00',p:251.9,mv:'PAGE RANK PUNCH',acc:'dots',addr:'0xb2000000000000000000002D0BA3164cc74f58B7'},
+ GOOGL:{n:'Alphabet',nick:'Page Rank',c:'#ffc414',d:'#8a5a00',p:276.03,mv:'PAGE RANK PUNCH',acc:'dots',addr:'0xb2000000000000000000002D0BA3164cc74f58B7'},
  AMZN:{n:'Amazon',nick:'Same-Day',c:'#ff9a1f',d:'#7a3d00',p:224.8,mv:'SAME-DAY UPPERCUT',acc:'smile',addr:'0xb200000000000000000000d9192b6B456483C2E8'},
- MSTR:{n:'Strategy',nick:'The Treasury',c:'#ff6a2b',d:'#7a2100',p:331.6,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
+ MSTR:{n:'Strategy',nick:'The Treasury',c:'#ff6a2b',d:'#7a2100',p:81.54,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
 };
 const BOUTS=[['NVDA','TSLA'],['AAPL','MSFT'],['META','GOOGL'],['MSTR','AMZN']];
-const KO=0.02,TICK=420,LEN=60000;
+const TICK=420,LEN=60000;
+/* ---------- price sources: Pyth live stream, Pyth 1-min replay, or simulated ---------- */
+const PYTH={NVDA:'b1073854ed24cbc755dc527418f52b7d271f6cc967bbf8d8129112b18860a593',TSLA:'16dad506d7db8da01c87581c87ca897a012a153557d4d578c3b9c9e1bc0632f1',AAPL:'49f6b65cb1de6b10eaf75e7c03ca029c306d0357e91b5311b175084a5ad55688',MSFT:'d0ca23c1cc005e004ccf1db5bf76aeb6a49218f43dac3d4b275e92de12ded4d1',META:'78a3e3b8e676a8f73c439f5d749737034b139bbbe899ba5775216fba596607fe',GOOGL:'5a48c03e9b9cb337801073ed9d166817473697efff0d138874e0f6a33d6d5aa6',AMZN:'b5d0e0fa58a1f8b81498ae670ce93c872d14434b72c364885d4fa1b257cbb07a',MSTR:'e1e80251e5f5184f2195008382538e847fafc36f751896889dd3d1b1f6111f09'};
+const HERMES='https://hermes.pyth.network',BENCH='https://benchmarks.pyth.network';
+const fetchT=(u,ms=5000)=>{const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(u,{signal:c.signal}).finally(()=>clearTimeout(t))};
+const pxOf=q=>Number(q.price.price)*10**q.price.expo;
+async function latest(A,B){
+ const r=await fetchT(`${HERMES}/v2/updates/price/latest?${[A,B].map(t=>'ids[]='+PYTH[t]).join('&')}&parsed=true`,4000);
+ if(!r.ok)throw 0;const j=await r.json(),m={};
+ for(const q of j.parsed)m[q.id.replace(/^0x/,'')]={p:pxOf(q),t:q.price.publish_time};
+ return [m[PYTH[A]],m[PYTH[B]]];
+}
+function liveSource(A,B,l){
+ const cur={[PYTH[A]]:l[0].p,[PYTH[B]]:l[1].p};let es=null;
+ try{es=new EventSource(`${HERMES}/v2/updates/price/stream?${[A,B].map(t=>'ids[]='+PYTH[t]).join('&')}&parsed=true`);
+  es.onmessage=e=>{try{for(const q of JSON.parse(e.data).parsed)cur[q.id.replace(/^0x/,'')]=pxOf(q)}catch(_){}}}catch(e){}
+ return{mode:'live',label:'LIVE · PYTH',ko:.002,len:LEN,first:[l[0].p,l[1].p],next:()=>[cur[PYTH[A]],cur[PYTH[B]]],close:()=>es&&es.close()};
+}
+async function replaySource(A,B){
+ const now=Math.floor(Date.now()/1000),N=Math.floor(LEN/TICK);
+ const get=async t=>{const r=await fetchT(`${BENCH}/v1/shims/tradingview/history?symbol=${encodeURIComponent('Equity.US.'+t+'/USD')}&resolution=1&from=${now-7*86400}&to=${now}`,6000);const j=await r.json();if(j.s!=='ok'||!j.t?.length)throw 0;return new Map(j.t.map((x,i)=>[x,j.c[i]]))};
+ const [ma,mb]=await Promise.all([get(A),get(B)]);
+ const ts=[...ma.keys()].filter(t=>mb.has(t)).sort((x,y)=>x-y);
+ const segs=[];let s0=0;for(let i=1;i<=ts.length;i++)if(i===ts.length||ts[i]-ts[i-1]>600){segs.push([s0,i]);s0=i}
+ const ok=segs.filter(([x,y])=>y-x>=N);let seg=ok.length?ok[ok.length-1-Math.floor(rnd()*Math.min(ok.length,3))]:segs.sort((p,q)=>(q[1]-q[0])-(p[1]-p[0]))[0];
+ if(!seg||seg[1]-seg[0]<30)throw 0;
+ const n=Math.min(N,seg[1]-seg[0]),o=seg[0]+Math.floor(rnd()*(seg[1]-seg[0]-n+1)),w=ts.slice(o,o+n);
+ let i=0;const day=new Date(w[0]*1000).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ return{mode:'replay',label:'REPLAY · '+day.toUpperCase()+' ET',ko:.01,len:n*TICK,first:[ma.get(w[0]),mb.get(w[0])],next:()=>{i=Math.min(n-1,i+1);return[ma.get(w[i]),mb.get(w[i])]},close:()=>{}};
+}
+function simSource(A,B){
+ const p=[F[A].p,F[B].p];
+ return{mode:'sim',label:'SIMULATED TICKS',ko:.02,len:LEN,first:[...p],next:()=>p.map((x,k)=>{let r=gauss()*.0014;if(rnd()<.02)r+=(rnd()<.5?-1:1)*(.0035+rnd()*.003);return p[k]=x*Math.exp(r)}),close:()=>{}};
+}
+async function prepFeed(A,B){
+ try{const l=await latest(A,B);if(l[0]&&l[1]&&Date.now()/1000-Math.min(l[0].t,l[1].t)<120)return liveSource(A,B,l)}catch(e){}
+ try{return await replaySource(A,B)}catch(e){}
+ return simSource(A,B);
+}
 let store={};try{store=JSON.parse(localStorage.getItem('tk')||'{}')}catch(e){}
 const save=()=>{try{localStorage.setItem('tk',JSON.stringify(store))}catch(e){}};
 const S={pts:store.pts??1000,bout:0,side:'a',stake:100,phase:'sel',wins:store.wins??0,arena:store.arena||''};
@@ -201,16 +240,16 @@ const gauss=()=>{let u=0,v=0;while(!u)u=rnd();while(!v)v=rnd();return Math.sqrt(
 
 function tick(){
  if(S.phase!=='fight')return;
- const {a,b}=G;
- for(const f of [a,b]){let r=gauss()*.0014;if(rnd()<.02)r+=(rnd()<.5?-1:1)*(.0035+rnd()*.003);f.p*=Math.exp(r)}
+ const {a,b}=G,KO=G.src.ko;
+ const nx=G.src.next();if(nx&&nx[0]>0&&nx[1]>0){a.p=nx[0];b.p=nx[1]}
  const ra=a.p/a.p0-1,rb=b.p/b.p0-1,ng=ra-rb,d=ng-G.gap;G.gap=ng;G.ticks++;G.hist.push([ra,rb]);
- if(Math.abs(d)>.00015){
+ if(Math.abs(d)>KO/130){
   const [atk,def]=d>0?[a,b]:[b,a];
   atk.punch=1;def.hit=1;atk.combo++;def.combo=0;
-  const bps=Math.abs(d)*1e4,big=bps>34;
+  const bps=Math.abs(d)*1e4,big=Math.abs(d)>KO*.17;
   const hx=def===a?-80:80;
   burst(VW/2+hx,255,atk.f.c,big?40:14);
-  G.txt.push({x:VW/2+hx*.9,y:175,s:`-${bps.toFixed(0)} BPS`,c:'#fff',t:0});
+  G.txt.push({x:VW/2+hx*.9,y:175,s:`-${bps<10?bps.toFixed(1):bps.toFixed(0)} BPS`,c:'#fff',t:0});
   if(atk.combo>=3)G.txt.push({x:VW/2-hx*.6,y:190,s:`${atk.combo} HIT COMBO`,c:'#ffd60a',t:0});
   G.shake=big?16:5;hitSnd(big);G.crowd=Math.min(1,G.crowd+.25);
   if(big){G.banner={s:atk.f.mv,c:atk.f.c,t:0};G.flash=.6}
@@ -218,7 +257,7 @@ function tick(){
  a.hp=100*(1-Math.min(1,Math.max(0,-ng)/KO));b.hp=100*(1-Math.min(1,Math.max(0,ng)/KO));
  for(const f of [a,b])if(f.hp>f.ghost)f.ghost=f.hp;
  if(Math.abs(ng)>=KO)end(ng>0?'a':'b',true);
- else if(G.elapsed>=LEN)end(ng>0?'a':ng<0?'b':null,false);
+else if(G.elapsed>=G.len)end(ng>0?'a':ng<0?'b':null,false);
 }
 function burst(x,y,c,n){for(let i=0;i<n;i++){const an=rnd()*Math.PI*2,sp=2+rnd()*8;G.fx.push({x,y,vx:Math.cos(an)*sp,vy:Math.sin(an)*sp-2,l:1,c:rnd()<.4?'#fff':c,r:2+rnd()*4})}}
 
@@ -228,15 +267,16 @@ function start(){
  if($('#onchain').checked){chainBack();}
  S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);
  resetScene();S.phase='intro';G.t0=performance.now();
+ const [A,B]=BOUTS[S.bout],srcP=prepFeed(A,B),t0=G.t0;
  $('#sel').hidden=true;$('#hud').hidden=false;
  [0,700,1400].forEach((t,i)=>setTimeout(()=>snd(440,.15,'square',.12),t));
- setTimeout(()=>{snd(880,.4,'square',.15);S.phase='fight';G.start=performance.now()},2100);
+ setTimeout(async()=>{G.src=await srcP;if(G.t0!==t0)return;G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;snd(880,.4,'square',.15);S.phase='fight';G.start=performance.now()},2100);
 }
 $('#go').onclick=start;
 $('#cheer').onclick=()=>{G.crowd=1;for(let i=0;i<20;i++)G.fx.push({x:rnd()*VW,y:VH-30,vx:(rnd()-.5)*3,vy:-6-rnd()*6,l:1,c:['#ffd60a','#fff','#00e58f','#ff3b5c'][i%4],r:3+rnd()*3,conf:1});snd(660+rnd()*300,.08,'triangle',.08)};
 
 function end(w,ko){
- S.phase='ko';G.over={w,ko,t:0};G.slow=ko?.25:1;
+ S.phase='ko';G.over={w,ko,t:0};G.src?.close();G.slow=ko?.25:1;
  const L=w?G[w==='a'?'b':'a']:null;if(L&&ko)L.ko=.001;
  snd(ko?70:220,1.2,'sawtooth',.25,-40);
  setTimeout(()=>result(w,ko),ko?2600:1600);
@@ -254,6 +294,7 @@ function result(w,ko){
  const sh=W_?(W_.p/W_.p0*100-100):0;
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
   <div class="big">${W_?(ko?'K.O.':'DECISION'):'DRAW'}</div>
+  <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   <div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS${w===S.side?` · SETTLED IN ${W_.t}c`:''}`:`-${fmt(S.stake)} PTS`}</div>
   <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
@@ -358,7 +399,8 @@ function drawHUD(t){
  }
  cx.textAlign='center';cx.fillStyle='#ffd60a';rr(VW/2-42,12,84,48,10);cx.fill();
  cx.fillStyle='#00113d';cx.font='22px "Press Start 2P"';
- const rem=Math.max(0,Math.ceil((LEN-G.elapsed)/1000));cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
+ const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
+ if(G.src){cx.font='9px "Press Start 2P"';cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText((G.src.mode==='live'?'● ':'')+G.src.label,VW/2,78)}
  cx.textAlign='left';
 }
 function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;cx.lineJoin='round';cx.lineWidth=sz/6;cx.strokeStyle='#00113d';cx.strokeText(s,VW/2,y);cx.fillStyle=c;cx.fillText(s,VW/2,y);cx.restore()}
@@ -446,6 +488,7 @@ $('#arena').value=S.arena;if(S.arena)$('#anote').textContent='Arena saved. Tick 
 $('#saveA').onclick=()=>{const v=$('#arena').value.trim();if(v&&!/^0x[0-9a-fA-F]{40}$/.test(v)){$('#anote').textContent='That is not a valid address.';return}S.arena=v;store.arena=v;save();$('#anote').textContent=v?'Arena saved. Tick the USDC box on the fight card to back onchain.':'Cleared.'};
 
 $('#pts').textContent=fmt(S.pts);renderSel();renderLB();requestAnimationFrame(frame);
+latest('NVDA','TSLA').then(l=>{$('#feedtag').textContent=Date.now()/1000-Math.min(l[0].t,l[1].t)<120?'● LIVE PRICES FROM PYTH':'MARKET CLOSED · FIGHTS REPLAY THE LAST SESSION'}).catch(()=>{$('#feedtag').textContent='PRICE FEED UNREACHABLE HERE · SIMULATED TICKS'});
 }
 </script>
 

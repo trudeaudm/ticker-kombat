@@ -22,6 +22,16 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 - **Back with USDC**: on Base Sepolia it calls `approve` and then `KombatArena.back(latestBoutId, side, amount)`.
 - **Points mode** works with no wallet, so anyone can play instantly.
 
+## Where the punches come from
+
+| When | Source | KO lead |
+|---|---|---|
+| US market open | **Live**: Pyth Hermes price stream (`Equity.US.<TICKER>/USD`, ~400ms updates) | 0.2% |
+| Market closed | **Replay**: a real stretch of the last session from Pyth Benchmarks, one minute per tick | 1% |
+| No network (e.g. sandboxed preview) | **Simulated** ticks, labelled on screen | 2% |
+
+The onchain arena settles on Chainlink tokenized-equity feeds. Chainlink updates on a 0.5% move or a 24h heartbeat, which is right for settlement but too slow to animate, so the fast Pyth stream drives the visuals.
+
 ## Deploy the site (Render, one click)
 
 1. On Render, choose **New → Blueprint** and pick this repo. `render.yaml` publishes `web/` as a static site.
@@ -42,7 +52,7 @@ To run a bout: call `bell(id)` after the start time, update the mock feeds with 
 
 ## Roadmap to the Dec 12 submission
 
-- [ ] Live mode: stream real Chainlink feed rounds into the arena instead of simulated ticks
+- [x] Live mode: real Pyth prices in market hours, real replay when closed
 - [ ] Mainnet arena with real Chainlink feeds and a keeper that rings the bell and settles
 - [ ] "Claim as stock": swap winnings into the winning tokenized stock via Aerodrome
 - [ ] Shareable KO clip and frame cards for Farcaster and Base App
