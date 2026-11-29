@@ -8,6 +8,9 @@ const path = require('path');
 const ROOT = path.join(__dirname, 'web');
 const PORT = process.env.PORT || 10000;
 const TICKERS = new Set(['NVDA', 'TSLA', 'AAPL', 'MSFT', 'META', 'GOOGL', 'AMZN', 'MSTR']);
+// Pool tiers (USD liquidity of the deepest pool): main card, wildcard (thin, swingier), or not allowed.
+const MAIN_LIQ = +process.env.MAIN_LIQ || 250000;
+const WILD_LIQ = +process.env.WILD_LIQ || 25000;
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const cache = new Map();
 
@@ -41,6 +44,61 @@ async function chart(sym, range, ttlMs) {
   return pending;
 }
 
+async function getJSON(url, ms = 8000) {
+  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw new Error(`${new URL(url).hostname} HTTP ${r.status}`);
+  return r.json();
+}
+function cached(key, ttlMs, fn) {
+  const hit = cache.get(key);
+  if (hit && hit.data !== undefined && Date.now() - hit.at < ttlMs) return Promise.resolve(hit.data);
+  if (hit && hit.pending) return hit.pending;
+  const pending = fn().then(
+    (data) => { cache.set(key, { at: Date.now(), data }); return data; },
+    (e) => { if (hit && hit.data !== undefined) { cache.set(key, hit); return hit.data; } cache.delete(key); throw e; },
+  );
+  cache.set(key, { ...(hit || {}), pending });
+  return pending;
+}
+
+// Coinbase tokenized stocks on Base, each with its deepest DEX pool (via DexScreener), tiered by liquidity.
+function roster() {
+  return cached('roster', 10 * 60 * 1000, async () => {
+    const list = await getJSON('https://api.coinbase.com/v1/tokenized-stocks');
+    const toks = (Array.isArray(list) ? list : Object.values(list).find(Array.isArray) || [])
+      .filter((t) => t && t.contract_address && t.symbol);
+    const out = [];
+    for (let i = 0; i < toks.length; i += 30) {
+      const chunk = toks.slice(i, i + 30);
+      const pairs = await getJSON('https://api.dexscreener.com/tokens/v1/base/' + chunk.map((t) => t.contract_address).join(','));
+      for (const t of chunk) {
+        const a = t.contract_address.toLowerCase();
+        const best = (pairs || [])
+          .filter((p) => p.baseToken && p.baseToken.address.toLowerCase() === a && p.priceUsd)
+          .sort((x, y) => ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0];
+        const liq = best ? (best.liquidity || {}).usd || 0 : 0;
+        out.push({
+          t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
+          pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq),
+          p: best ? +best.priceUsd : t.nav_price ? +t.nav_price : null,
+          tier: liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+        });
+      }
+    }
+    return out;
+  });
+}
+
+function pool(sym) {
+  return cached('pool' + sym, 2000, async () => {
+    const r = (await roster()).find((x) => x.t === sym);
+    if (!r || !r.pair || r.tier === 'none') throw new Error('no eligible pool');
+    const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/base/${r.pair}`, 5000);
+    const p = (j.pairs || [j.pair])[0];
+    return { sym, p: +p.priceUsd, liq: Math.round((p.liquidity || {}).usd || 0), dex: p.dexId, tier: r.tier, t: Math.floor(Date.now() / 1000) };
+  });
+}
+
 function json(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -48,8 +106,11 @@ function json(res, code, body) {
 
 async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
-  if (!TICKERS.has(sym)) return json(res, 400, { error: 'unknown ticker' });
   try {
+    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, stocks: await roster() });
+    if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
+    if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
+    if (!TICKERS.has(sym) && !(await roster().catch(() => [])).some((x) => x.t === sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/quote') {
       const c = await chart(sym, '1d', 1500);
       const m = c.meta;
