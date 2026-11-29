@@ -731,7 +731,7 @@ function cardLine(c,s){
 }
 function renderRounds(){
  if(!RC.cards.length)return;
- $('#rclock').textContent='Each pair loops: 5 minutes of wagers, then the fight, then the next 5-minute window.';
+ $('#rclock').textContent='';
  $('#rcards').innerHTML=RC.cards.map(c=>{const s=RC.st[c.i];if(!s)return '';
   const closing=s.open&&((s.round===0?s.bell:(s.fbell+120*s.round))-nowS())<=5,dis=!s.open||closing;
   const wl=(w)=>c.bo===3&&s.round>0?` <small>${w.toFixed(2)}x</small>`:'';

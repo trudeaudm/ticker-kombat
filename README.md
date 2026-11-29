@@ -26,7 +26,7 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 ## Modes
 
 - **Sprint (60s)**: a boxing ring. Every tick, the outperformer lands a punch.
-- **Marathon (full session)**: the whole last trading session, one real minute per stride, on a race course. The sky runs from sunrise to sunset as the session plays out. Leaders pull ahead. A stock's up-minute clears the candle hurdles and a down-minute trips over them. Big up-moves fire the fighter's special, and big down-moves make it stumble. When the runners are side by side, they trade punches. A big enough lead "laps" the other runner, otherwise it's decided at the closing bell.
+- **Marathon (full session)**, off for now and kept on the `marathon-mode` branch: the whole last trading session, one real minute per stride, on a race course. The sky runs from sunrise to sunset as the session plays out. Leaders pull ahead. A stock's up-minute clears the candle hurdles and a down-minute trips over them. Big up-moves fire the fighter's special, and big down-moves make it stumble. When the runners are side by side, they trade punches. A big enough lead "laps" the other runner, otherwise it's decided at the closing bell.
 
 ## Where the punches come from
 
@@ -81,21 +81,23 @@ cast send $ARENA "knockout(uint256)" 1 ...                                      
 cast send $ARENA "settle(uint256)" 1 ...                                                     # after END
 ```
 
-## Live rounds (real USDC, every minute)
+## Live fights (real USDC, 24/7)
 
-`src/KombatRounds.sol` runs one-minute up/down rounds on every fight card, 24/7:
+`src/KombatRounds.sol` runs every fight card on a loop: a **5-minute wager window**, then the fight, then the next window. A window nobody bets in just rolls on to the next 5 minutes, without touching the chain.
 
-1. **Minute e:** betting is open. Players call `back(card, e, side, amount)` with $0.10 to $10 USDC (capped per player per round).
-2. **Lock (top of the next minute):** the keeper snapshots each stock's pool price accumulator: `observe` on Uniswap v3 / Aerodrome Slipstream pools, `currentCumulativePrices` on Aerodrome v2 pools.
-3. **About 30s and 60s later:** two more snapshots. Each stock's score is its return from the first 30-second TWAP to the second. The higher score wins, and winners split the pot pro rata minus the 3% fee.
+- **Rounds:** each round lasts one minute. The keeper snapshots each stock's pool price accumulator at the bell, then about 30s and about 60s later (`observe` on Uniswap v3 / Aerodrome Slipstream pools, `currentCumulativePrices` on Aerodrome v2 pools). A stock's round score is its return from the first 30-second TWAP to the second. The higher score wins the round.
+- **Main card, best of three:** 5:00 wagers, R1, a 1:00 break with wagers open, R2, another break, then R3. First to two round wins takes the fight. A round won by the card's KO line (default 1%) is a **knockout** and ends it immediately.
+- **Wildcards:** a 5:00 window, then a single round.
+- **Fair late bets:** a stake buys shares at the odds of the moment: weight = 0.5 / P(side wins), where P comes from the round score and treats each remaining round as a coin flip. Before the fight and at 1-1 both sides are 1.0x. Backing a 1-0 leader is 0.67x, and the trailer is 2.0x. Winners split the pot pro rata to shares, minus 3%.
+- **Stakes:** $0.10 to $10 per player per fight.
 
-**Refunds:** a round refunds if nobody backed one side, on a dead heat (for example, neither pool traded), if a pool read fails, or if a snapshot lands more than 45s late. A round nobody finishes becomes refundable by itself after about 3 minutes. Rounds with no bets never touch the chain.
+**Refunds:** a fight refunds if nobody backed one side at the first bell, if it ends level, if a pool read fails, or if a snapshot lands more than 15s late. A fight nobody finishes becomes refundable by itself, and the card moves on to its next window.
 
 **Manipulation:** using TWAPs instead of spot means an attacker has to hold a pool's price for 30 seconds, not one block. Stakes are capped at $10, so that's rarely worth the cost.
 
-**Keeper:** `keeper/rounds.js` runs inside `server.js` when the Render service has `ROUNDS` and `KEEPER_PRIVATE_KEY` set. Every 4 seconds it calls `dueRounds()` and sends one `checkpoint(ids)` transaction for everything due. A minute with bets costs about 2 to 3 small transactions, so roughly $0.01 to $0.03 of gas on Base. An idle minute costs nothing. If the free Render service sleeps, nobody can place new bets either, and any round that was running refunds.
+**Keeper:** `keeper/rounds.js` runs inside `server.js` when the Render service has `ROUNDS` and `KEEPER_PRIVATE_KEY` set. Every 4 seconds it calls `dueRounds()` and sends one `checkpoint(ids)` transaction for everything due. Each round with bets costs 3 small transactions (snapshots are batched across cards), so roughly $0.01 to $0.03 of gas on Base. An idle minute costs nothing. If the free Render service sleeps, nobody can place new bets either, and any round that was running refunds.
 
-**Deploy:** `script/DeployRounds.s.sol` takes `STOCKS`, `POOLS` and `TICKS` (comma-separated, two per card), checks every pool is stock/USDC, and detects each pool's type onchain. The step-by-step is in the Cursor prompt.
+**Deploy:** `script/DeployRounds.s.sol` takes `STOCKS`, `POOLS` and `TICKS` (comma-separated, two per card) plus `BOS` (3 or 1 per card), checks every pool is stock/USDC, and detects each pool's type onchain. The step-by-step is in the Cursor prompt.
 
 ## Roadmap to the Dec 12 submission
 
