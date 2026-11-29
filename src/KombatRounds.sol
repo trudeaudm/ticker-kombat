@@ -17,25 +17,36 @@ interface IV2Pool {
     function token1() external view returns (address);
 }
 
-/// @title Ticker Kombat rounds
-/// @notice One-minute up/down fights between two tokenized stocks, 24/7, settled on their Base pools.
+/// @title Ticker Kombat fights
+/// @notice Real-USDC fights between two tokenized stocks, 24/7, settled on their Base pools.
 ///
-///   minute e        : betting is open for round (card, e). Players back side A or B with USDC.
-///   lock  T0=(e+1)*60: betting closes. The keeper snapshots each pool's price accumulator.
-///   T0 + ~30s       : second snapshot. Leg 1 = time-weighted average price over [s0, s1].
-///   T0 + ~60s       : third snapshot.  Leg 2 = time-weighted average price over [s1, s2].
+///   Every round lasts one minute. The keeper snapshots each pool's price accumulator at the bell,
+///   ~30s later and ~30s after that. A stock's round score is its return from the first 30-second
+///   TWAP to the second, so a single-block push of a pool barely moves anything. Higher score wins
+///   the round; equal scores are a drawn round.
 ///
-///   Each stock's score is its return from leg 1 to leg 2. The higher score wins. Winners split
-///   the whole pot pro rata minus the fee. Using 30-second TWAPs (not spot) means a single-block
-///   push of a pool barely moves the result.
+///   Every card loops: a 5-minute wager window, then the fight, then the next 5-minute window.
+///   A window with no bets on both sides simply rolls on to the next 5 minutes; nothing hits the chain.
 ///
-///   Refunds: nobody on one side, an exact tie (e.g. neither pool traded), a pool read failing,
-///   or a snapshot arriving more than GRACE late. Rounds nobody settles become refundable on their own.
-///   Rounds with no bets never touch the chain.
+///   Single-round cards (bo = 1, wildcards): one round decides it.
+///   Best-of-three cards (bo = 3, main card):
+///     wagers 5:00 | R1 1:00 | break 1:00 (wagers) | R2 1:00 | break 1:00 (wagers) | R3 1:00
+///   First to two round wins takes it. A round won by `ko` or more is a knockout and ends the fight.
+///
+///   Fair late bets: a stake buys shares at the odds of the moment. weight = 0.5 / P(side wins),
+///   with P from the current round score assuming each remaining round is a coin flip.
+///   Before the fight (and at 1-1) both sides are 1.0x. Backing a 1-0 leader is 0.67x, the
+///   trailer 2.0x. Winners split the pot pro rata to shares, minus the fee.
+///
+///   Refunds: nobody on one side at the first bell, a fight that ends level, a pool read failing,
+///   or a snapshot more than GRACE late. A fight nobody finishes becomes refundable on its own.
+///   Fights with no bets never touch the chain.
 contract KombatRounds {
-    uint256 public constant ROUND = 60;
     uint256 public constant LEG = 30;
-    uint256 public constant GRACE = 45;
+    uint256 public constant WINDOW = 300; // pre-fight wager window
+    uint256 public constant BREAK = 60; // between rounds
+    uint256 public constant GRACE = 15;
+    uint256 public constant W1 = 10_000; // weight 1.0x in bps
     uint256 constant ONE = 1e12; // scores are returns in units of 1e-12
 
     struct Side {
@@ -50,6 +61,10 @@ contract KombatRounds {
         bytes8 tickA;
         bytes8 tickB;
         bool live;
+        uint8 bo; // 1 or 3 rounds
+        uint64 ko; // round-score lead that is a knockout (1e-12 units), 0 = off
+        uint64 cur; // index of the card's current fight
+        uint64 bell; // first bell of the current fight, if nobody has bet yet
     }
 
     struct Snap {
@@ -60,13 +75,20 @@ contract KombatRounds {
         uint256 b1;
     }
 
-    struct Round {
-        uint128 poolA;
-        uint128 poolB;
-        uint8 stage; // snapshots taken (0..3)
+    struct Fight {
+        uint128 amtA; // USDC staked (refund basis)
+        uint128 amtB;
+        uint128 shA; // weighted shares (payout basis)
+        uint128 shB;
+        uint8 round; // rounds completed
+        uint8 stage; // snapshots taken in the current round (0..2)
+        uint8 winsA;
+        uint8 winsB;
         uint8 result; // 0 pending, 1 A wins, 2 B wins, 3 refund
-        int256 scoreA;
-        int256 scoreB;
+        bool ko;
+        uint64 bell; // first bell, fixed by the first bet
+        int256 lastA; // last round's scores
+        int256 lastB;
     }
 
     IERC20 public immutable token;
@@ -78,17 +100,20 @@ contract KombatRounds {
     bool public paused;
 
     Card[] internal cards;
-    mapping(uint256 => Round) public rounds;
+    mapping(uint256 => Fight) internal fights;
     mapping(uint256 => Snap[3]) internal snaps;
-    mapping(uint256 => mapping(address => uint256)) public stakeA;
-    mapping(uint256 => mapping(address => uint256)) public stakeB;
+    mapping(uint256 => mapping(address => uint256)) public amtA;
+    mapping(uint256 => mapping(address => uint256)) public amtB;
+    mapping(uint256 => mapping(address => uint256)) public shA;
+    mapping(uint256 => mapping(address => uint256)) public shB;
     mapping(uint256 => mapping(address => bool)) public claimed;
     uint256 public feesOwed;
 
-    event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB);
-    event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount);
-    event Snapped(uint256 indexed id, uint8 stage, uint64 t);
-    event Settled(uint256 indexed id, uint8 result, int256 scoreA, int256 scoreB);
+    event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
+    event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount, uint256 shares);
+    event Snapped(uint256 indexed id, uint8 round, uint8 stage, uint64 t);
+    event RoundDone(uint256 indexed id, uint8 round, int256 scoreA, int256 scoreB, uint8 winsA, uint8 winsB);
+    event Settled(uint256 indexed id, uint8 result, bool ko);
     event Claimed(uint256 indexed id, address indexed who, uint256 amount);
 
     error NotOwner();
@@ -111,37 +136,100 @@ contract KombatRounds {
         treasury = _treasury;
     }
 
-    // ------------------------------------------------------------------ ids
+    // ------------------------------------------------------------- schedule
 
-    function roundId(uint256 card, uint256 epoch) public pure returns (uint256) {
-        return (card << 64) | epoch;
+    function fightId(uint256 card, uint256 index) public pure returns (uint256) {
+        return (card << 64) | index;
     }
 
-    function epochNow() public view returns (uint256) {
-        return block.timestamp / ROUND;
+    /// @notice The card's current fight index and its first bell. Windows nobody bets in roll forward
+    ///         5 minutes at a time; a finished (or abandoned) fight hands over to the next index.
+    function current(uint256 card) public view returns (uint256 cur, uint256 bell) {
+        Card storage k = cards[card];
+        cur = k.cur;
+        bell = k.bell;
+        Fight storage f = fights[fightId(card, cur)];
+        if (f.amtA + f.amtB == 0) return (cur, _roll(bell));
+        if (f.result == 0 && block.timestamp > _deadline(card, f.bell)) return (cur + 1, _roll(_deadline(card, f.bell) + WINDOW));
+        return (cur, f.bell);
+    }
+
+    /// @notice When round r (0-based) of a fight starts.
+    function roundStart(uint256 id, uint256 r) public view returns (uint256) {
+        uint256 b = fights[id].bell;
+        if (b == 0) (, b) = current(id >> 64);
+        return b + (LEG * 2 + BREAK) * r;
+    }
+
+    /// @notice Wagers are open before the first bell and in each break between rounds.
+    function bettingOpen(uint256 id) public view returns (bool) {
+        uint256 c = id >> 64;
+        (uint256 cur, uint256 bell) = current(c);
+        if ((id & type(uint64).max) != cur) return false;
+        Fight storage f = fights[id];
+        if (f.result != 0 || f.stage != 0) return false;
+        if (f.round == 0) return block.timestamp < bell;
+        return f.round < cards[c].bo && block.timestamp < roundStart(id, f.round);
+    }
+
+    /// @notice Current share weights (bps, 10000 = 1.0x) for backing A and B. 0 = that side can no longer win.
+    function weights(uint256 id) public view returns (uint256 wA, uint256 wB) {
+        Fight storage f = fights[id];
+        uint256 bo = cards[id >> 64].bo;
+        if (bo != 3) return (W1, W1);
+        uint256 n = bo - f.round; // rounds left
+        uint256 total = 2 << n; // 2 * 2^n
+        uint256 pA;
+        uint256 pB;
+        for (uint256 x; x <= n; x++) {
+            uint256 ways = _choose(n, x);
+            uint256 a = f.winsA + x;
+            uint256 b = f.winsB + (n - x);
+            if (a > b) pA += 2 * ways;
+            else if (b > a) pB += 2 * ways;
+            else {
+                pA += ways;
+                pB += ways;
+            }
+        }
+        wA = pA == 0 ? 0 : _cap((W1 * total) / (2 * pA));
+        wB = pB == 0 ? 0 : _cap((W1 * total) / (2 * pB));
     }
 
     // ---------------------------------------------------------------- admin
 
-    /// @notice Add a fight card. Each pool must pair the stock with a stablecoin.
-    ///         The pool type and token order are detected onchain.
-    function addCard(address stockA, address poolA, address stockB, address poolB, bytes8 tickA, bytes8 tickB)
-        external
-        onlyOwner
-        returns (uint256 id)
-    {
+    /// @notice Add a fight card. Each pool must pair the stock with a stablecoin; type and token
+    ///         order are detected onchain. bo = 1 (single round) or 3 (best of three).
+    function addCard(
+        address stockA,
+        address poolA,
+        address stockB,
+        address poolB,
+        bytes8 tickA,
+        bytes8 tickB,
+        uint8 bo,
+        uint64 ko
+    ) external onlyOwner returns (uint256 id) {
+        if (bo != 1 && bo != 3) revert BadParams();
         Card storage c = cards.push();
         c.a = _side(stockA, poolA);
         c.b = _side(stockB, poolB);
         c.tickA = tickA;
         c.tickB = tickB;
         c.live = true;
+        c.bo = bo;
+        c.ko = ko;
+        c.bell = uint64(block.timestamp + WINDOW);
         id = cards.length - 1;
-        emit CardAdded(id, poolA, poolB, tickA, tickB);
+        emit CardAdded(id, poolA, poolB, tickA, tickB, bo, ko);
     }
 
     function setCardLive(uint256 card, bool live) external onlyOwner {
         cards[card].live = live;
+    }
+
+    function setKo(uint256 card, uint64 ko) external onlyOwner {
+        cards[card].ko = ko;
     }
 
     function setPaused(bool p) external onlyOwner {
@@ -172,31 +260,41 @@ contract KombatRounds {
 
     // -------------------------------------------------------------- players
 
-    /// @param epoch must be the current minute (block.timestamp / 60); a stake that lands late reverts.
+    /// @param index the card's current fight (`current(card)`); a stake that lands after betting closes reverts.
     /// @param side 0 backs fighter A, 1 backs fighter B
-    function back(uint256 card, uint256 epoch, uint8 side, uint256 amount) external {
+    function back(uint256 card, uint256 index, uint8 side, uint256 amount) external {
         if (paused) revert Paused();
         if (card >= cards.length || !cards[card].live || side > 1 || amount < minStake) revert BadParams();
-        if (epoch != epochNow()) revert Closed();
-        uint256 id = roundId(card, epoch);
-        if (stakeA[id][msg.sender] + stakeB[id][msg.sender] + amount > maxStake) revert OverCap();
+        uint256 id = fightId(card, index);
+        if (!bettingOpen(id)) revert Closed();
+        _sync(card);
+        if (amtA[id][msg.sender] + amtB[id][msg.sender] + amount > maxStake) revert OverCap();
+        (uint256 wA, uint256 wB) = weights(id);
+        uint256 w = side == 0 ? wA : wB;
+        if (w == 0) revert Closed();
+        uint256 sh = (amount * w) / W1;
         if (!token.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
-        Round storage r = rounds[id];
+        Fight storage f = fights[id];
+        if (f.bell == 0) f.bell = cards[card].bell;
         if (side == 0) {
-            stakeA[id][msg.sender] += amount;
-            r.poolA += uint128(amount);
+            amtA[id][msg.sender] += amount;
+            shA[id][msg.sender] += sh;
+            f.amtA += uint128(amount);
+            f.shA += uint128(sh);
         } else {
-            stakeB[id][msg.sender] += amount;
-            r.poolB += uint128(amount);
+            amtB[id][msg.sender] += amount;
+            shB[id][msg.sender] += sh;
+            f.amtB += uint128(amount);
+            f.shB += uint128(sh);
         }
-        emit Backed(id, msg.sender, side, amount);
+        emit Backed(id, msg.sender, side, amount, sh);
     }
 
     function claim(uint256 id) public {
         uint256 amt = claimable(id, msg.sender);
         if (amt == 0) revert Nothing();
         claimed[id][msg.sender] = true;
-        if (rounds[id].result == 0) _finish(id, 3, 0, 0); // abandoned round
+        if (fights[id].result == 0) _finish(id, 3, false); // abandoned fight
         if (!token.transfer(msg.sender, amt)) revert TransferFailed();
         emit Claimed(id, msg.sender, amt);
     }
@@ -207,44 +305,42 @@ contract KombatRounds {
         }
     }
 
-    /// @notice 0 pending, 1 A won, 2 B won, 3 refund. A round nobody finished becomes a refund.
+    /// @notice 0 pending, 1 A won, 2 B won, 3 refund. A fight nobody finished becomes a refund.
     function resultOf(uint256 id) public view returns (uint8) {
-        uint8 res = rounds[id].result;
-        if (res == 0 && block.timestamp > _lock(id) + 2 * LEG + 3 * GRACE) return 3;
+        uint8 res = fights[id].result;
+        Fight storage f = fights[id];
+        if (res == 0 && f.bell != 0 && block.timestamp > _deadline(id >> 64, f.bell)) return 3;
         return res;
     }
 
     function claimable(uint256 id, address who) public view returns (uint256) {
         uint8 res = resultOf(id);
         if (res == 0 || claimed[id][who]) return 0;
-        Round storage r = rounds[id];
-        if (res == 3) return stakeA[id][who] + stakeB[id][who];
-        uint256 total = uint256(r.poolA) + r.poolB;
+        Fight storage f = fights[id];
+        if (res == 3) return amtA[id][who] + amtB[id][who];
+        uint256 total = uint256(f.amtA) + f.amtB;
         uint256 net = total - (total * feeBps) / 10_000;
-        if (res == 1) return r.poolA == 0 ? 0 : (stakeA[id][who] * net) / r.poolA;
-        return r.poolB == 0 ? 0 : (stakeB[id][who] * net) / r.poolB;
+        if (res == 1) return f.shA == 0 ? 0 : (shA[id][who] * net) / f.shA;
+        return f.shB == 0 ? 0 : (shB[id][who] * net) / f.shB;
     }
 
     // --------------------------------------------------------------- keeper
 
-    /// @notice Permissionless. Advances each round that is due; skips the rest, so a batch never reverts.
+    /// @notice Permissionless. Advances each fight that is due; skips the rest, so a batch never reverts.
     function checkpoint(uint256[] calldata ids) external {
         for (uint256 i; i < ids.length; i++) {
             _checkpoint(ids[i]);
         }
     }
 
-    /// @notice Rounds that `checkpoint` would advance right now.
+    /// @notice Fights that `checkpoint` would advance right now.
     function dueRounds() external view returns (uint256[] memory out) {
-        uint256 e = epochNow();
         uint256 n = cards.length;
-        uint256[] memory tmp = new uint256[](n * 4);
+        uint256[] memory tmp = new uint256[](n);
         uint256 k;
         for (uint256 c; c < n; c++) {
-            for (uint256 d = 1; d <= 4 && d <= e; d++) {
-                uint256 id = roundId(c, e - d);
-                if (_due(id)) tmp[k++] = id;
-            }
+            uint256 id = fightId(c, cards[c].cur);
+            if (_due(id)) tmp[k++] = id;
         }
         out = new uint256[](k);
         for (uint256 i; i < k; i++) {
@@ -261,10 +357,23 @@ contract KombatRounds {
     function getCard(uint256 card)
         external
         view
-        returns (address poolA, uint8 kindA, address poolB, uint8 kindB, bytes8 tickA, bytes8 tickB, bool live)
+        returns (address poolA, address poolB, bytes8 tickA, bytes8 tickB, bool live, uint8 bo, uint64 ko)
     {
         Card storage c = cards[card];
-        return (c.a.pool, c.a.kind, c.b.pool, c.b.kind, c.tickA, c.tickB, c.live);
+        return (c.a.pool, c.b.pool, c.tickA, c.tickB, c.live, c.bo, c.ko);
+    }
+
+    function getFight(uint256 id) external view returns (Fight memory) {
+        return fights[id];
+    }
+
+    /// @notice The card's current fight: its id, first bell, whether wagers are open, and the share weights.
+    function status(uint256 card) external view returns (uint256 id, uint256 bell, bool open, uint256 wA, uint256 wB) {
+        uint256 cur;
+        (cur, bell) = current(card);
+        id = fightId(card, cur);
+        open = bettingOpen(id);
+        (wA, wB) = weights(id);
     }
 
     function getSnap(uint256 id, uint256 i) external view returns (Snap memory) {
@@ -273,49 +382,88 @@ contract KombatRounds {
 
     // ------------------------------------------------------------- internal
 
-    function _lock(uint256 id) internal pure returns (uint256) {
-        return ((id & type(uint64).max) + 1) * ROUND;
+    /// @dev Latest time a fight that started at `bell` can still be running.
+    function _deadline(uint256 card, uint256 bell) internal view returns (uint256) {
+        return bell + (LEG * 2 + BREAK) * (cards[card].bo - 1) + 2 * LEG + 3 * GRACE;
     }
 
-    function _target(uint256 id, uint8 stage) internal view returns (uint256) {
-        return stage == 0 ? _lock(id) : snaps[id][stage - 1].t + LEG;
+    /// @dev Next 5-minute boundary of an untouched window that has already passed.
+    function _roll(uint256 bell) internal view returns (uint256) {
+        if (bell > block.timestamp) return bell;
+        return bell + WINDOW * ((block.timestamp - bell) / WINDOW + 1);
+    }
+
+    /// @dev Persist the rolled window, or hand over from an abandoned fight.
+    function _sync(uint256 card) internal {
+        (uint256 cur, uint256 bell) = current(card);
+        Card storage k = cards[card];
+        k.cur = uint64(cur);
+        k.bell = uint64(bell);
+    }
+
+    function _target(uint256 id, Fight storage f) internal view returns (uint256) {
+        return f.stage == 0 ? roundStart(id, f.round) : snaps[id][f.stage - 1].t + LEG;
     }
 
     function _due(uint256 id) internal view returns (bool) {
-        Round storage r = rounds[id];
-        if (r.result != 0 || r.stage >= 3 || uint256(r.poolA) + r.poolB == 0) return false;
-        return block.timestamp >= _target(id, r.stage);
+        Fight storage f = fights[id];
+        if (f.result != 0 || uint256(f.amtA) + f.amtB == 0) return false;
+        return block.timestamp >= _target(id, f);
     }
 
     function _checkpoint(uint256 id) internal {
         if (!_due(id)) return;
-        Round storage r = rounds[id];
-        uint8 st = r.stage;
-        if (block.timestamp > _target(id, st) + GRACE) return _finish(id, 3, 0, 0); // keeper too late
-        if (st == 0 && (r.poolA == 0 || r.poolB == 0)) return _finish(id, 3, 0, 0); // one-sided
+        Fight storage f = fights[id];
+        if (block.timestamp > _target(id, f) + GRACE) return _finish(id, 3, false); // keeper too late
+        if (f.round == 0 && f.stage == 0 && (f.amtA == 0 || f.amtB == 0)) return _finish(id, 3, false); // one-sided
         Card storage c = cards[id >> 64];
         (bool okA, int256 a0, uint256 a1) = _read(c.a);
         (bool okB, int256 b0, uint256 b1) = _read(c.b);
-        if (!okA || !okB) return _finish(id, 3, 0, 0);
+        if (!okA || !okB) return _finish(id, 3, false);
+        uint8 st = f.stage;
         snaps[id][st] = Snap(uint64(block.timestamp), a0, a1, b0, b1);
-        r.stage = st + 1;
-        emit Snapped(id, st, uint64(block.timestamp));
-        if (st == 2) _settle(id, c);
+        emit Snapped(id, f.round, st, uint64(block.timestamp));
+        if (st < 2) {
+            f.stage = st + 1;
+            return;
+        }
+        f.stage = 0;
+        _roundDone(id, f, c);
     }
 
-    function _settle(uint256 id, Card storage c) internal {
+    function _roundDone(uint256 id, Fight storage f, Card storage c) internal {
         int256 sa = _score(c.a, snaps[id], true);
         int256 sb = _score(c.b, snaps[id], false);
-        _finish(id, sa > sb ? 1 : sb > sa ? 2 : 3, sa, sb);
+        f.lastA = sa;
+        f.lastB = sb;
+        f.round += 1;
+        if (sa > sb) f.winsA += 1;
+        else if (sb > sa) f.winsB += 1;
+        emit RoundDone(id, f.round, sa, sb, f.winsA, f.winsB);
+        int256 lead = sa - sb;
+        if (c.bo == 3 && c.ko > 0 && (lead >= int256(uint256(c.ko)) || -lead >= int256(uint256(c.ko)))) {
+            return _finish(id, lead > 0 ? 1 : 2, true);
+        }
+        uint256 need = c.bo / 2 + 1;
+        if (f.winsA >= need) return _finish(id, 1, false);
+        if (f.winsB >= need) return _finish(id, 2, false);
+        if (f.round >= c.bo) return _finish(id, f.winsA > f.winsB ? 1 : f.winsB > f.winsA ? 2 : 3, false);
+        // Can the trailer still win? If not (e.g. 1-0 with one round left), keep going: they can still draw it level.
     }
 
-    function _finish(uint256 id, uint8 res, int256 sa, int256 sb) internal {
-        Round storage r = rounds[id];
-        r.result = res;
-        r.scoreA = sa;
-        r.scoreB = sb;
-        if (res == 1 || res == 2) feesOwed += ((uint256(r.poolA) + r.poolB) * feeBps) / 10_000;
-        emit Settled(id, res, sa, sb);
+    function _finish(uint256 id, uint8 res, bool ko) internal {
+        Fight storage f = fights[id];
+        // A side with no shares can't be paid; treat that as a refund.
+        if ((res == 1 && f.shA == 0) || (res == 2 && f.shB == 0)) res = 3;
+        f.result = res;
+        f.ko = ko;
+        if (res == 1 || res == 2) feesOwed += ((uint256(f.amtA) + f.amtB) * feeBps) / 10_000;
+        Card storage k = cards[id >> 64];
+        if ((id & type(uint64).max) == k.cur) {
+            k.cur += 1; // next fight: a fresh 5-minute window starts now
+            k.bell = uint64(block.timestamp + WINDOW);
+        }
+        emit Settled(id, res, ko);
     }
 
     function _read(Side storage s) internal view returns (bool ok, int256 x, uint256 y) {
@@ -334,7 +482,7 @@ contract KombatRounds {
         }
     }
 
-    /// @dev Return from leg 1's TWAP to leg 2's TWAP, in units of 1e-12.
+    /// @dev Return from the round's first 30s TWAP to its second, in units of 1e-12.
     function _score(Side storage s, Snap[3] storage sn, bool isA) internal view returns (int256) {
         int256 x0 = isA ? sn[0].a0 : sn[0].b0;
         int256 x1 = isA ? sn[1].a0 : sn[1].b0;
@@ -357,10 +505,18 @@ contract KombatRounds {
         return int256((p2 * ONE) / p1) - int256(ONE);
     }
 
+    function _choose(uint256 n, uint256 k) internal pure returns (uint256) {
+        if (k == 0 || k == n) return 1;
+        if (n == 2) return 2; // k == 1
+        return 3; // n == 3, k == 1 or 2
+    }
+
+    function _cap(uint256 w) internal pure returns (uint256) {
+        return w > 4 * W1 ? 4 * W1 : w;
+    }
+
     function _side(address stock, address pool) internal view returns (Side memory s) {
         s.pool = pool;
-        address t0;
-        address t1;
         uint32[] memory ago = new uint32[](1);
         try IV3Pool(pool).observe(ago) returns (int56[] memory, uint160[] memory) {
             s.kind = 1;
@@ -371,8 +527,8 @@ contract KombatRounds {
                 revert BadPool();
             }
         }
-        t0 = IV3Pool(pool).token0();
-        t1 = IV3Pool(pool).token1();
+        address t0 = IV3Pool(pool).token0();
+        address t1 = IV3Pool(pool).token1();
         if (t0 == stock) s.inv = false;
         else if (t1 == stock) s.inv = true;
         else revert BadPool();
