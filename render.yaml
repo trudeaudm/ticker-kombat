@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: ticker-kombat
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: ./web

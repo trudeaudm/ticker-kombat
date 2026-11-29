@@ -1,0 +1,51 @@
+# Ticker Kombat
+
+**Tokenized stocks fight live on Base. Price ticks throw the punches.**
+
+Two Coinbase tokenized stocks (NVDAc vs TSLAc, AAPLc vs MSFTc …) step into the ring. Every price tick, whichever stock outperforms throws the hit, and bigger moves hit harder. A price jump fires the fighter's special move. Health tracks the running return gap, so a rally heals. A 2% lead is a knockout. Otherwise the better total return wins at the bell. Players back a fighter, and winners split the pool.
+
+Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
+
+## What's here
+
+| Path | What |
+|---|---|
+| `web/index.html` | The game. One static file, no build step. Canvas arena, points mode, wallet connect, and the Base integration. |
+| `src/KombatArena.sol` | Parimutuel arena. Players `back` a side in USDC before the bell. Anyone can ring the `bell` (snapshots the Chainlink prices), call a `knockout` once the lead reaches `koBps`, or `settle` at the end. Winners `claim` pro rata, less a 3% fee. |
+| `src/MockFeed.sol` | Testnet stand-in for a Chainlink tokenized-equity feed (8 decimals). |
+| `test/` | Foundry tests (no dependencies). CI runs them on every push. |
+| `script/Deploy.s.sol` | Deploys mock feeds and the arena to Base Sepolia, and opens a bout one hour out. |
+
+## Base integration (today)
+
+- **Read my stocks**: on Base mainnet it reads your Coinbase tokenized stock balances with `balanceOfUI` (B20, multiplier-adjusted). The addresses come from base.org/stocks.
+- **Back with USDC**: on Base Sepolia it calls `approve` and then `KombatArena.back(latestBoutId, side, amount)`.
+- **Points mode** works with no wallet, so anyone can play instantly.
+
+## Deploy the site (Render, one click)
+
+1. On Render, choose **New → Blueprint** and pick this repo. `render.yaml` publishes `web/` as a static site.
+2. Render gives you a public URL. Wallets connect there, because the page runs top-level.
+
+## Deploy the contracts (Base Sepolia)
+
+```bash
+curl -L https://foundry.paradigm.xyz | bash && foundryup
+forge test
+cast wallet import deployer --interactive          # once
+forge script script/Deploy.s.sol --rpc-url https://sepolia.base.org --broadcast --account deployer
+```
+
+Get test ETH from a Base Sepolia faucet and test USDC from faucet.circle.com. Paste the printed `KombatArena` address into **Your corner → Arena contract** in the game. Then tick "Back with USDC" on the fight card.
+
+To run a bout: call `bell(id)` after the start time, update the mock feeds with `cast send <feed> "set(int256)" <price>`, then call `knockout(id)` or `settle(id)`. On mainnet, point `createBout` at the real Chainlink tokenized-equity feeds and schedule bouts during US market hours.
+
+## Roadmap to the Dec 12 submission
+
+- [ ] Live mode: stream real Chainlink feed rounds into the arena instead of simulated ticks
+- [ ] Mainnet arena with real Chainlink feeds and a keeper that rings the bell and settles
+- [ ] "Claim as stock": swap winnings into the winning tokenized stock via Aerodrome
+- [ ] Shareable KO clip and frame cards for Farcaster and Base App
+- [ ] Daily fight card and a season leaderboard
+
+Demo prices are simulated from reference levels. Coinbase tokenized stocks are available only to eligible non-US users. This is not investment advice.
