@@ -351,4 +351,51 @@ contract KombatMarathonTest {
         vm.expectRevert(KombatMarathon.BadParams.selector);
         km.addTrack(NVDA, address(nvdaPool), TSLA, address(tslaPool), "N", "T", 3600, 0, 900, 1800, 600, 1e9);
     }
+
+    function test_rescheduleKeepsOpenRacesOnOldTimes() public {
+        vm.warp(START - 600);
+        uint256 id = km.raceId(track, E);
+        _bet(alice, track, 0, 1e6);
+        _bet(bob, track, 1, 1e6);
+        // switch to 6-hour races, 1 hour of pre-race betting, close 1 hour before the finish
+        uint256 t6 = km.reschedule(track, 21600, 0, 21600, 3600, 3600);
+        (,,,,,, uint32 dur,,,, bool live6) = km.getTrack(t6);
+        _eq(dur, 21600, "new length");
+        require(live6, "new track live");
+        (,,,,,,,,,, bool liveOld) = km.getTrack(track);
+        require(!liveOld, "old track retired");
+        // the race that already took bets still runs and settles on its 1-hour times
+        _start(id);
+        tslaPool.setTick(-2050);
+        _marks(id, START + 420, END - 960);
+        _finishRace(id);
+        _eq(_result(id), 2, "old race settles");
+        // the old schedule opens no new races
+        uint256 next = START / 3600 + 2;
+        vm.warp(next * 3600 - 600);
+        vm.prank(carol);
+        vm.expectRevert(KombatMarathon.Closed.selector);
+        km.back(track, next, 0, 1e6, 0);
+        // the new schedule takes bets on its own times
+        uint256 e6 = (block.timestamp + 3600) / 21600;
+        vm.warp(e6 * 21600 - 1000);
+        vm.prank(carol);
+        km.back(t6, e6, 0, 1e6, 0);
+        (uint64 s6, uint64 en6,,,,,,,,,,) = km.races(km.raceId(t6, e6));
+        _eq(en6 - s6, 21600, "6h race");
+    }
+
+    function test_addScheduleRunsSideBySide() public {
+        uint256 daily = km.addSchedule(track, 86400, 52200, 23400, 3600, 3600); // 14:30-21:00 UTC
+        (,,,,,,,,,, bool liveOld) = km.getTrack(track);
+        require(liveOld, "hourly keeps running");
+        (,,,, uint32 per,,,,,, bool liveD) = km.getTrack(daily);
+        _eq(per, 86400, "daily");
+        require(liveD, "daily live");
+        vm.expectRevert(KombatMarathon.BadParams.selector);
+        km.addSchedule(track, 3600, 0, 7200, 1800, 900); // overlapping races
+        vm.prank(alice);
+        vm.expectRevert(KombatMarathon.NotOwner.selector);
+        km.reschedule(track, 21600, 0, 21600, 3600, 3600);
+    }
 }

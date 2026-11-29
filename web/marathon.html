@@ -196,9 +196,13 @@ function demoRace(tr,k,t){
 async function loadTracks(){
  const n=Number(u(words(await call(ADDR,'0xab35678c'))[0]));const out=[];
  for(let i=0;i<n;i++){const w=words(await call(ADDR,'0x629058ca'+pad(hx(i))));
-  if(u(w[10])!==1n)continue;
-  out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',period:Number(u(w[4])),phase:Number(u(w[5])),duration:Number(u(w[6])),preOpen:Number(u(w[7])),closeBefore:Number(u(w[8])),sigma:Number(u(w[9]))/1e12})}
- S.tracks=out;
+  const tr={i,A:b8(w[2])||'A',B:b8(w[3])||'B',period:Number(u(w[4])),phase:Number(u(w[5])),duration:Number(u(w[6])),preOpen:Number(u(w[7])),closeBefore:Number(u(w[8])),sigma:Number(u(w[9]))/1e12,live:u(w[10])===1n};
+  if(!tr.live){/* a rescheduled track still shows while a race that already opened on it runs out */
+   const k=epochs(tr,nowS()).now;if(k==null)continue;
+   const r=words(await call(ADDR,'0x7bbc469e'+pad(hx((BigInt(i)<<64n)|BigInt(k)))));if(u(r[0])===0n)continue}
+  out.push(tr)}
+ const cur=S.tracks[S.ti];S.tracks=out;S.tracksAt=Date.now();
+ if(cur){const j=out.findIndex(x=>x.i===cur.i);S.ti=j<0?0:j}
 }
 async function liveRace(tr,k,t){
  const id=(BigInt(tr.i)<<64n)|BigInt(k),ih=pad(hx(id));
@@ -220,7 +224,7 @@ async function liveRace(tr,k,t){
 async function refresh(){
  if(S.busy)return;S.busy=true;
  try{
-  if(!S.tracks.length){DEMO?S.tracks=demoTracks():await loadTracks();renderTabs()}
+  if(!S.tracks.length||!DEMO&&Date.now()-(S.tracksAt||0)>120000){DEMO?S.tracks=demoTracks():await loadTracks();renderTabs()}
   const tr=S.tracks[S.ti];if(!tr){$('#status').textContent='No race tracks are live yet.';return}
   const t=DEMO?demoNow():nowS(),ep=epochs(tr,t);
   if(S.which==='next'&&ep.next==null)S.which='now';
@@ -235,8 +239,9 @@ async function refresh(){
 }
 
 /* ---------- UI ---------- */
+const lenTxt=d=>d%86400===0?d/86400+'D':d%3600===0?d/3600+'H':Math.round(d/60)+'M';
 function renderTabs(){
- $('#tracks').innerHTML=S.tracks.map((tr,j)=>`<button class="chip${j===S.ti?' on':''}" data-t="${j}">${esc(tr.A)} vs ${esc(tr.B)}</button>`).join('')+(DEMO?'<span class="mono" style="align-self:center;color:var(--red)">DEMO · SIMULATED RACE AT 40X SPEED</span>':'');
+ $('#tracks').innerHTML=S.tracks.map((tr,j)=>`<button class="chip${j===S.ti?' on':''}" data-t="${j}">${esc(tr.A)} vs ${esc(tr.B)} · ${lenTxt(tr.duration)}${tr.live===false?' · LAST RACE':''}</button>`).join('')+(DEMO?'<span class="mono" style="align-self:center;color:var(--red)">DEMO · SIMULATED RACE AT 40X SPEED</span>':'');
 }
 $('#tracks').onclick=e=>{const b=e.target.closest('[data-t]');if(b){S.ti=+b.dataset.t;renderTabs();refresh()}};
 function renderWhich(ep){

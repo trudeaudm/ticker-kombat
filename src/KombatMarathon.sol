@@ -111,6 +111,7 @@ contract KombatMarathon {
     uint256 public feesOwed;
 
     event TrackAdded(uint256 indexed track, address poolA, address poolB, bytes8 tickA, bytes8 tickB);
+    event Rescheduled(uint256 indexed oldTrack, uint256 indexed newTrack);
     event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount, uint256 tickets);
     event Snapped(uint256 indexed id, uint8 stage, uint64 t);
     event Marked(uint256 indexed id, uint64 t);
@@ -187,6 +188,51 @@ contract KombatMarathon {
         t.live = true;
         id = tracks.length - 1;
         emit TrackAdded(id, poolA, poolB, tickA, tickB);
+    }
+
+    /// @notice Run the same two pools on a new schedule alongside the existing one (e.g. hourly and daily).
+    ///         Copies the track's pools, tickers and volatility.
+    function addSchedule(uint256 track, uint32 period, uint32 phase, uint32 duration, uint32 preOpen, uint32 closeBefore)
+        external
+        onlyOwner
+        returns (uint256)
+    {
+        return _clone(track, period, phase, duration, preOpen, closeBefore);
+    }
+
+    /// @notice Change a track's race length. Races that already opened (took a bet or a start snapshot)
+    ///         finish on their old times. The old schedule stops opening new races, and the new one
+    ///         continues as a new track id, which is returned.
+    function reschedule(uint256 track, uint32 period, uint32 phase, uint32 duration, uint32 preOpen, uint32 closeBefore)
+        external
+        onlyOwner
+        returns (uint256 id)
+    {
+        id = _clone(track, period, phase, duration, preOpen, closeBefore);
+        tracks[track].live = false;
+        emit Rescheduled(track, id);
+    }
+
+    function _clone(uint256 track, uint32 period, uint32 phase, uint32 duration, uint32 preOpen, uint32 closeBefore)
+        internal
+        returns (uint256 id)
+    {
+        Track storage o = tracks[track];
+        _checkTiming(period, phase, duration, preOpen, closeBefore, o.sigma);
+        Track storage t = tracks.push();
+        t.a = o.a;
+        t.b = o.b;
+        t.tickA = o.tickA;
+        t.tickB = o.tickB;
+        t.period = period;
+        t.phase = phase;
+        t.duration = duration;
+        t.preOpen = preOpen;
+        t.closeBefore = closeBefore;
+        t.sigma = o.sigma;
+        t.live = true;
+        id = tracks.length - 1;
+        emit TrackAdded(id, t.a.pool, t.b.pool, t.tickA, t.tickB);
     }
 
     /// @notice Changes volatility for races that haven't started taking bets yet.
@@ -411,7 +457,8 @@ contract KombatMarathon {
         if (period == 0 || phase >= period || sigma == 0) revert BadParams();
         // finish window can't start before betting closes, and in-race betting needs at least 5 minutes
         if (closeBefore < W || uint256(duration) < W + uint256(closeBefore) + 300) revert BadParams();
-        if (preOpen > 7 days) revert BadParams();
+        // races on one track never overlap (the keeper and the page look back a few periods only)
+        if (duration > period || preOpen > 7 days) revert BadParams();
     }
 
     function _init(uint256 id) internal {
