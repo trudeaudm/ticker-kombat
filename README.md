@@ -99,6 +99,19 @@ cast send $ARENA "settle(uint256)" 1 ...                                        
 
 **Deploy:** `script/DeployRounds.s.sol` takes `STOCKS`, `POOLS` and `TICKS` (comma-separated, two per card) plus `BOS` (3 or 1 per card), checks every pool is stock/USDC, and detects each pool's type onchain. The step-by-step is in the Cursor prompt.
 
+## Marathon (real USDC, bet the whole race)
+
+`src/KombatMarathon.sol` runs two-stock races on a schedule (hourly by default, 24/7), with `web/marathon.html` as the race page. Open `/marathon.html?demo` to watch a simulated race at 40x speed before the contract is deployed.
+
+- **Timeline:** 30 minutes of pre-race betting, the start gun, 5 minutes with betting paused while the start price is measured, in-race betting until 15 minutes before the finish, then the finish price. Times are set per track (`period`, `phase`, `duration`, `preOpen`, `closeBefore`).
+- **Settlement:** each stock's return from its 5-minute start TWAP to its 5-minute finish TWAP, read from its Base pool (`observe` or `currentCumulativePrices`). The higher return wins. Only onchain pool prices are used.
+- **Odds:** a bet buys tickets. Pre-race, $1 buys 1 ticket. In-race, $1 buys 0.5 / P(runner wins) tickets, times a late discount that slides from 1.0 to 0.5 at the cutoff. P = Φ(lead / (σ·√minutes left)), where the lead is the return gap from the start TWAP to a TWAP over the last 1 to 2 minutes, and σ is the track's 1-minute volatility of the return gap (`node script/sigma.js A B`). P is clamped to 5%..95%. Winners split the pot pro rata to tickets, minus 3%. Bets pass `minTickets`, so a bet reverts if the odds moved more than the player accepted.
+- **Stakes:** $0.10 to $10 per wallet per race.
+- **Manipulation:** the live lead is a TWAP from a mark at least 60 seconds old up to the bet's own block, so a price pushed in the bet's block counts for nothing. If marks go stale (10 minutes), in-race betting pauses.
+- **Refunds:** one side empty at the finish, a dead heat, a pool read failing, or a snapshot more than 2 minutes late. A race nobody finishes becomes refundable by itself.
+- **Keeper:** `keeper/marathon.js` runs inside `server.js` when `MARATHON` and `KEEPER_PRIVATE_KEY` are set. It takes the start and finish snapshots and an odds mark every 2 minutes while betting is open (about 30 small transactions per race-hour per track). Bets also take marks themselves.
+- **Deploy:** `script/DeployMarathon.s.sol` with `M_STOCKS`, `M_POOLS`, `M_TICKS` and `M_SIGMAS`. The step-by-step is in the Cursor prompt.
+
 ## Roadmap to the Dec 12 submission
 
 - [x] Live mode: real market prices in market hours, real replay when closed

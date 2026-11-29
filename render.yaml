@@ -11,3 +11,5 @@ services:
         sync: false
       - key: KEEPER_PRIVATE_KEY
         sync: false
+      - key: MARATHON
+        sync: false
