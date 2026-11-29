@@ -88,6 +88,7 @@ main{padding-block:16px 40px}
   <div class="logo">TICKER <b>KOMBAT</b></div>
   <div class="tag">Tokenized stocks fight live on Base. Price ticks throw the punches.</div>
   <div class="pts">PTS <span id="pts">1,000</span></div>
+  <button class="ghost" id="mute" aria-label="Sound on or off" style="min-width:48px">🔊</button>
   <button class="ghost" id="wbtn">Connect wallet</button>
 </div></header>
 
@@ -235,10 +236,56 @@ const save=()=>{try{localStorage.setItem('tk',JSON.stringify(store))}catch(e){}}
 const S={mode:'sprint',pts:store.pts??1000,bout:0,side:'a',stake:100,phase:'sel',wins:store.wins??0,arena:store.arena||''};
 const fmt=n=>Math.round(n).toLocaleString('en-US');
 
-/* ---------- audio ---------- */
-let AC=null;
-const snd=(f,dur,type='square',vol=.15,slide=0)=>{if(!AC)return;try{const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,AC.currentTime);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),AC.currentTime+dur);g.gain.setValueAtTime(vol,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+dur);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+dur)}catch(e){}};
-const hitSnd=big=>{snd(big?90:150,big?.35:.15,'sawtooth',.2,-60);snd(big?600:900,.05,'square',.06)};
+/* ---------- audio: layered synth SFX (no files) ---------- */
+let AC=null,OUT=null,NOISE=null,CROWD=null,MUTE=!!store.mute;
+function audioInit(){
+ if(AC)return;try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){return}
+ const comp=AC.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=6;comp.attack.value=.003;comp.release.value=.2;
+ OUT=AC.createGain();OUT.gain.value=MUTE?0:.9;OUT.connect(comp).connect(AC.destination);
+ const len=AC.sampleRate*2;NOISE=AC.createBuffer(1,len,AC.sampleRate);const d=NOISE.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+ // crowd bed: looping band-passed noise, level follows G.crowd
+ const src=AC.createBufferSource();src.buffer=NOISE;src.loop=true;const bp=AC.createBiquadFilter();bp.type='bandpass';bp.frequency.value=900;bp.Q.value=.7;
+ const g=AC.createGain();g.gain.value=0;src.connect(bp).connect(g).connect(OUT);src.start();CROWD={g,bp};
+}
+const T=()=>AC.currentTime;
+function env(g,t,a,peak,dec){g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(.0001,t+a+dec)}
+function tone(f0,f1,dur,{type='sine',vol=.3,at=0,a=.004,dest=OUT,detune=0}={}){if(!AC)return;const t=T()+at,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.detune.value=detune;o.frequency.setValueAtTime(f0,t);if(f1!==f0)o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t+dur);env(g,t,a,vol,dur);o.connect(g).connect(dest);o.start(t);o.stop(t+a+dur+.05)}
+function noise(dur,{type='bandpass',f0=1200,f1=f0,q=1,vol=.3,at=0,a=.002,dest=OUT}={}){if(!AC)return;const t=T()+at,n=AC.createBufferSource(),fl=AC.createBiquadFilter(),g=AC.createGain();n.buffer=NOISE;n.playbackRate.value=.8+Math.random()*.4;fl.type=type;fl.Q.value=q;fl.frequency.setValueAtTime(f0,t);if(f1!==f0)fl.frequency.exponentialRampToValueAtTime(f1,t+dur);env(g,t,a,vol,dur);n.connect(fl).connect(g).connect(dest);n.start(t,Math.random());n.stop(t+a+dur+.05)}
+function dist(amount){const ws=AC.createWaveShaper(),c=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/512-1;c[i]=Math.tanh(x*amount)}ws.curve=c;ws.connect(OUT);return ws}
+function echo(time=.18,fb=.35,wet=.35){const d=AC.createDelay(1),f=AC.createGain(),w=AC.createGain();d.delayTime.value=time;f.gain.value=fb;w.gain.value=wet;d.connect(f).connect(d);d.connect(w).connect(OUT);return d}
+const rv=(x,v=.15)=>x*(1-v+Math.random()*v*2);
+const SFX={
+ click(){tone(1400,900,.04,{type:'square',vol:.06})},
+ select(){tone(660,990,.07,{type:'triangle',vol:.12});tone(990,1320,.07,{type:'triangle',vol:.08,at:.05})},
+ beep(){tone(440,440,.16,{type:'square',vol:.12})},
+ fight(){const e=echo(.14,.3,.3);[220,277,330,440].forEach((f,i)=>tone(f,f,.55,{type:'sawtooth',vol:.09,dest:e,detune:i*4}));noise(.5,{f0:300,f1:5000,vol:.18});SFX.bell(2);SFX.cheer(.9);say('Fight!',.85)},
+ bell(n=1){for(let k=0;k<n;k++)[1,2.76,5.4,8.93].forEach((r,i)=>tone(830*r,830*r,1.4-i*.25,{vol:.12/(i+1),at:k*.28,a:.002}))},
+ jab(bps){const f=rv(180);tone(f,f*.45,.09,{vol:.45});noise(.05,{f0:rv(2400),q:.8,vol:.32});noise(.03,{type:'highpass',f0:6000,vol:.12,at:.005})},
+ heavy(){const ds=dist(4);tone(rv(110),38,.32,{vol:.7,dest:ds});noise(.12,{f0:900,f1:200,q:.6,vol:.45,dest:ds});noise(.06,{type:'highpass',f0:4500,vol:.25});SFX.shake()},
+ shake(){tone(55,40,.25,{type:'triangle',vol:.35})},
+ whiff(){noise(.18,{f0:600,f1:2600,q:2,vol:.12})},
+ combo(n){const base=[523,587,659,784,880,1047,1175][Math.min(6,n-3)]||1175;tone(base,base*1.5,.09,{type:'square',vol:.09});tone(base*2,base*2,.06,{type:'triangle',vol:.06,at:.06});if(n===5||n===8)say(n===5?'Combo!':'Unstoppable!',1)},
+ special(name){const e=echo(.11,.35,.35),ds=dist(6);noise(.45,{f0:200,f1:7000,q:1.5,vol:.28});[110,165,220].forEach((f,i)=>tone(f,f*2,.5,{type:'sawtooth',vol:.12,dest:e,at:.05,detune:i*7}));tone(90,30,.55,{vol:.7,dest:ds,at:.32});noise(.2,{f0:1500,f1:300,vol:.4,at:.32,dest:ds});SFX.cheer(1);say(name.toLowerCase(),1.1)},
+ ko(){const e=echo(.24,.45,.45),ds=dist(8);tone(70,25,1.4,{vol:.9,dest:ds});noise(.9,{type:'lowpass',f0:3000,f1:120,vol:.5,dest:e});tone(880,110,1.6,{type:'sawtooth',vol:.12,at:.15,dest:e});SFX.bell(3);SFX.cheer(1.4);setTimeout(()=>say('K O!',.7),250)},
+ decision(){SFX.bell(2);SFX.cheer(.8);say('Decision!',.9)},
+ lapped(){const e=echo(.2,.4,.4);[392,523,659,784].forEach((f,i)=>tone(f,f,.25,{type:'square',vol:.1,at:i*.09,dest:e}));SFX.cheer(1.2);say('Lapped!',1)},
+ closing(){SFX.bell(4);SFX.cheer(.9);say('Closing bell!',.9)},
+ win(){[523,659,784,1047,1319].forEach((f,i)=>{tone(f,f,.18,{type:'square',vol:.09,at:i*.08});tone(f*2,f*2,.1,{type:'triangle',vol:.05,at:i*.08+.04})});for(let i=0;i<8;i++)tone(rv(2600,.3),rv(3200,.3),.06,{type:'triangle',vol:.05,at:.45+i*.05})},
+ lose(){[392,370,349,294].forEach((f,i)=>tone(f,f*(i===3?.94:1),i===3?.7:.28,{type:'sawtooth',vol:.08,at:i*.3,detune:i===3?-30:0}))},
+ rally(){tone(500,1000,.18,{type:'triangle',vol:.1});tone(750,1500,.18,{type:'triangle',vol:.07,at:.06})},
+ step(k){noise(.035,{type:'lowpass',f0:k?500:650,vol:.07})},
+ jump(){tone(260,780,.16,{type:'square',vol:.07});tone(390,1170,.16,{type:'triangle',vol:.05,at:.02})},
+ hurdle(){noise(.04,{type:'highpass',f0:5000,vol:.08});tone(1200,1600,.05,{type:'triangle',vol:.05})},
+ trip(){const ds=dist(3);noise(.14,{f0:400,f1:150,vol:.45,dest:ds});tone(140,60,.2,{vol:.4});noise(.08,{type:'highpass',f0:3500,vol:.15,at:.05});SFX.aww()},
+ stumble(){tone(300,90,.35,{type:'sawtooth',vol:.1});SFX.trip()},
+ aww(){if(!CROWD)return;noise(.9,{f0:700,f1:350,q:3,vol:.12,a:.08})},
+ cheer(k=1){if(!CROWD)return;const t=T();CROWD.g.gain.cancelScheduledValues(t);CROWD.g.gain.setValueAtTime(Math.max(.0001,CROWD.g.gain.value),t);CROWD.g.gain.linearRampToValueAtTime(Math.min(.45,.12+.25*k),t+.08);CROWD.g.gain.linearRampToValueAtTime(.05,t+1.6*k);for(let i=0;i<Math.round(5*k);i++)tone(rv(1800,.4),rv(2600,.4),.12,{type:'sine',vol:.025,at:Math.random()*.6})},
+ coin(){tone(988,988,.07,{type:'square',vol:.08});tone(1319,1319,.25,{type:'square',vol:.08,at:.07})},
+};
+let lastSay=0;
+function say(text,pitch=.9){if(MUTE)return;try{const n=performance.now();if(n-lastSay<1200||!window.speechSynthesis)return;lastSay=n;const u=new SpeechSynthesisUtterance(text);u.pitch=pitch*.6;u.rate=.95;u.volume=.9;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+const play=(k,...a)=>{if(!AC||MUTE)return;try{SFX[k](...a)}catch(e){}};
+function crowdBed(){if(!CROWD||MUTE)return;const lvl=S.phase==='fight'?.04+G.crowd*.1:.015;const t=T();if(CROWD.g.gain.value<lvl)CROWD.g.gain.setTargetAtTime(lvl,t,.3);CROWD.bp.frequency.setTargetAtTime(700+G.crowd*900,t,.2)}
 
 /* ---------- select UI ---------- */
 function pools(){const r=(S.bout*9301+49297)%233280/233280;const tot=9000+r*14000;const a=.38+r*.24;return{a:tot*a,b:tot*(1-a)}}
@@ -255,10 +302,10 @@ function renderSel(){
  $('#odds').textContent=`PAYS ~${(tot/(mine+S.stake)*.97).toFixed(2)}x`;
  $('#go').disabled=S.pts<S.stake;
 }
-$('#modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b){S.mode=b.dataset.m;renderSel();resetScene()}};
-$('#bouts').onclick=e=>{const b=e.target.closest('[data-i]');if(b){S.bout=+b.dataset.i;renderSel();resetScene()}};
-$('#sides').onclick=e=>{const b=e.target.closest('[data-s]');if(b){S.side=b.dataset.s;renderSel()}};
-$('#stakes').onclick=e=>{const b=e.target.closest('[data-v]');if(b){S.stake=+b.dataset.v;renderSel()}};
+$('#modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b){audioInit();play('select');S.mode=b.dataset.m;renderSel();resetScene()}};
+$('#bouts').onclick=e=>{const b=e.target.closest('[data-i]');if(b){audioInit();play('select');S.bout=+b.dataset.i;renderSel();resetScene()}};
+$('#sides').onclick=e=>{const b=e.target.closest('[data-s]');if(b){audioInit();play('select');S.side=b.dataset.s;renderSel()}};
+$('#stakes').onclick=e=>{const b=e.target.closest('[data-v]');if(b){audioInit();play('select');S.stake=+b.dataset.v;renderSel()}};
 
 /* ---------- canvas ---------- */
 const cv=$('#cv'),cx=cv.getContext('2d');let W=960,H=540,DPR=1,SC=1;
@@ -293,11 +340,14 @@ function tick(){
   burst(VW/2+hx,255,atk.f.c,big?40:14);
   G.txt.push({x:VW/2+hx*.9,y:175,s:`-${bps<10?bps.toFixed(1):bps.toFixed(0)} BPS`,c:'#fff',t:0});
   if(atk.combo>=3)G.txt.push({x:VW/2-hx*.6,y:190,s:`${atk.combo} HIT COMBO`,c:'#ffd60a',t:0});
-  G.shake=big?16:5;hitSnd(big);G.crowd=Math.min(1,G.crowd+.25);
-  if(big){G.banner={s:atk.f.mv,c:atk.f.c,t:0};G.flash=.6}
+  G.shake=big?16:5;G.crowd=Math.min(1,G.crowd+.25);
+  if(big){G.banner={s:atk.f.mv,c:atk.f.c,t:0};G.flash=.6;play('special',atk.f.mv)}
+  else if(bps>KO*1e4*.08)play('heavy');else play('jab',bps);
+  if(atk.combo>=3)play('combo',atk.combo);
+  if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
  a.hp=100*(1-Math.min(1,Math.max(0,-ng)/KO));b.hp=100*(1-Math.min(1,Math.max(0,ng)/KO));
- for(const f of [a,b])if(f.hp>f.ghost)f.ghost=f.hp;
+ for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp}
  if(Math.abs(ng)>=KO)end(ng>0?'a':'b',true);
 else if(G.elapsed>=G.len)end(ng>0?'a':ng<0?'b':null,false);
 }
@@ -307,13 +357,13 @@ function tickM(pa,pb){
  const ra=a.p/a.p0-1,rb=b.p/b.p0-1,raw=ra-rb,d=Math.max(-KO*.35,Math.min(KO*.35,raw-(G.raw??0)));G.raw=raw;const ng=G.gap+d;G.gap=ng;G.ticks++;G.hist.push([ra,rb]);
  for(const f of [a,b]){
   const big=Math.abs(f.lastR)>KO*.12;
-  if(big&&f.lastR>0){G.banner={s:f.f.mv,c:f.f.c,t:0};G.flash=.35;f.jv=Math.max(f.jv,1.25);burst(f.rx,f.ry-120*f.sc,f.f.c,26);snd(520,.2,'triangle',.12,400)}
-  if(big&&f.lastR<0){f.st=1;G.shake=10;burst(f.rx,f.ry,'#c9a27a',18);G.txt.push({x:f.rx,y:f.ry-200*f.sc,s:`STUMBLE ${(f.lastR*1e4).toFixed(0)} BPS`,c:'#ff3b5c',t:0});hitSnd(false)}
+  if(big&&f.lastR>0){G.banner={s:f.f.mv,c:f.f.c,t:0};G.flash=.35;f.jv=Math.max(f.jv,1.25);burst(f.rx,f.ry-120*f.sc,f.f.c,26);play('special',f.f.mv)}
+  if(big&&f.lastR<0){f.st=1;G.shake=10;burst(f.rx,f.ry,'#c9a27a',18);G.txt.push({x:f.rx,y:f.ry-200*f.sc,s:`STUMBLE ${(f.lastR*1e4).toFixed(0)} BPS`,c:'#ff3b5c',t:0});play('stumble')}
  }
  const near=Math.abs(a.rx-b.rx)<70;
  if(near&&Math.abs(d)>KO/200){
   const [atk,def]=d>0?[a,b]:[b,a];atk.face=Math.sign(def.rx-atk.rx)||1;atk.punch=1;def.hit=1;
-  burst((atk.rx+def.rx)/2,def.ry-150*def.sc,atk.f.c,14);G.shake=6;hitSnd(false);
+  burst((atk.rx+def.rx)/2,def.ry-150*def.sc,atk.f.c,14);G.shake=6;play(Math.abs(d)>KO*.06?'heavy':'jab');
   G.txt.push({x:def.rx,y:def.ry-210*def.sc,s:`-${(Math.abs(d)*1e4).toFixed(1)} BPS`,c:'#fff',t:0});
  }
  a.hp=100*(1-Math.min(1,Math.max(0,-ng)/KO));b.hp=100*(1-Math.min(1,Math.max(0,ng)/KO));
@@ -333,8 +383,8 @@ function stepM(dt){
  }
  for(const o of G.obs){const f=G[o.k],x=o.wx-G.scroll;
   if(!o.done&&x<f.rx+10){o.done=1;
-   if(f.lastR>=0){f.jv=Math.max(f.jv,.95);snd(700,.06,'square',.05)}
-   else{o.hit=1;f.st=1;burst(x,f.ry-30*f.sc,'#c9a27a',10);G.txt.push({x:f.rx,y:f.ry-200*f.sc,s:'TRIPPED',c:'#ff3b5c',t:0})}}}
+   if(f.lastR>=0){f.jv=Math.max(f.jv,.95);play('jump');setTimeout(()=>play('hurdle'),180)}
+   else{o.hit=1;f.st=1;play('trip');burst(x,f.ry-30*f.sc,'#c9a27a',10);G.txt.push({x:f.rx,y:f.ry-200*f.sc,s:'TRIPPED',c:'#ff3b5c',t:0})}}}
  G.obs=G.obs.filter(o=>o.wx-G.scroll>VX0-80);
 }
 const SKY=[[[255,196,140],[255,236,200]],[[40,140,255],[160,215,255]],[[255,120,60],[255,205,120]]];
@@ -371,22 +421,22 @@ function drawCourse(t){
 function burst(x,y,c,n){for(let i=0;i<n;i++){const an=rnd()*Math.PI*2,sp=2+rnd()*8;G.fx.push({x,y,vx:Math.cos(an)*sp,vy:Math.sin(an)*sp-2,l:1,c:rnd()<.4?'#fff':c,r:2+rnd()*4})}}
 
 function start(){
- if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+ audioInit();AC&&AC.resume&&AC.resume();
  if(S.pts<S.stake)return;
  S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);
  resetScene();S.phase='intro';G.t0=performance.now();
  const [A,B]=BOUTS[S.bout],srcP=prepFeed(A,B),t0=G.t0;
  $('#sel').hidden=true;$('#hud').hidden=false;
- [0,700,1400].forEach((t,i)=>setTimeout(()=>snd(440,.15,'square',.12),t));
- setTimeout(async()=>{G.src=await srcP;if(G.t0!==t0)return;G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;snd(880,.4,'square',.15);S.phase='fight';G.start=performance.now()},2100);
+ [0,700,1400].forEach(t=>setTimeout(()=>play('beep'),t));
+ setTimeout(async()=>{G.src=await srcP;if(G.t0!==t0)return;G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},2100);
 }
 $('#go').onclick=start;
-$('#cheer').onclick=()=>{G.crowd=1;for(let i=0;i<20;i++)G.fx.push({x:rnd()*VW,y:VH-30,vx:(rnd()-.5)*3,vy:-6-rnd()*6,l:1,c:['#ffd60a','#fff','#00e58f','#ff3b5c'][i%4],r:3+rnd()*3,conf:1});snd(660+rnd()*300,.08,'triangle',.08)};
+$('#cheer').onclick=()=>{G.crowd=1;for(let i=0;i<20;i++)G.fx.push({x:rnd()*VW,y:VH-30,vx:(rnd()-.5)*3,vy:-6-rnd()*6,l:1,c:['#ffd60a','#fff','#00e58f','#ff3b5c'][i%4],r:3+rnd()*3,conf:1});audioInit();play('cheer',1.2)};
 
 function end(w,ko){
  S.phase='ko';G.over={w,ko,t:0};G.src?.close();G.slow=ko?.25:1;
  const L=w?G[w==='a'?'b':'a']:null;if(L&&ko)L.ko=.001;
- snd(ko?70:220,1.2,'sawtooth',.25,-40);
+ play(!w?'decision':ko?(G.mar?'lapped':'ko'):(G.mar?'closing':'decision'));
  setTimeout(()=>result(w,ko),ko?2600:1600);
 }
 function result(w,ko){
@@ -396,6 +446,7 @@ function result(w,ko){
  if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
+ setTimeout(()=>play(pay>S.stake?'win':pay?'coin':'lose'),150);
  S.pts+=pay;store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
  const W_=w?G[w]:null,L_=w?G[w==='a'?'b':'a']:null,secs=(G.elapsed/1000).toFixed(1);
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
@@ -519,7 +570,8 @@ function frame(now){
  let dt=Math.min(50,now-last);last=now;dt*=G.slow;
  const TK=G.mar?MT:TICK;
  if(S.phase==='fight'){G.elapsed+=dt;acc_+=dt;while(acc_>=TK){acc_-=TK;tick();if(S.phase!=='fight')break}}
- if(G.mar)stepM(dt);
+ if(G.mar){stepM(dt);if(S.phase==='fight'){G.stepT=(G.stepT||0)+dt;if(G.stepT>170){G.stepT=0;G.stepK=!G.stepK;play('step',G.stepK)}}}
+ crowdBed();
  if(S.phase==='sel'){G.a.punch=G.b.punch=0}
  for(const f of [G.a,G.b]){f.punch=Math.max(0,f.punch-dt/260);f.hit=Math.max(0,f.hit-dt/300);if(f.ghost>f.hp)f.ghost=Math.max(f.hp,f.ghost-dt*.03);if(f.ko)f.ko=Math.min(1,f.ko+dt/700)}
  G.crowd=Math.max(0,G.crowd-dt/2500);
@@ -631,6 +683,8 @@ async function readStocks(){
  $('#hold').textContent=out.length?'Home corner: '+out.join(' · '):'No Coinbase tokenized stocks in this wallet yet.';
 }
 $('#wbtn').onclick=connect;
+const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'🔊';if(OUT)OUT.gain.value=m?0:.9;if(m&&window.speechSynthesis)speechSynthesis.cancel()};
+setMute(MUTE);$('#mute').onclick=()=>{audioInit();setMute(!MUTE);if(!MUTE)play('select')};
 $('#mainread').onclick=readStocks;
 $('#meA').onclick=()=>backMain(0);$('#meB').onclick=()=>backMain(1);$('#meclaim').onclick=claimMain;
 loadMain();setInterval(loadMain,60000);loadRoster();
