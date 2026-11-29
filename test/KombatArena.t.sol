@@ -121,7 +121,7 @@ contract KombatArenaTest {
         arena.back(id, 1, 50e6); // alice now has 150 across both sides
         vm.prank(alice);
         vm.expectRevert(KombatArena.OverCap.selector);
-        arena.back(id, 0, 1);
+        arena.back(id, 0, 1e6);
     }
 
     function test_pauseBlocksNewStakesButNotRefunds() public {
