@@ -124,3 +124,13 @@ http.createServer((req, res) => {
     res.end(buf);
   });
 }).listen(PORT, () => console.log('ticker-kombat on :' + PORT));
+
+// One-minute USDC rounds need a snapshot every ~30s while a round with bets is running.
+// The keeper runs here when configured. Rounds nobody advances become refundable on their own.
+if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY) {
+  try {
+    require('./keeper/rounds').startKeeper({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
+  } catch (e) {
+    console.log('[keeper] not started:', e.message);
+  }
+}

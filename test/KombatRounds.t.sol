@@ -53,8 +53,9 @@ contract KombatRoundsTest {
     }
 
     function _bet(address who, uint256 c, uint8 side, uint256 amt) internal {
+        uint256 e = kr.epochNow();
         vm.prank(who);
-        kr.back(c, kr.epochNow(), side, amt);
+        kr.back(c, e, side, amt);
     }
 
     function _ids(uint256 id) internal pure returns (uint256[] memory a) {
@@ -99,13 +100,14 @@ contract KombatRoundsTest {
     }
 
     function test_stakeLimits() public {
+        uint256 e = kr.epochNow();
         vm.prank(alice);
         vm.expectRevert(KombatRounds.BadParams.selector);
-        kr.back(card, kr.epochNow(), 0, 0.05e6);
+        kr.back(card, e, 0, 0.05e6);
         _bet(alice, card, 0, 6e6);
         vm.prank(alice);
         vm.expectRevert(KombatRounds.OverCap.selector);
-        kr.back(card, kr.epochNow(), 1, 5e6);
+        kr.back(card, e, 1, 5e6);
     }
 
     function test_v3WinnerPaidProRata() public {
@@ -225,14 +227,15 @@ contract KombatRoundsTest {
     }
 
     function test_pausedAndRetiredCards() public {
+        uint256 e = kr.epochNow();
         kr.setPaused(true);
         vm.prank(alice);
         vm.expectRevert(KombatRounds.Paused.selector);
-        kr.back(card, kr.epochNow(), 0, 1e6);
+        kr.back(card, e, 0, 1e6);
         kr.setPaused(false);
         kr.setCardLive(card, false);
         vm.prank(alice);
         vm.expectRevert(KombatRounds.BadParams.selector);
-        kr.back(card, kr.epochNow(), 0, 1e6);
+        kr.back(card, e, 0, 1e6);
     }
 }
