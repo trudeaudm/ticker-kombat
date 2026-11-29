@@ -10,6 +10,7 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 
 | Path | What |
 |---|---|
+| `server.js` | Serves the game and a small same-origin price API (live quotes and 1-minute history). |
 | `web/index.html` | The game. One static file, no build step. Canvas arena, points mode, wallet connect, and the Base integration. |
 | `src/KombatArena.sol` | Parimutuel arena. Players `back` a side in USDC before the bell. Anyone can ring the `bell` (snapshots the Chainlink prices), call a `knockout` once the lead reaches `koBps`, or `settle` at the end. Winners `claim` pro rata, less a 3% fee. |
 | `src/MockFeed.sol` | Testnet stand-in for a Chainlink tokenized-equity feed (8 decimals). |
@@ -26,16 +27,17 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 
 | When | Source | KO lead |
 |---|---|---|
-| US market open | **Live**: Pyth Hermes price stream (`Equity.US.<TICKER>/USD`, ~400ms updates) | 0.2% |
-| Market closed | **Replay**: a real stretch of the last session from Pyth Benchmarks, one minute per tick | 1% |
-| No network (e.g. sandboxed preview) | **Simulated** ticks, labelled on screen | 2% |
+| US market open | **Live**: market quotes polled every 1.5s through `server.js` (`/api/quote`) | 0.2% |
+| Market closed | **Replay**: a real stretch of the last sessions, 1-minute closes, one minute per tick (`/api/history`) | 1% |
+| No server (e.g. a preview of `web/index.html` on its own) | **Simulated** ticks, labelled on screen with the reason | 2% |
 
-The onchain arena settles on Chainlink tokenized-equity feeds. Chainlink updates on a 0.5% move or a 24h heartbeat, which is right for settlement but too slow to animate, so the fast Pyth stream drives the visuals.
+`server.js` has no dependencies. It serves `web/` and fetches prices from Yahoo Finance's public chart endpoint, caching server-side so players share upstream requests. That endpoint is unofficial and fine for a demo. For production, swap it for a keyed feed like Finnhub or Polygon inside `chart()`. Pyth Hermes now needs a paid key, which starts at $500 a month.
 
-## Deploy the site (Render, one click)
+The onchain arena settles on Chainlink tokenized-equity feeds. Chainlink updates on a 0.5% move or a 24h heartbeat, which is right for settlement but too slow to animate.
 
-1. On Render, choose **New → Blueprint** and pick this repo. `render.yaml` publishes `web/` as a static site.
-2. Render gives you a public URL. Wallets connect there, because the page runs top-level.
+## Deploy the site (Render)
+
+On Render, go to **New → Blueprint** and pick this repo. `render.yaml` creates a free Node web service running `node server.js`. Locally, run `node server.js` and open http://localhost:10000.
 
 ## Deploy the contracts (Base Sepolia)
 
@@ -52,7 +54,7 @@ To run a bout: call `bell(id)` after the start time, update the mock feeds with 
 
 ## Roadmap to the Dec 12 submission
 
-- [x] Live mode: real Pyth prices in market hours, real replay when closed
+- [x] Live mode: real market prices in market hours, real replay when closed
 - [ ] Mainnet arena with real Chainlink feeds and a keeper that rings the bell and settles
 - [ ] "Claim as stock": swap winnings into the winning tokenized stock via Aerodrome
 - [ ] Shareable KO clip and frame cards for Farcaster and Base App
