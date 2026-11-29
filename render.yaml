@@ -3,6 +3,11 @@ services:
     name: ticker-kombat
     runtime: node
     plan: free
-    buildCommand: echo "no build"
+    buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /
+    envVars:
+      - key: ROUNDS
+        sync: false
+      - key: KEEPER_PRIVATE_KEY
+        sync: false

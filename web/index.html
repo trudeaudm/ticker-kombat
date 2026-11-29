@@ -106,7 +106,7 @@ main{padding-block:16px 40px}
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
         <div class="row" style="margin-top:12px"><span id="odds" class="mono" style="color:var(--mute)"></span><button class="go" id="go">FIGHT</button></div>
-        <p class="note" style="margin:10px 0 0">These fights are for free points. <a href="#mainevent" style="color:var(--y);font-weight:700">Wager real USDC on the Main Event ↓</a></p>
+        <p class="note" style="margin:10px 0 0">These fights are for free points. <a href="#rounds" style="color:var(--y);font-weight:700">Wager real USDC in the live rounds ↓</a></p>
       </div>
     </div>
     <div class="ov" id="resv" hidden><div class="card res" id="rescard"></div></div>
@@ -122,6 +122,15 @@ main{padding-block:16px 40px}
         <li>Winners split the pool. In the Main Event that pool is real USDC on Base.</li>
       </ol>
       <p class="note">Prices: every tick comes from onchain trades in each stock's deepest Base pool, 24/7. Marathon replays the pool's real 1-minute tape. A stock only fights while its pool has traded $1k+ in the last 5 minutes. Points fights are free. The Main Event is the real-money bout, settled onchain on Base by Chainlink price feeds. If no feed is reachable, ticks are simulated and labelled.</p>
+    </section>
+    <section class="panel" id="rounds">
+      <h3>Live rounds · real USDC</h3>
+      <p class="note" style="margin:0 0 6px">A new up/down round every minute, around the clock. Back a stock before the minute ends. Then the fight runs for a minute on each stock's Base pool: whichever rises more (its 30-second average price against the next 30 seconds) wins, and winners split the pot minus 3%. If nobody backs the other side, or it's a dead heat, everyone is refunded.</p>
+      <div class="mono" id="rclock" style="color:var(--y)">Loading rounds from Base…</div>
+      <div class="field" style="margin:8px 0"><input id="ramt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC"><span class="note" style="align-self:center;margin:0">USDC per bet, $0.10 to $10</span></div>
+      <div id="rcards"></div>
+      <div id="rmine" class="mono" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:6px"><button class="ghost" id="rclaim" hidden>Claim all</button></div>
     </section>
     <section class="panel" id="mainevent">
       <h3>Main event · real USDC</h3>
@@ -692,6 +701,85 @@ async function readStocks(){
  }
  $('#hold').textContent=out.length?'Home corner: '+out.join(' · '):'No Coinbase tokenized stocks in this wallet yet.';
 }
+/* ---------- live one-minute USDC rounds (KombatRounds) ---------- */
+const ROUNDS_ADDR='';/* set after deploying KombatRounds (or ?rounds=0x… for testing) */
+const RADDR=(new URLSearchParams(location.search).get('rounds')||ROUNDS_ADDR).trim();
+const RC={cards:[],pots:{}};
+const rid=(c,e)=>(BigInt(c)<<64n)|BigInt(e);
+const epochNow=()=>Math.floor(Date.now()/1000/60);
+const secLeft=()=>60-Math.floor(Date.now()/1000)%60;
+let myR=[];try{myR=JSON.parse(localStorage.getItem('tkr')||'[]')}catch(e){}
+const saveR=()=>{try{localStorage.setItem('tkr',JSON.stringify(myR.slice(-40)))}catch(e){}};
+const hx=x=>BigInt(x).toString(16);
+async function loadCards(){
+ const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
+ for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[6])===1n)out.push({i,A:b8(w[4])||'A',B:b8(w[5])||'B'})}
+ RC.cards=out;
+}
+async function loadPots(){
+ const e=epochNow();
+ await Promise.all(RC.cards.map(async c=>{try{const w=words(await call(RADDR,'0x8c65c81f'+pad(hx(rid(c.i,e)))));RC.pots[c.i]={e,a:u(w[0]),b:u(w[1])}}catch(x){}}));
+}
+function renderRounds(){
+ if(!RC.cards.length)return;
+ const e=epochNow(),left=secLeft(),closing=left<=5;
+ $('#rclock').textContent=closing?'Locking this round… the next one opens in '+left+'s':'Bets close in 0:'+String(left).padStart(2,'0');
+ $('#rcards').innerHTML=RC.cards.map(c=>{const p=RC.pots[c.i]&&RC.pots[c.i].e===e?RC.pots[c.i]:{a:0n,b:0n};
+  return `<div class="row" style="align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap"><b class="mono" style="color:#fff;min-width:130px">${esc(c.A)} <i style="color:var(--mute)">vs</i> ${esc(c.B)}</b><span class="mono" style="color:var(--mute)">${usd(p.a)} / ${usd(p.b)}</span><button data-rc="${c.i}" data-rs="0" ${closing?'disabled':''}>Back ${esc(c.A)}</button><button data-rc="${c.i}" data-rs="1" ${closing?'disabled':''}>Back ${esc(c.B)}</button></div>`}).join('');
+}
+async function renderMine(){
+ if(!myR.length||!RADDR){$('#rmine').innerHTML='';$('#rclaim').hidden=true;return}
+ const rows=[];let any=false;
+ for(const r of myR.slice(-8).reverse()){
+  let st='…';try{
+   const res=Number(u(words(await call(RADDR,'0x71bfabca'+pad(hx(r.id))))[0]));
+   const cl=acct?u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0]):0n;
+   if(cl>0n)any=true;
+   st=res===0?'<span style="color:var(--y)">fighting…</span>':res===3?(cl>0n?'refund '+usd(cl):'refunded'):(res-1===r.side?(cl>0n?`<span style="color:#00e58f">WON ${usd(cl)}</span>`:'<span style="color:#00e58f">won · claimed</span>'):'<span style="color:#ff3b5c">lost</span>');
+  }catch(e){}
+  const t=new Date((r.e+1)*60000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  rows.push(`${t} · ${esc(r.A)} vs ${esc(r.B)} · you ${esc(r.side?r.B:r.A)} $${r.amt.toFixed(2)} · ${st}`);
+ }
+ $('#rmine').innerHTML='<div style="color:var(--mute);margin-bottom:4px">YOUR ROUNDS</div>'+rows.join('<br>');
+ $('#rclaim').hidden=!any;
+}
+async function backRound(ci,side){
+ const c=RC.cards.find(x=>x.i===ci);if(!c||!(await onBase()))return;
+ const v=Number($('#ramt').value);if(!(v>=0.1&&v<=10)){setW('Stake between $0.10 and $10.','bad');return}
+ const amt=BigInt(Math.round(v*1e6));
+ try{
+  const tok='0x'+words(await call(RADDR,'0xfc0c546a'))[0].slice(-40);
+  const al=u(words(await call(tok,'0xdd62ed3e'+pad(acct)+pad(RADDR)))[0]);
+  if(al<amt){setW('Approve USDC in your wallet (up to $100, so the next rounds need no approval)…');const cap=amt>100000000n?amt:100000000n;if(!(await waitTx(await send(tok,'0x095ea7b3'+pad(RADDR)+pad(hx(cap)))))){setW('Approval failed.','bad');return}}
+  if(secLeft()<=4){setW('That round just locked. Tap again for the next one.','bad');return}
+  const e=epochNow();
+  setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)} in your wallet…`);
+  const tx=await send(RADDR,'0xdfdf7ca7'+pad(hx(ci))+pad(hx(e))+pad(hx(side))+pad(hx(amt)));
+  const ok=await waitTx(tx);
+  if(ok){myR.push({id:rid(ci,e).toString(),e,A:c.A,B:c.B,side,amt:v});saveR();play('select')}
+  setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'. The fight runs over the next minute.':'Stake failed (the round may have locked first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>`,ok?'ok':'bad');
+  loadPots().then(renderRounds);renderMine();
+ }catch(e){setW('Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
+}
+async function claimRounds(){
+ if(!(await onBase()))return;
+ const ids=[];for(const r of myR){try{if(u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0])>0n)ids.push(BigInt(r.id))}catch(e){}}
+ if(!ids.length)return;
+ const data='0x925489a8'+pad('20')+pad(hx(ids.length))+ids.map(x=>pad(hx(x))).join('');
+ try{const tx=await send(RADDR,data);const ok=await waitTx(tx);setW(ok?'Claimed. Check your USDC.':'Claim failed.',ok?'ok':'bad');renderMine()}catch(e){setW('Claim declined or failed.','bad')}
+}
+$('#rcards').onclick=e=>{const b=e.target.closest('button[data-rc]');if(b)backRound(Number(b.dataset.rc),Number(b.dataset.rs))};
+$('#rclaim').onclick=claimRounds;
+(async()=>{
+ if(!/^0x[0-9a-fA-F]{40}$/.test(RADDR)){$('#rclock').textContent='Live rounds open as soon as the rounds contract is deployed.';return}
+ try{await loadCards()}catch(e){$('#rclock').textContent='Could not read rounds on Base right now.';console.warn('[rounds]',e);return}
+ if(!RC.cards.length){$('#rclock').textContent='No live cards yet.';return}
+ await loadPots();renderRounds();renderMine();
+ let lastE=epochNow();
+ setInterval(()=>{const e=epochNow();if(e!==lastE){lastE=e;RC.pots={};renderMine()}renderRounds()},1000);
+ setInterval(()=>loadPots().then(renderRounds),4000);
+ setInterval(renderMine,15000);
+})();
 $('#wbtn').onclick=connect;
 const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'🔊';if(OUT)OUT.gain.value=m?0:.9;if(m&&window.speechSynthesis)speechSynthesis.cancel()};
 setMute(MUTE);$('#mute').onclick=()=>{audioInit();setMute(!MUTE);if(!MUTE)play('select')};
