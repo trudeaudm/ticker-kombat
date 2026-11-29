@@ -718,8 +718,8 @@ async function loadCards(){
  RC.cards=out;
 }
 async function loadStatus(){
- await Promise.all(RC.cards.map(async c=>{try{const w=words(await call(RADDR,'0x42d21ef7'+pad(hx(c.i))));
-  RC.st[c.i]={id:u(w[0]),bell:Number(u(w[1])),open:u(w[2])===1n,wA:Number(u(w[3]))/1e4,wB:Number(u(w[4]))/1e4,amtA:u(w[5]),amtB:u(w[6]),round:Number(u(w[9])),stage:Number(u(w[10])),winsA:Number(u(w[11])),winsB:Number(u(w[12])),fbell:Number(u(w[15])),lastA:sgn(u(w[16])),lastB:sgn(u(w[17]))}}catch(x){}}));
+ await Promise.all(RC.cards.map(async c=>{try{const w=words(await call(RADDR,'0x42d21ef7'+pad(hx(c.i))));const f=words(await call(RADDR,'0x46d8090e'+w[0]));
+  RC.st[c.i]={id:u(w[0]),bell:Number(u(w[1])),open:u(w[2])===1n,wA:Number(u(w[3]))/1e4,wB:Number(u(w[4]))/1e4,amtA:u(f[0]),amtB:u(f[1]),round:Number(u(f[4])),stage:Number(u(f[5])),winsA:Number(u(f[6])),winsB:Number(u(f[7])),fbell:Number(u(f[10])),lastA:sgn(u(f[11])),lastB:sgn(u(f[12]))}}catch(x){}}));
  RC.at=nowS();
 }
 function cardLine(c,s){

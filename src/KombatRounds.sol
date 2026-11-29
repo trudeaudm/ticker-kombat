@@ -100,7 +100,7 @@ contract KombatRounds {
     bool public paused;
 
     Card[] internal cards;
-    mapping(uint256 => Fight) public fights;
+    mapping(uint256 => Fight) internal fights;
     mapping(uint256 => Snap[3]) internal snaps;
     mapping(uint256 => mapping(address => uint256)) public amtA;
     mapping(uint256 => mapping(address => uint256)) public amtB;
@@ -363,18 +363,17 @@ contract KombatRounds {
         return (c.a.pool, c.b.pool, c.tickA, c.tickB, c.live, c.bo, c.ko);
     }
 
-    /// @notice Everything the game screen needs for a card's current fight in one call.
-    function status(uint256 card)
-        external
-        view
-        returns (uint256 id, uint256 bell, bool open, uint256 wA, uint256 wB, Fight memory f)
-    {
+    function getFight(uint256 id) external view returns (Fight memory) {
+        return fights[id];
+    }
+
+    /// @notice The card's current fight: its id, first bell, whether wagers are open, and the share weights.
+    function status(uint256 card) external view returns (uint256 id, uint256 bell, bool open, uint256 wA, uint256 wB) {
         uint256 cur;
         (cur, bell) = current(card);
         id = fightId(card, cur);
         open = bettingOpen(id);
         (wA, wB) = weights(id);
-        f = fights[id];
     }
 
     function getSnap(uint256 id, uint256 i) external view returns (Snap memory) {

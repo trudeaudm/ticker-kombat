@@ -84,7 +84,8 @@ contract KombatRoundsTest {
     }
 
     function _f(uint256 id) internal view returns (uint8 round, uint8 winsA, uint8 winsB, uint8 result, bool ko) {
-        (,,,, round,, winsA, winsB, result, ko,,,) = kr.fights(id);
+        KombatRounds.Fight memory f = kr.getFight(id);
+        return (f.round, f.winsA, f.winsB, f.result, f.ko);
     }
 
     function test_detectsPoolsAndOpensWindow() public view {
@@ -139,8 +140,7 @@ contract KombatRoundsTest {
         _eq(cur, 0, "same index");
         _eq(bell, T + 900, "rolled by 5 min steps");
         _bet(alice, bo3, 0, 1e6); // persists the rolled window
-        (,,,,,,,,,, uint64 fb,,) = kr.fights(kr.fightId(bo3, 0));
-        _eq(fb, T + 900, "fight bell fixed by first bet");
+        _eq(kr.getFight(kr.fightId(bo3, 0)).bell, T + 900, "fight bell fixed by first bet");
     }
 
     function test_mixedPoolTypes() public {
@@ -172,8 +172,7 @@ contract KombatRoundsTest {
         _eq(wB, 20000, "trailer 2x");
         vm.prank(carol);
         kr.back(bo3, 0, 1, 2e6); // TSLA at 2x -> 4e6 shares
-        (,,, uint256 shB,,,,,,,,,) = kr.fights(id);
-        _eq(shB, 8e6, "bob 4 + carol 4 shares");
+        _eq(kr.getFight(id).shB, 8e6, "bob 4 + carol 4 shares");
         _round(id, 1, 1005, -2010); // TSLA (token1) +10 ticks: TSLA wins R2 -> 1-1
         (round, wa,,,) = _f(id);
         _eq(round, 2, "two rounds");
