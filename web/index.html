@@ -603,7 +603,7 @@ function renderLB(){
 }
 
 /* ---------- wallet / Base mainnet ---------- */
-const ARENA_ADDR='';/* set after `forge script script/Deploy.s.sol` (or ?arena=0x… for testing) */
+const ARENA_ADDR='0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e';/* set after `forge script script/Deploy.s.sol` (or ?arena=0x… for testing) */
 const ARENA=(new URLSearchParams(location.search).get('arena')||ARENA_ADDR).trim();
 const eth=window.ethereum;let acct=null,chain=null;
 const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
