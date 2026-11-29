@@ -154,7 +154,7 @@ const F={
  AMZN:{n:'Amazon',nick:'Same-Day',c:'#ff9a1f',d:'#7a3d00',p:224.8,mv:'SAME-DAY UPPERCUT',acc:'smile',addr:'0xb200000000000000000000d9192b6B456483C2E8'},
  MSTR:{n:'Strategy',nick:'The Treasury',c:'#ff6a2b',d:'#7a2100',p:81.54,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
 };
-let BOUTS=[['NVDA','TSLA'],['AAPL','MSFT'],['META','GOOGL'],['MSTR','AMZN']];
+let BOUTS=[['NVDA','TSLA'],['AAPL','AMZN'],['META','GOOGL'],['MSTR','AMZN']];
 const POOL={};/* ticker -> {tier, liq, dex} from /api/roster */
 const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
 function addFighter(x){
@@ -169,21 +169,16 @@ async function loadRoster(){
   const main=j.stocks.filter(x=>x.tier==='main').sort((a,b)=>b.liq-a.liq).map(x=>x.t);
   const wb=[];for(let i=0;i+1<wild.length&&wb.length<4;i+=2)wb.push([wild[i],wild[i+1]]);
   if(wild.length%2&&main.length&&wb.length<4)wb.push([wild[wild.length-1],main[0]]);
-  BOUTS=[...BOUTS,...wb];renderSel();
+  const ok=x=>POOL[x]&&POOL[x].tier!=='none';
+  BOUTS=[...BOUTS.filter(([a,b])=>ok(a)&&ok(b)),...wb];renderSel();
  }catch(e){}
 }
 const TICK=420,LEN=60000;
-/* ---------- price sources: live market quotes, real 1-min session replay, or simulated ---------- */
-/* Served by server.js on the same origin (/api/quote, /api/history). Opened anywhere else, fights fall back to simulated ticks. */
+/* ---------- price sources: live Base pool ticks, a replay of the pool's real 1-min tape, or simulated ---------- */
+/* All prices are onchain on Base, served by server.js on the same origin (/api/pool live ticks, /api/history pool candles).
+   Opened anywhere else, fights fall back to simulated ticks. */
 const FERR={};
 const fetchT=(u,ms=8000)=>{const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(u,{signal:c.signal,cache:'no-store'}).then(async r=>{if(!r.ok){let m='HTTP '+r.status;try{m+=' '+((await r.clone().json()).error||'')}catch(_){}FERR.prices=m.trim();console.warn('[feed]',m,u)}return r},e=>{FERR.prices=e.name==='AbortError'?'timeout':'unreachable';console.warn('[feed]',e,u);throw e}).finally(()=>clearTimeout(t))};
-const quote=async t=>{const r=await fetchT('/api/quote?sym='+t);if(!r.ok)throw 0;return r.json()};
-async function latest(A,B){return Promise.all([quote(A),quote(B)])}
-function liveSource(A,B,l){
- const cur=[l[0].p,l[1].p];let on=true;
- const poll=async()=>{while(on){try{const q=await latest(A,B);if(q[0].p>0&&q[1].p>0){cur[0]=q[0].p;cur[1]=q[1].p}}catch(e){}await new Promise(r=>setTimeout(r,1500))}};poll();
- return{mode:'live',label:'LIVE MARKET PRICES',ko:l.ko||.002,len:LEN,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
-}
 const MT=200;
 /* Volatility scaling: KO lead = K x the pair's relative 1-min volatility x sqrt(minutes the fight covers).
    Calm pairs and wild pairs both take a similar number of hits to finish. */
@@ -206,7 +201,7 @@ async function sessionSource(A,B){
  const seg=segs.filter(([x,y])=>y-x>=60).pop();if(!seg)throw 0;
  const w=ts.slice(seg[0],seg[1]);let i=0;
  const day=new Date(w[0]*1000).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric'});
- return{mode:'session',label:'FULL SESSION · '+day.toUpperCase(),ko:volKO(ma,mb,w.length,.03),len:w.length*MT,first:[ma.get(w[0]),mb.get(w[0])],next:()=>{i=Math.min(w.length-1,i+1);return[ma.get(w[i]),mb.get(w[i])]},clock:()=>etTime(w[i]),prog:()=>i/(w.length-1),close:()=>{}};
+ return{mode:'session',label:'BASE POOL TAPE · '+day.toUpperCase(),ko:volKO(ma,mb,w.length,.03),len:w.length*MT,first:[ma.get(w[0]),mb.get(w[0])],next:()=>{i=Math.min(w.length-1,i+1);return[ma.get(w[i]),mb.get(w[i])]},clock:()=>etTime(w[i]),prog:()=>i/(w.length-1),close:()=>{}};
 }
 function simSession(A,B){const s=simSource(A,B);let i=0;const n=390,nx=s.next;return{...s,label:'SIMULATED SESSION',ko:.03,len:n*MT,next:()=>{i=Math.min(n-1,i+1);return nx()},clock:()=>{const m=570+i;return `${Math.floor(m/60)%12||12}:${String(m%60).padStart(2,'0')}`},prog:()=>i/(n-1)}}
 async function replaySource(A,B){
@@ -218,7 +213,7 @@ async function replaySource(A,B){
  if(!seg||seg[1]-seg[0]<30)throw 0;
  const n=Math.min(N,seg[1]-seg[0]),o=seg[0]+Math.floor(rnd()*(seg[1]-seg[0]-n+1)),w=ts.slice(o,o+n);
  let i=0;const day=new Date(w[0]*1000).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
- return{mode:'replay',label:'REPLAY · '+day.toUpperCase()+' ET',ko:volKO(ma,mb,n,.01),len:n*TICK,first:[ma.get(w[0]),mb.get(w[0])],next:()=>{i=Math.min(n-1,i+1);return[ma.get(w[i]),mb.get(w[i])]},close:()=>{}};
+ return{mode:'replay',label:'BASE POOL REPLAY · '+day.toUpperCase()+' ET',ko:volKO(ma,mb,n,.01),len:n*TICK,first:[ma.get(w[0]),mb.get(w[0])],next:()=>{i=Math.min(n-1,i+1);return[ma.get(w[i]),mb.get(w[i])]},close:()=>{}};
 }
 function simSource(A,B){
  const p=[F[A].p,F[B].p];
@@ -227,7 +222,6 @@ function simSource(A,B){
 async function prepFeed(A,B){
  if(S.mode==='marathon'){try{return await sessionSource(A,B)}catch(e){}return simSession(A,B)}
  if(POOL[A]&&POOL[B]&&POOL[A].tier!=='none'&&POOL[B].tier!=='none'){try{return await poolSource(A,B)}catch(e){}}
- try{const l=await latest(A,B);if(l[0].open&&l[1].open){l.ko=await histKO(A,B,1,.002);return liveSource(A,B,l)}}catch(e){}
  try{return await replaySource(A,B)}catch(e){}
  return simSource(A,B);
 }
@@ -685,10 +679,10 @@ const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'�
 setMute(MUTE);$('#mute').onclick=()=>{audioInit();setMute(!MUTE);if(!MUTE)play('select')};
 $('#mainread').onclick=readStocks;
 $('#meA').onclick=()=>backMain(0);$('#meB').onclick=()=>backMain(1);$('#meclaim').onclick=claimMain;
-loadMain();setInterval(loadMain,60000);loadRoster();
+loadMain();setInterval(loadMain,60000);
 
 $('#pts').textContent=fmt(S.pts);renderSel();renderLB();requestAnimationFrame(frame);
-latest('NVDA','TSLA').then(l=>{if(l[0].open&&l[1].open){$('#feedtag').textContent='● LIVE MARKET PRICES';return}return replaySource('NVDA','TSLA').then(()=>{$('#feedtag').textContent='MARKET CLOSED · FIGHTS REPLAY THE LAST SESSION'})}).catch(()=>{$('#feedtag').textContent='SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
+loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
 }
 </script>
 

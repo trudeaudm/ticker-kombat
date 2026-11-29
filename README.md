@@ -32,14 +32,15 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 
 | Source | When | Notes |
 |---|---|---|
-| **Live Base pools** (Aerodrome/Uniswap via DexScreener) | Whenever both fighters have an eligible pool, 24/7 including weekends | Polled every 2s and cached server-side |
-| Live market quotes (Yahoo chart API) | US market hours, for a stock without a pool | |
-| Real-session replay (1-min closes) | Market closed | Sprint replays a stretch, Marathon replays the full session |
+| **Live Base pools** (Aerodrome/Uniswap via DexScreener) | Sprint, 24/7 including weekends | Polled every 2s and cached server-side |
+| **Base pool tape** (the same pool's 1-min candles via GeckoTerminal, gaps forward-filled) | Marathon, and Sprint if a live read fails | Last ~1,000 minutes, cached 5 min |
 | Simulated | No server reachable | Labelled on screen |
+
+Every price is onchain on Base. There are no off-chain market data feeds. A stock without an eligible pool (MSFTc, for now) doesn't fight.
 
 **Pool tiers.** Each Coinbase tokenized stock is matched to its deepest pool on Base. Pools with $250k or more of liquidity go on the main card (`MAIN_LIQ`). Pools from $25k to $250k become **wildcard** fights: thinner, swingier and marked in red (`WILD_LIQ`). Anything thinner is excluded. On Nov 29, 2026 the deepest pools held $0.46M to $2.6M (e.g. AMZNc $2.64M, NVDAc $2.42M, GOOGLc $1.69M), with roughly 20 to 1,250 trades an hour even on a Sunday. MSFTc had no pool.
 
-**Volatility scaling.** The KO lead is set per fight: 1.25 × the pair's relative 1-minute volatility (from the last 5 days) × √(minutes the fight covers). On top of that, no single tick can move the fight more than 35% of the KO lead. So a wild pool doesn't one-shot anyone, and calm pairs still produce knockouts.
+**Volatility scaling.** The KO lead is set per fight: 1.25 × the pair's relative 1-minute volatility (from the pool tape) × √(minutes the fight covers). On top of that, no single tick can move the fight more than 35% of the KO lead. So a wild pool doesn't one-shot anyone, and calm pairs still produce knockouts.
 
 **Manipulation.** Pool prices drive the free points fights only. Someone could push a thin pool for a few seconds, which is why the damage cap and tiers exist. Real-money Main Event bouts settle on Chainlink/Coinbase NAV feeds onchain, never on pool prices.
 
