@@ -30,7 +30,7 @@ contract KombatArenaTest {
         nvda = new MockFeed("NVDAc / USD", 182_40000000);
         tsla = new MockFeed("TSLAc / USD", 409_70000000);
         arena = new KombatArena(IERC20(address(usdc)), treasury);
-        arena.setMaxStake(1000e6);
+        arena.setStakeLimits(0.1e6, 1000e6);
         id = arena.createBout(address(nvda), address(tsla), 1_000_100, 1_003_700, 200, "NVDA", "TSLA");
         for (uint256 i; i < 3; i++) {
             address u = [alice, bob, carol][i];
@@ -63,7 +63,8 @@ contract KombatArenaTest {
         vm.warp(1_000_200);
         nvda.set(186_10000000); // +2.03%
         arena.knockout(id);
-        (,,,,, uint8 result, bool ko,,,,,,) = arena.bouts(id);
+        KombatArena.Bout memory bt = arena.getBout(id);
+        (uint8 result, bool ko) = (bt.result, bt.ko);
         _eq(result, 1, "A should win");
         require(ko, "should be KO");
         // pool 1000, fee 3% = 30, net 970; alice 100/400, carol 300/400
@@ -90,7 +91,8 @@ contract KombatArenaTest {
         vm.warp(1_003_700);
         tsla.set(412_00000000); // TSLA +0.56%, NVDA flat
         arena.settle(id);
-        (,,,,, uint8 result, bool ko,,,,,,) = arena.bouts(id);
+        KombatArena.Bout memory bt = arena.getBout(id);
+        (uint8 result, bool ko) = (bt.result, bt.ko);
         _eq(result, 2, "B should win");
         require(!ko, "decision, not KO");
         _eq(arena.claimable(id, bob), 970e6, "bob takes net pool");
@@ -114,7 +116,7 @@ contract KombatArenaTest {
     }
 
     function test_stakeCapPerPlayer() public {
-        arena.setMaxStake(150e6);
+        arena.setStakeLimits(0.1e6, 150e6);
         vm.prank(alice);
         arena.back(id, 1, 50e6); // alice now has 150 across both sides
         vm.prank(alice);
@@ -133,8 +135,20 @@ contract KombatArenaTest {
         _eq(usdc.balanceOf(alice), 1000e6, "alice refunded");
     }
 
+    function test_minStake() public {
+        vm.prank(alice);
+        vm.expectRevert(KombatArena.BadParams.selector);
+        arena.back(id, 0, 0.09e6);
+    }
+
+    function test_defaultLimitsMatchLaunchPlan() public {
+        KombatArena fresh = new KombatArena(IERC20(address(usdc)), treasury);
+        _eq(fresh.minStake(), 0.1e6, "min $0.10");
+        _eq(fresh.maxStake(), 10e6, "max $10");
+    }
+
     function test_tickersStored() public view {
-        (,,,,,,,,,,, bytes8 ta, bytes8 tb) = arena.bouts(id);
-        require(ta == bytes8("NVDA") && tb == bytes8("TSLA"), "tickers");
+        KombatArena.Bout memory bt = arena.getBout(id);
+        require(bt.tickA == bytes8("NVDA") && bt.tickB == bytes8("TSLA"), "tickers");
     }
 }
