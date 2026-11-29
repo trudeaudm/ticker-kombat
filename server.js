@@ -11,6 +11,8 @@ const PORT = process.env.PORT || 10000;
 // Pool tiers (USD liquidity of the deepest pool): main card, wildcard (thin, swingier), or not allowed.
 const MAIN_LIQ = +process.env.MAIN_LIQ || 250000;
 const WILD_LIQ = +process.env.WILD_LIQ || 25000;
+// A stock also needs real trading right now: at least this much USD volume in its pool over the last 5 minutes.
+const MIN_VOL5 = +process.env.MIN_VOL5 || 1000;
 const UA = 'ticker-kombat/1.0';
 const cache = new Map();
 
@@ -33,7 +35,7 @@ function cached(key, ttlMs, fn) {
 
 // Coinbase tokenized stocks on Base, each with its deepest DEX pool (via DexScreener), tiered by liquidity.
 function roster() {
-  return cached('roster', 10 * 60 * 1000, async () => {
+  return cached('roster', 60 * 1000, async () => {
     const list = await getJSON('https://api.coinbase.com/v1/tokenized-stocks');
     const toks = (Array.isArray(list) ? list : Object.values(list).find(Array.isArray) || [])
       .filter((t) => t && t.contract_address && t.symbol);
@@ -47,11 +49,12 @@ function roster() {
           .filter((p) => p.baseToken && p.baseToken.address.toLowerCase() === a && p.priceUsd)
           .sort((x, y) => ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0];
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
+        const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
         out.push({
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
-          pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq),
+          pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5),
           p: best ? +best.priceUsd : t.nav_price ? +t.nav_price : null,
-          tier: liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+          tier: vol5 < MIN_VOL5 ? 'none' : liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
       }
     }
@@ -97,7 +100,7 @@ function json(res, code, body) {
 async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
-    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, stocks: await roster() });
+    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minVol5: MIN_VOL5, stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));

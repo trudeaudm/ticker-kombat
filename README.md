@@ -38,7 +38,7 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 
 Every price is onchain on Base. There are no off-chain market data feeds. A stock without an eligible pool (MSFTc, for now) doesn't fight.
 
-**Pool tiers.** Each Coinbase tokenized stock is matched to its deepest pool on Base. Pools with $250k or more of liquidity go on the main card (`MAIN_LIQ`). Pools from $25k to $250k become **wildcard** fights: thinner, swingier and marked in red (`WILD_LIQ`). Anything thinner is excluded. On Nov 29, 2026 the deepest pools held $0.46M to $2.6M (e.g. AMZNc $2.64M, NVDAc $2.42M, GOOGLc $1.69M), with roughly 20 to 1,250 trades an hour even on a Sunday. MSFTc had no pool.
+**Pool tiers.** Each Coinbase tokenized stock is matched to its deepest pool on Base. Pools with $250k or more of liquidity go on the main card (`MAIN_LIQ`). Pools from $25k to $250k become **wildcard** fights: thinner, swingier and marked in red (`WILD_LIQ`). Anything thinner is excluded, and so is any stock whose pool traded less than $1k in the last 5 minutes (`MIN_VOL5`, checked every minute). On Nov 29, 2026 the deepest pools held $0.46M to $2.6M (e.g. AMZNc $2.64M, NVDAc $2.42M, GOOGLc $1.69M), with roughly 20 to 1,250 trades an hour even on a Sunday. MSFTc had no pool.
 
 **Volatility scaling.** The KO lead is set per fight: 1.25 × the pair's relative 1-minute volatility (from the pool tape) × √(minutes the fight covers). On top of that, no single tick can move the fight more than 35% of the KO lead. So a wild pool doesn't one-shot anyone, and calm pairs still produce knockouts.
 
