@@ -1,0 +1,6 @@
+{
+  "name": "ticker-kombat",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
