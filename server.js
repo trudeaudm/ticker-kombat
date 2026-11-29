@@ -1,48 +1,18 @@
 // Ticker Kombat web server: serves web/ and a tiny same-origin price API.
-// No dependencies (Node 18+). Prices come from Yahoo Finance's public chart endpoint,
-// cached server-side so every player shares one upstream request.
+// No dependencies (Node 18+). Every price is onchain on Base: live ticks from each stock's
+// deepest DEX pool (DexScreener), history from that pool's 1-minute candles (GeckoTerminal).
+// Responses are cached server-side so every player shares one upstream request.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, 'web');
 const PORT = process.env.PORT || 10000;
-const TICKERS = new Set(['NVDA', 'TSLA', 'AAPL', 'MSFT', 'META', 'GOOGL', 'AMZN', 'MSTR']);
 // Pool tiers (USD liquidity of the deepest pool): main card, wildcard (thin, swingier), or not allowed.
 const MAIN_LIQ = +process.env.MAIN_LIQ || 250000;
 const WILD_LIQ = +process.env.WILD_LIQ || 25000;
-const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const UA = 'ticker-kombat/1.0';
 const cache = new Map();
-
-async function chart(sym, range, ttlMs) {
-  const key = sym + range;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
-  if (hit && hit.pending) return hit.pending;
-  const pending = (async () => {
-    let lastErr;
-    for (const host of ['query1', 'query2']) {
-      try {
-        const r = await fetch(`https://${host}.finance.yahoo.com/v8/finance/chart/${sym}?range=${range}&interval=1m&includePrePost=false`, {
-          headers: { 'User-Agent': UA, Accept: 'application/json' },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!r.ok) throw new Error(`${host} HTTP ${r.status}`);
-        const j = await r.json();
-        const res = j.chart && j.chart.result && j.chart.result[0];
-        if (!res) throw new Error(`${host} empty`);
-        cache.set(key, { at: Date.now(), data: res });
-        return res;
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-    cache.delete(key);
-    throw lastErr;
-  })();
-  cache.set(key, { ...(hit || {}), pending });
-  return pending;
-}
 
 async function getJSON(url, ms = 8000) {
   const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
@@ -99,6 +69,26 @@ function pool(sym) {
   });
 }
 
+// 1-minute candles of the stock's deepest Base pool (GeckoTerminal, keyless).
+// Minutes without a trade are forward-filled so the series has no holes.
+function poolHistory(sym) {
+  return cached('ph' + sym, 5 * 60 * 1000, async () => {
+    const r = (await roster()).find((x) => x.t === sym);
+    if (!r || !r.pair || r.tier === 'none') throw new Error('no eligible pool');
+    const j = await getJSON(`https://api.geckoterminal.com/api/v2/networks/base/pools/${r.pair}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&token=${r.addr}`, 8000);
+    const rows = (((j.data || {}).attributes || {}).ohlcv_list || []).map((x) => [+x[0], +x[4]]).filter((x) => x[1] > 0).sort((a, b) => a[0] - b[0]);
+    if (!rows.length) throw new Error('no pool candles');
+    const t = [], c = [];
+    const end = Math.floor(Date.now() / 60000) * 60;
+    let k = 0, last = rows[0][1];
+    for (let m = Math.floor(rows[0][0] / 60) * 60; m <= end; m += 60) {
+      while (k < rows.length && rows[k][0] <= m) last = rows[k++][1];
+      t.push(m); c.push(+last.toFixed(4));
+    }
+    return { sym, t: t.slice(-1000), c: c.slice(-1000), dex: r.dex, tier: r.tier };
+  });
+}
+
 function json(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -110,24 +100,7 @@ async function api(url, res) {
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
-    if (!TICKERS.has(sym) && !(await roster().catch(() => [])).some((x) => x.t === sym)) return json(res, 400, { error: 'unknown ticker' });
-    if (url.pathname === '/api/quote') {
-      const c = await chart(sym, '1d', 1500);
-      const m = c.meta;
-      const reg = m.currentTradingPeriod && m.currentTradingPeriod.regular;
-      const now = Date.now() / 1000;
-      return json(res, 200, {
-        sym, p: m.regularMarketPrice, t: m.regularMarketTime,
-        open: !!reg && now >= reg.start && now < reg.end && now - m.regularMarketTime < 300,
-      });
-    }
-    if (url.pathname === '/api/history') {
-      const c = await chart(sym, '5d', 5 * 60 * 1000);
-      const t = [], cl = [];
-      const close = (c.indicators.quote[0] || {}).close || [];
-      (c.timestamp || []).forEach((ts, i) => { if (close[i] != null) { t.push(ts); cl.push(+close[i].toFixed(4)); } });
-      return json(res, 200, { sym, t, c: cl });
-    }
+    if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));
     json(res, 404, { error: 'not found' });
   } catch (e) {
     json(res, 502, { error: String(e.message || e) });
