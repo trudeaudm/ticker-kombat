@@ -29,6 +29,8 @@ contract KombatArena {
         int256 b0;
         uint256 poolA;
         uint256 poolB;
+        bytes8 tickA; // display tickers, e.g. "NVDA"
+        bytes8 tickB;
     }
 
     IERC20 public immutable token;
@@ -37,6 +39,9 @@ contract KombatArena {
     uint16 public feeBps = 300;
     uint256 public maxStale = 3 days;
     uint256 public latestBoutId;
+    /// @notice Per-player, per-bout stake cap (USDC, 6 decimals). Keeps exposure small while the code is unaudited.
+    uint256 public maxStake = 100e6;
+    bool public paused;
 
     mapping(uint256 => Bout) public bouts;
     mapping(uint256 => mapping(address => uint256)) public stakeA;
@@ -58,6 +63,8 @@ contract KombatArena {
     error Nothing();
     error StaleFeed();
     error TransferFailed();
+    error OverCap();
+    error Paused();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -72,7 +79,15 @@ contract KombatArena {
 
     // ---------------------------------------------------------------- admin
 
-    function createBout(address feedA, address feedB, uint64 start, uint64 end, uint16 koBps)
+    function createBout(
+        address feedA,
+        address feedB,
+        uint64 start,
+        uint64 end,
+        uint16 koBps,
+        bytes8 tickA,
+        bytes8 tickB
+    )
         external
         onlyOwner
         returns (uint256 id)
@@ -85,6 +100,8 @@ contract KombatArena {
         b.start = start;
         b.end = end;
         b.koBps = koBps;
+        b.tickA = tickA;
+        b.tickB = tickB;
         emit BoutCreated(id, feedA, feedB, start, end, koBps);
     }
 
@@ -102,6 +119,15 @@ contract KombatArena {
         treasury = _treasury;
     }
 
+    function setMaxStake(uint256 m) external onlyOwner {
+        maxStake = m;
+    }
+
+    /// @notice Stops new stakes. Settling, refunds and claims keep working.
+    function setPaused(bool p) external onlyOwner {
+        paused = p;
+    }
+
     function setMaxStale(uint256 s) external onlyOwner {
         maxStale = s;
     }
@@ -116,7 +142,9 @@ contract KombatArena {
     function back(uint256 id, uint8 side, uint256 amount) external {
         Bout storage b = bouts[id];
         if (b.end == 0 || side > 1 || amount == 0) revert BadParams();
+        if (paused) revert Paused();
         if (block.timestamp >= b.start || b.result != 0) revert Closed();
+        if (stakeA[id][msg.sender] + stakeB[id][msg.sender] + amount > maxStake) revert OverCap();
         if (!token.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
         if (side == 0) {
             b.poolA += amount;
