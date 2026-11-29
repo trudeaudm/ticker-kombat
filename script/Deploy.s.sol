@@ -1,31 +1,58 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {KombatArena, IERC20} from "../src/KombatArena.sol";
-import {MockFeed} from "../src/MockFeed.sol";
+import {KombatArena, IERC20, IFeed} from "../src/KombatArena.sol";
 
 interface Vm {
     function startBroadcast() external;
     function stopBroadcast() external;
+    function envAddress(string calldata) external view returns (address);
     function envOr(string calldata, address) external view returns (address);
+    function envOr(string calldata, uint256) external view returns (uint256);
+    function envOr(string calldata, string calldata) external view returns (string memory);
 }
 
-/// Base Sepolia: deploys two mock stock feeds, the arena (test USDC), and opens the first bout.
-///   forge script script/Deploy.s.sol --rpc-url https://sepolia.base.org --broadcast --account <keystore>
+interface IDecimals {
+    function decimals() external view returns (uint8);
+}
+
+/// Base mainnet. Deploys the arena (unless ARENA is set) and opens one bout.
+///
+///   FEED_A=0x... FEED_B=0x... TICK_A=TSLA TICK_B=GOOGL \
+///   forge script script/Deploy.s.sol --rpc-url https://mainnet.base.org --broadcast --account deployer
+///
+/// Optional env: ARENA (reuse an existing arena), START (unix, default now+2h),
+/// DURATION (seconds, default 1 day), KO_BPS (default 300 = 3%).
 contract Deploy {
     Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-    // Circle test USDC on Base Sepolia
-    address constant USDC_SEPOLIA = 0x036CbD53842c5426634e7929541eC2318f3dCF7e;
+    address constant USDC_BASE = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
 
     function run() external {
-        address usdc = vm.envOr("USDC", USDC_SEPOLIA);
+        address feedA = vm.envAddress("FEED_A");
+        address feedB = vm.envAddress("FEED_B");
+        _check(feedA);
+        _check(feedB);
+        uint64 start = uint64(vm.envOr("START", block.timestamp + 2 hours));
+        uint64 end = start + uint64(vm.envOr("DURATION", uint256(1 days)));
+        uint16 ko = uint16(vm.envOr("KO_BPS", uint256(300)));
+        bytes8 ta = bytes8(bytes(vm.envOr("TICK_A", string("A"))));
+        bytes8 tb = bytes8(bytes(vm.envOr("TICK_B", string("B"))));
+
         vm.startBroadcast();
-        MockFeed nvda = new MockFeed("NVDAc / USD", 182_40000000);
-        MockFeed tsla = new MockFeed("TSLAc / USD", 409_70000000);
-        KombatArena arena = new KombatArena(IERC20(usdc), address(0xdead));
-        arena.setFee(300, arena.owner()); // fees go to the deployer
-        uint64 start = uint64(block.timestamp + 1 hours);
-        arena.createBout(address(nvda), address(tsla), start, start + 1 hours, 200);
+        KombatArena arena = KombatArena(vm.envOr("ARENA", address(0)));
+        if (address(arena) == address(0)) {
+            arena = new KombatArena(IERC20(USDC_BASE), address(0xdead));
+            arena.setFee(300, arena.owner()); // fees go to the deployer
+        }
+        arena.createBout(feedA, feedB, start, end, ko, ta, tb);
         vm.stopBroadcast();
+    }
+
+    /// Refuse to open a bout on anything that isn't a live 8-decimal price feed.
+    function _check(address feed) internal view {
+        require(IDecimals(feed).decimals() == 8, "feed must have 8 decimals");
+        (, int256 ans,, uint256 updatedAt,) = IFeed(feed).latestRoundData();
+        require(ans > 0, "feed has no price");
+        require(block.timestamp - updatedAt < 3 days, "feed is stale");
     }
 }

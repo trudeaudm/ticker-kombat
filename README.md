@@ -12,15 +12,15 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 |---|---|
 | `server.js` | Serves the game and a small same-origin price API (live quotes and 1-minute history). |
 | `web/index.html` | The game. One static file, no build step. Canvas arena, points mode, wallet connect, and the Base integration. |
-| `src/KombatArena.sol` | Parimutuel arena. Players `back` a side in USDC before the bell. Anyone can ring the `bell` (snapshots the Chainlink prices), call a `knockout` once the lead reaches `koBps`, or `settle` at the end. Winners `claim` pro rata, less a 3% fee. |
+| `src/KombatArena.sol` | Parimutuel arena. Players `back` a side in USDC before the bell ($0.10 to $10 each). Anyone can ring the `bell` (snapshots the Chainlink prices), call a `knockout` once the lead reaches `koBps`, or `settle` at the end. Winners `claim` pro rata, less a 3% fee. |
 | `src/MockFeed.sol` | Testnet stand-in for a Chainlink tokenized-equity feed (8 decimals). |
 | `test/` | Foundry tests (no dependencies). CI runs them on every push. |
-| `script/Deploy.s.sol` | Deploys mock feeds and the arena to Base Sepolia, and opens a bout one hour out. |
+| `script/Deploy.s.sol` | Deploys the arena to Base mainnet (real USDC) and opens a bout. Checks the feeds first. |
 
 ## Base integration (today)
 
 - **Read my stocks**: on Base mainnet it reads your Coinbase tokenized stock balances with `balanceOfUI` (B20, multiplier-adjusted). The addresses come from base.org/stocks.
-- **Back with USDC**: on Base Sepolia it calls `approve` and then `KombatArena.back(latestBoutId, side, amount)`.
+- **Main Event**: reads the current bout from the arena on Base mainnet, then backs a fighter with USDC (`approve` + `back`) and claims winnings.
 - **Points mode** works with no wallet, so anyone can play instantly.
 
 ## Where the punches come from
@@ -39,18 +39,33 @@ The onchain arena settles on Chainlink tokenized-equity feeds. Chainlink updates
 
 On Render, go to **New → Blueprint** and pick this repo. `render.yaml` creates a free Node web service running `node server.js`. Locally, run `node server.js` and open http://localhost:10000.
 
-## Deploy the contracts (Base Sepolia)
+## Deploy the contracts (Base mainnet)
+
+> ⚠️ **The contract is unaudited and holds real USDC.** Launch limits are $0.10 minimum and $10 maximum per player per bout (`setStakeLimits`). The owner can `setPaused(true)` to stop new stakes and `cancel(id)` to refund a bout. Claims and refunds keep working while paused.
 
 ```bash
 curl -L https://foundry.paradigm.xyz | bash && foundryup
 forge test
-cast wallet import deployer --interactive          # once
-forge script script/Deploy.s.sol --rpc-url https://sepolia.base.org --broadcast --account deployer
+cast wallet import deployer --interactive          # once; fund it with ~$2 of ETH on Base
+
+FEED_A=0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4 TICK_A=TSLA \
+FEED_B=0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2 TICK_B=GOOGL \
+forge script script/Deploy.s.sol --rpc-url https://mainnet.base.org --broadcast --account deployer
 ```
 
-Get test ETH from a Base Sepolia faucet and test USDC from faucet.circle.com. Paste the printed `KombatArena` address into **Your corner → Arena contract** in the game. Then tick "Back with USDC" on the fight card.
+- The script checks that each feed returns a fresh 8-decimal price before it opens anything.
+- The feed addresses above are the Coinbase NAV feeds for TSLAc and GOOGLc listed by `api.coinbase.com/v1/tokenized-stocks/nav-feeds`. MSTRc is `0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a`. Chainlink's tokenized-equity feeds work too.
+- Defaults: the bell rings 2 hours after deploy, the bout runs 1 day, and KO is a 3% lead. Override with `START`, `DURATION` and `KO_BPS`.
+- To open the next bout on the same arena, add `ARENA=0x…`.
+- Put the printed `KombatArena` address in `ARENA_ADDR` at the top of the wallet section in `web/index.html`, then push. For a quick test without a deploy, add `?arena=0x…` to the site URL.
 
-To run a bout: call `bell(id)` after the start time, update the mock feeds with `cast send <feed> "set(int256)" <price>`, then call `knockout(id)` or `settle(id)`. On mainnet, point `createBout` at the real Chainlink tokenized-equity feeds and schedule bouts during US market hours.
+Keepers (anyone can call them, from a cron or by hand):
+
+```bash
+cast send $ARENA "bell(uint256)" 1 --rpc-url https://mainnet.base.org --account deployer      # after START
+cast send $ARENA "knockout(uint256)" 1 ...                                                   # whenever the lead hits KO
+cast send $ARENA "settle(uint256)" 1 ...                                                     # after END
+```
 
 ## Roadmap to the Dec 12 submission
 
