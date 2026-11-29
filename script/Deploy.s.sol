@@ -5,6 +5,7 @@ import {KombatArena, IERC20, IFeed} from "../src/KombatArena.sol";
 
 interface Vm {
     function startBroadcast() external;
+    function startBroadcast(uint256 privateKey) external;
     function stopBroadcast() external;
     function envAddress(string calldata) external view returns (address);
     function envOr(string calldata, address) external view returns (address);
@@ -18,8 +19,8 @@ interface IDecimals {
 
 /// Base mainnet. Deploys the arena (unless ARENA is set) and opens one bout.
 ///
-///   FEED_A=0x... FEED_B=0x... TICK_A=TSLA TICK_B=GOOGL \
-///   forge script script/Deploy.s.sol --rpc-url https://mainnet.base.org --broadcast --account deployer
+///   cp .env.example .env   # fill in PRIVATE_KEY (forge loads .env automatically)
+///   forge script script/Deploy.s.sol --rpc-url base --broadcast
 ///
 /// Optional env: ARENA (reuse an existing arena), START (unix, default now+2h),
 /// DURATION (seconds, default 1 day), KO_BPS (default 300 = 3%).
@@ -38,7 +39,9 @@ contract Deploy {
         bytes8 ta = bytes8(bytes(vm.envOr("TICK_A", string("A"))));
         bytes8 tb = bytes8(bytes(vm.envOr("TICK_B", string("B"))));
 
-        vm.startBroadcast();
+        uint256 pk = vm.envOr("PRIVATE_KEY", uint256(0));
+        if (pk != 0) vm.startBroadcast(pk);
+        else vm.startBroadcast();
         KombatArena arena = KombatArena(vm.envOr("ARENA", address(0)));
         if (address(arena) == address(0)) {
             arena = new KombatArena(IERC20(USDC_BASE), address(0xdead));

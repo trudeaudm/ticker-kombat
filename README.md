@@ -23,17 +23,25 @@ Built for Base **Stocks Maxxing Season** (Meme & Community Economies track).
 - **Main Event**: reads the current bout from the arena on Base mainnet, then backs a fighter with USDC (`approve` + `back`) and claims winnings.
 - **Points mode** works with no wallet, so anyone can play instantly.
 
+## Modes
+
+- **Sprint (60s)**: a boxing ring. Every tick, the outperformer lands a punch.
+- **Marathon (full session)**: the whole last trading session, one real minute per stride, on a race course. The sky runs from sunrise to sunset as the session plays out. Leaders pull ahead. A stock's up-minute clears the candle hurdles and a down-minute trips over them. Big up-moves fire the fighter's special, and big down-moves make it stumble. When the runners are side by side, they trade punches. A big enough lead "laps" the other runner, otherwise it's decided at the closing bell.
+
 ## Where the punches come from
 
-| When | Source | KO lead |
+| Source | When | Notes |
 |---|---|---|
-| US market open | **Live**: market quotes polled every 1.5s through `server.js` (`/api/quote`) | 0.2% |
-| Market closed | **Replay**: a real stretch of the last sessions, 1-minute closes, one minute per tick (`/api/history`) | 1% |
-| No server (e.g. a preview of `web/index.html` on its own) | **Simulated** ticks, labelled on screen with the reason | 2% |
+| **Live Base pools** (Aerodrome/Uniswap via DexScreener) | Whenever both fighters have an eligible pool, 24/7 including weekends | Polled every 2s and cached server-side |
+| Live market quotes (Yahoo chart API) | US market hours, for a stock without a pool | |
+| Real-session replay (1-min closes) | Market closed | Sprint replays a stretch, Marathon replays the full session |
+| Simulated | No server reachable | Labelled on screen |
 
-`server.js` has no dependencies. It serves `web/` and fetches prices from Yahoo Finance's public chart endpoint, caching server-side so players share upstream requests. That endpoint is unofficial and fine for a demo. For production, swap it for a keyed feed like Finnhub or Polygon inside `chart()`. Pyth Hermes now needs a paid key, which starts at $500 a month.
+**Pool tiers.** Each Coinbase tokenized stock is matched to its deepest pool on Base. Pools with $250k or more of liquidity go on the main card (`MAIN_LIQ`). Pools from $25k to $250k become **wildcard** fights: thinner, swingier and marked in red (`WILD_LIQ`). Anything thinner is excluded. On Nov 29, 2026 the deepest pools held $0.46M to $2.6M (e.g. AMZNc $2.64M, NVDAc $2.42M, GOOGLc $1.69M), with roughly 20 to 1,250 trades an hour even on a Sunday. MSFTc had no pool.
 
-The onchain arena settles on Chainlink tokenized-equity feeds. Chainlink updates on a 0.5% move or a 24h heartbeat, which is right for settlement but too slow to animate.
+**Volatility scaling.** The KO lead is set per fight: 1.25 × the pair's relative 1-minute volatility (from the last 5 days) × √(minutes the fight covers). On top of that, no single tick can move the fight more than 35% of the KO lead. So a wild pool doesn't one-shot anyone, and calm pairs still produce knockouts.
+
+**Manipulation.** Pool prices drive the free points fights only. Someone could push a thin pool for a few seconds, which is why the damage cap and tiers exist. Real-money Main Event bouts settle on Chainlink/Coinbase NAV feeds onchain, never on pool prices.
 
 ## Deploy the site (Render)
 
@@ -46,18 +54,14 @@ On Render, go to **New → Blueprint** and pick this repo. `render.yaml` creates
 ```bash
 curl -L https://foundry.paradigm.xyz | bash && foundryup
 forge test
-cast wallet import deployer --interactive          # once; fund it with ~$2 of ETH on Base
-
-FEED_A=0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4 TICK_A=TSLA \
-FEED_B=0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2 TICK_B=GOOGL \
-forge script script/Deploy.s.sol --rpc-url https://mainnet.base.org --broadcast --account deployer
+cp .env.example .env        # put the deployer key in PRIVATE_KEY (with 0x). Never commit .env
+forge script script/Deploy.s.sol --rpc-url base --broadcast
 ```
 
-- The script checks that each feed returns a fresh 8-decimal price before it opens anything.
-- The feed addresses above are the Coinbase NAV feeds for TSLAc and GOOGLc listed by `api.coinbase.com/v1/tokenized-stocks/nav-feeds`. MSTRc is `0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a`. Chainlink's tokenized-equity feeds work too.
-- Defaults: the bell rings 2 hours after deploy, the bout runs 1 day, and KO is a 3% lead. Override with `START`, `DURATION` and `KO_BPS`.
-- To open the next bout on the same arena, add `ARENA=0x…`.
-- Put the printed `KombatArena` address in `ARENA_ADDR` at the top of the wallet section in `web/index.html`, then push. For a quick test without a deploy, add `?arena=0x…` to the site URL.
+Use a fresh wallet that holds only about $2 of ETH on Base for gas. The script reads `.env`, checks that each feed returns a fresh 8-decimal price, deploys `KombatArena`, and opens TSLA vs GOOGL. The arena address appears in the output and in `broadcast/Deploy.s.sol/8453/run-latest.json`. Put it in `ARENA_ADDR` in `web/index.html` and push, and Render redeploys. To open later bouts on the same arena, set `ARENA=` in `.env`.
+
+- The default feeds are Coinbase's NAV feeds for TSLAc and GOOGLc (from `api.coinbase.com/v1/tokenized-stocks/nav-feeds`). MSTRc is `0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a`. Chainlink tokenized-equity feeds also work.
+- Defaults: the bell rings 2 hours after deploy, the bout runs 1 day, and KO is a 3% lead (`START`, `DURATION`, `KO_BPS`).
 
 Keepers (anyone can call them, from a cron or by hand):
 

@@ -6,3 +6,6 @@ out = "out"
 solc_version = "0.8.26"
 optimizer = true
 optimizer_runs = 500
+
+[rpc_endpoints]
+base = "https://mainnet.base.org"
