@@ -106,6 +106,7 @@ main{padding-block:16px 40px}
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
         <div class="row" style="margin-top:12px"><span id="odds" class="mono" style="color:var(--mute)"></span><button class="go" id="go">FIGHT</button></div>
+        <p class="note" style="margin:10px 0 0">These fights are for free points. <a href="#mainevent" style="color:var(--y);font-weight:700">Wager real USDC on the Main Event ↓</a></p>
       </div>
     </div>
     <div class="ov" id="resv" hidden><div class="card res" id="rescard"></div></div>
@@ -120,17 +121,18 @@ main{padding-block:16px 40px}
         <li>Health tracks the running return gap. A rally heals. Open the KO lead (0.2% live, 1% in replay) and it's over, otherwise the better return wins at the bell.</li>
         <li>Winners split the pool. In the Main Event that pool is real USDC on Base.</li>
       </ol>
-      <p class="note">Prices: during US market hours, fights use live market prices. When the market is closed, they replay a real stretch of the last session, one minute per tick. Points fights are free. The Main Event is the real-money bout, settled onchain on Base by Chainlink price feeds. If no feed is reachable, ticks are simulated and labelled.</p>
+      <p class="note">Prices: every tick comes from onchain trades in each stock's deepest Base pool, 24/7. Marathon replays the pool's real 1-minute tape. A stock only fights while its pool has traded $1k+ in the last 5 minutes. Points fights are free. The Main Event is the real-money bout, settled onchain on Base by Chainlink price feeds. If no feed is reachable, ticks are simulated and labelled.</p>
     </section>
-    <section class="panel">
-      <h3>Main event · onchain</h3>
+    <section class="panel" id="mainevent">
+      <h3>Main event · real USDC</h3>
       <div id="me" class="mono">Loading today's bout from Base…</div>
       <div class="field" id="mebet" hidden>
         <input id="meamt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC">
         <button id="meA">Back A</button><button id="meB">Back B</button>
       </div>
       <div class="row" style="margin-top:8px"><button class="ghost" id="meclaim" hidden>Claim</button><button class="ghost" id="mainread">Read my stocks</button></div>
-      <p id="wstat" class="note">USDC on Base, $0.10 to $10 per player per bout. Points fights need no wallet.</p>
+      <p class="note" style="margin:6px 0">Enter a stake from $0.10 to $10 USDC, then tap Back. Your wallet asks you to approve USDC once, then to confirm the stake. Betting closes at the bell. Winners split the pool (3% fee) and claim here when the bout ends.</p>
+      <p id="wstat" class="note">Real USDC on Base. Points fights need no wallet.</p>
       <div class="mono" id="hold"></div>
     </section>
     <section class="panel">
@@ -154,7 +156,7 @@ const F={
  AMZN:{n:'Amazon',nick:'Same-Day',c:'#ff9a1f',d:'#7a3d00',p:224.8,mv:'SAME-DAY UPPERCUT',acc:'smile',addr:'0xb200000000000000000000d9192b6B456483C2E8'},
  MSTR:{n:'Strategy',nick:'The Treasury',c:'#ff6a2b',d:'#7a2100',p:81.54,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
 };
-let BOUTS=[['NVDA','TSLA'],['AAPL','AMZN'],['META','GOOGL'],['MSTR','AMZN']];
+const CARD=[['NVDA','TSLA'],['AAPL','AMZN'],['META','GOOGL'],['MSTR','AMZN']];let BOUTS=[...CARD];
 const POOL={};/* ticker -> {tier, liq, dex} from /api/roster */
 const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
 function addFighter(x){
@@ -164,13 +166,15 @@ function addFighter(x){
 }
 async function loadRoster(){
  try{const r=await fetchT('/api/roster',12000);if(!r.ok)return;const j=await r.json();
+  for(const k in POOL)delete POOL[k];
   j.stocks.filter(x=>x.tier!=='none').forEach(addFighter);
+  j.stocks.filter(x=>x.tier==='none').forEach(x=>{if(F[x.t])POOL[x.t]={tier:'none'}});
   const wild=j.stocks.filter(x=>x.tier==='wild').sort((a,b)=>b.liq-a.liq).map(x=>x.t);
   const main=j.stocks.filter(x=>x.tier==='main').sort((a,b)=>b.liq-a.liq).map(x=>x.t);
   const wb=[];for(let i=0;i+1<wild.length&&wb.length<4;i+=2)wb.push([wild[i],wild[i+1]]);
   if(wild.length%2&&main.length&&wb.length<4)wb.push([wild[wild.length-1],main[0]]);
   const ok=x=>POOL[x]&&POOL[x].tier!=='none';
-  BOUTS=[...BOUTS.filter(([a,b])=>ok(a)&&ok(b)),...wb];renderSel();
+  const cur=BOUTS[S.bout]+'';BOUTS=[...CARD.filter(([a,b])=>ok(a)&&ok(b)),...wb];const i=BOUTS.findIndex(b=>b+''===cur);S.bout=i<0?0:i;if(S.phase==='sel')renderSel();
  }catch(e){}
 }
 const TICK=420,LEN=60000;
@@ -282,6 +286,8 @@ function crowdBed(){}
 /* ---------- select UI ---------- */
 function pools(){const r=(S.bout*9301+49297)%233280/233280;const tot=9000+r*14000;const a=.38+r*.24;return{a:tot*a,b:tot*(1-a)}}
 function renderSel(){
+ if(!BOUTS.length){$('#bouts').innerHTML='<p class="mono" style="color:var(--mute)">No stocks are trading $1k+ in the last 5 minutes right now. The card refills as soon as volume picks up.</p>';$('#sides').innerHTML='';$('#go').disabled=true;return}
+ $('#go').disabled=false;if(S.bout>=BOUTS.length)S.bout=0;
  const [A,B]=BOUTS[S.bout];
  $('#modes').innerHTML=[['sprint','Sprint · 60s'],['marathon','Marathon · full session']].map(([k,l])=>`<button class="chip${S.mode===k?' on':''}" data-m="${k}" style="font-size:10px">${l.toUpperCase()}</button>`).join('');
  $('#bouts').innerHTML=BOUTS.map((b,i)=>{const w=b.some(t=>POOL[t]?.tier==='wild');return `<button class="bout${i===S.bout?' on':''}" data-i="${i}"${w?' style="border-color:#ff3b5c"':''}>${esc(b[0])} <i>vs</i> ${esc(b[1])}${w?' <i style="color:#ff3b5c">WILDCARD</i>':''}</button>`}).join('');
@@ -602,18 +608,30 @@ const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
 const short=a=>a.slice(0,6)+'…'+a.slice(-4);
 const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const setW=(m,cls='')=>{$('#wstat').innerHTML=`<span class="${cls}">${m}</span>`};
+const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
+const BASE_PARAMS={chainId:MAIN,chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[SCAN]};
+function showW(){if(acct)setW(`${short(acct)} on ${chain===MAIN?'Base':'chain '+parseInt(chain,16)+' (tap Back or Read to switch to Base)'}`,chain===MAIN?'ok':'bad')}
+async function refreshChain(){try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}showW()}
+async function toBase(){
+ await refreshChain();if(chain===MAIN)return true;
+ try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:MAIN}]})}
+ catch(e){
+  if(e&&(e.code===4902||e.code===-32603||/unrecognized|not added|unknown chain/i.test(e.message||''))){try{await eth.request({method:'wallet_addEthereumChain',params:[BASE_PARAMS]})}catch(e2){}}
+ }
+ await refreshChain();return chain===MAIN;
+}
+let wired=false;
 async function connect(){
  if(!eth){setW('No wallet found. Open this page in a browser with a wallet (Coinbase Wallet, MetaMask), or keep playing in points mode.','bad');return}
- try{[acct]=await eth.request({method:'eth_requestAccounts'});chain=await eth.request({method:'eth_chainId'});$('#wbtn').textContent=short(acct);
-  setW(`${short(acct)} on ${chain===MAIN?'Base':'chain '+parseInt(chain,16)+' (switch to Base)'}`,chain===MAIN?'ok':'bad');
-  eth.on?.('chainChanged',c=>{chain=c});loadMain();
+ try{[acct]=await eth.request({method:'eth_requestAccounts'});$('#wbtn').textContent=short(acct);
+  if(!wired&&eth.on){wired=true;eth.on('chainChanged',c=>{chain=normC(c);showW();loadMain()});eth.on('accountsChanged',a=>{acct=a&&a[0]||null;$('#wbtn').textContent=acct?short(acct):'Connect wallet';showW();loadMain()})}
+  await toBase();loadMain();
  }catch(e){setW('Wallet connection was declined.','bad')}
 }
 async function onBase(){
  if(!acct)await connect();if(!acct)return false;
- if(chain===MAIN)return true;
- try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:MAIN}]});chain=MAIN;return true}
- catch(e){setW('Switch your wallet to Base to continue.','bad');return false}
+ if(await toBase())return true;
+ setW('Switch your wallet to Base to continue.','bad');return false;
 }
 const pad=(h)=>h.replace(/^0x/,'').toLowerCase().padStart(64,'0');
 async function call(to,data){
@@ -682,7 +700,7 @@ $('#meA').onclick=()=>backMain(0);$('#meB').onclick=()=>backMain(1);$('#meclaim'
 loadMain();setInterval(loadMain,60000);
 
 $('#pts').textContent=fmt(S.pts);renderSel();renderLB();requestAnimationFrame(frame);
-loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
+setInterval(loadRoster,60000);loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
 }
 </script>
 
