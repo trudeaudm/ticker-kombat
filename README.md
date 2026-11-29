@@ -81,6 +81,22 @@ cast send $ARENA "knockout(uint256)" 1 ...                                      
 cast send $ARENA "settle(uint256)" 1 ...                                                     # after END
 ```
 
+## Live rounds (real USDC, every minute)
+
+`src/KombatRounds.sol` runs one-minute up/down rounds on every fight card, 24/7:
+
+1. **Minute e:** betting is open. Players call `back(card, e, side, amount)` with $0.10 to $10 USDC (capped per player per round).
+2. **Lock (top of the next minute):** the keeper snapshots each stock's pool price accumulator: `observe` on Uniswap v3 / Aerodrome Slipstream pools, `currentCumulativePrices` on Aerodrome v2 pools.
+3. **About 30s and 60s later:** two more snapshots. Each stock's score is its return from the first 30-second TWAP to the second. The higher score wins, and winners split the pot pro rata minus the 3% fee.
+
+**Refunds:** a round refunds if nobody backed one side, on a dead heat (for example, neither pool traded), if a pool read fails, or if a snapshot lands more than 45s late. A round nobody finishes becomes refundable by itself after about 3 minutes. Rounds with no bets never touch the chain.
+
+**Manipulation:** using TWAPs instead of spot means an attacker has to hold a pool's price for 30 seconds, not one block. Stakes are capped at $10, so that's rarely worth the cost.
+
+**Keeper:** `keeper/rounds.js` runs inside `server.js` when the Render service has `ROUNDS` and `KEEPER_PRIVATE_KEY` set. Every 4 seconds it calls `dueRounds()` and sends one `checkpoint(ids)` transaction for everything due. A minute with bets costs about 2 to 3 small transactions, so roughly $0.01 to $0.03 of gas on Base. An idle minute costs nothing. If the free Render service sleeps, nobody can place new bets either, and any round that was running refunds.
+
+**Deploy:** `script/DeployRounds.s.sol` takes `STOCKS`, `POOLS` and `TICKS` (comma-separated, two per card), checks every pool is stock/USDC, and detects each pool's type onchain. The step-by-step is in the Cursor prompt.
+
 ## Roadmap to the Dec 12 submission
 
 - [x] Live mode: real market prices in market hours, real replay when closed
