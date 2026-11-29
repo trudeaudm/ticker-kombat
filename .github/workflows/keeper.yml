@@ -1,0 +1,17 @@
+name: keeper
+on:
+  schedule:
+    - cron: '*/5 * * * *'   # GitHub runs this roughly every 5 minutes (can lag under load)
+  workflow_dispatch:
+concurrency: keeper
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: bash script/keeper.sh
+        env:
+          ARENA: ${{ vars.ARENA != '' && vars.ARENA || '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e' }}
+          RPC_URL: https://mainnet.base.org
+          KEEPER_KEY: ${{ secrets.KEEPER_PRIVATE_KEY }}

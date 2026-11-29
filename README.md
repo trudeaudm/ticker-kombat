@@ -63,7 +63,16 @@ Use a fresh wallet that holds only about $2 of ETH on Base for gas. The script r
 - The default feeds are Coinbase's NAV feeds for TSLAc and GOOGLc (from `api.coinbase.com/v1/tokenized-stocks/nav-feeds`). MSTRc is `0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a`. Chainlink tokenized-equity feeds also work.
 - Defaults: the bell rings 2 hours after deploy, the bout runs 1 day, and KO is a 3% lead (`START`, `DURATION`, `KO_BPS`).
 
-Keepers (anyone can call them, from a cron or by hand):
+### Keeper (automatic)
+
+`bell`, `knockout` and `settle` are permissionless, so any wallet can call them. `.github/workflows/keeper.yml` runs `script/keeper.sh` about every 5 minutes. For each recent bout it simulates each call and sends only the ones that would succeed, so idle runs cost nothing.
+
+Setup, once:
+1. Create a new wallet just for the keeper and send it about $1 of ETH on Base. Each call costs a fraction of a cent. It needs no other permissions.
+2. In the repo, go to **Settings → Secrets and variables → Actions → New repository secret**. Name it `KEEPER_PRIVATE_KEY` and paste that wallet's key.
+3. Optionally, set a repository **variable** `ARENA` to point at a different arena.
+
+Run it by hand any time from **Actions → keeper → Run workflow**. Manual calls:
 
 ```bash
 cast send $ARENA "bell(uint256)" 1 --rpc-url https://mainnet.base.org --account deployer      # after START
