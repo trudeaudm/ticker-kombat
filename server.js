@@ -50,10 +50,11 @@ function roster() {
           .sort((x, y) => ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0];
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
         const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
+        const tx5 = best && best.txns && best.txns.m5 ? (best.txns.m5.buys || 0) + (best.txns.m5.sells || 0) : 0;
         out.push({
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
           logo: t.logo_url || t.image_url || t.icon_url || t.logo || t.image || (best && best.info && best.info.imageUrl) || null,
-          pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5),
+          pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), tx5,
           p: best ? +best.priceUsd : t.nav_price ? +t.nav_price : null,
           tier: vol5 < MIN_VOL5 ? 'none' : liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
@@ -112,6 +113,29 @@ function poolHistory(sym) {
   });
 }
 
+// The pool's most recent real trades (GeckoTerminal, up to ~300), oldest first: {t, p, buy, usd}.
+// Points fights on quiet pools replay this tape so every punch is still a real trade.
+function tape(sym) {
+  return cached('tape' + sym, 60 * 1000, async () => {
+    const r = (await roster()).find((x) => x.t === sym);
+    if (!r || !r.pair || r.tier === 'none') throw new Error('no eligible pool');
+    const stock = String(r.addr).toLowerCase();
+    const j = await gecko(`https://api.geckoterminal.com/api/v2/networks/base/pools/${r.pair}/trades`);
+    const out = [];
+    for (const d of j.data || []) {
+      const a = d.attributes || {};
+      const toStock = String(a.to_token_address || '').toLowerCase() === stock;
+      const fromStock = String(a.from_token_address || '').toLowerCase() === stock;
+      const buy = toStock || (!fromStock && a.kind === 'buy');
+      const p = +(toStock ? a.price_to_in_usd : fromStock ? a.price_from_in_usd : buy ? a.price_to_in_usd : a.price_from_in_usd);
+      const t = Math.floor(Date.parse(a.block_timestamp) / 1000);
+      if (p > 0 && t > 0) out.push({ t, p, buy, usd: Math.round(+a.volume_in_usd || 0) });
+    }
+    out.sort((x, y) => x.t - y.t);
+    return { sym, pair: r.pair, trades: out };
+  });
+}
+
 function json(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -142,6 +166,7 @@ async function api(url, res) {
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));
+    if (url.pathname === '/api/tape') return json(res, 200, await tape(sym));
     json(res, 404, { error: 'not found' });
   } catch (e) {
     json(res, 502, { error: String(e.message || e) });
