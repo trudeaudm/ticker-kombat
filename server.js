@@ -170,6 +170,11 @@ async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
+    if (url.pathname === '/api/mybets') {
+      const a = (url.searchParams.get('addr') || '').toLowerCase();
+      if (!/^0x[0-9a-f]{40}$/.test(a)) return json(res, 400, { error: 'addr=0x…' });
+      return json(res, 200, require('./leaderboard').betsOf(a));
+    }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
     if (url.pathname === '/api/fights') return json(res, 200, { fights: require('./keeper/records').list() });

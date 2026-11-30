@@ -42,6 +42,10 @@ async function deployBlock(latest) {
 }
 
 const stats = new Map(); // addr -> {wagered, collected, bets}
+// Every rounds/marathon bet per wallet, so the pages can list (and claim) bets this browser never saw.
+const ROUNDS_SET = new Set([process.env.ROUNDS, '0x06ffab216e0245d12665a8b7a32c706057c92a41'].filter(Boolean).map((a) => a.toLowerCase()));
+const MARATHON_SET = new Set([process.env.MARATHON, '0x237dbd608d1647311e869244cbeb5d7f90cce53e'].filter(Boolean).map((a) => a.toLowerCase()));
+const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side, amt})
 let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
 
 async function scan() {
@@ -65,7 +69,21 @@ async function scan() {
         const w = l.data.slice(2).match(/.{64}/g) || [];
         const s = stats.get(who) || { wagered: 0, collected: 0, bets: 0 };
         if (l.topics[0] === T_CLAIMED) s.collected += Number(BigInt('0x' + w[0])) / 1e6;
-        else { s.wagered += Number(BigInt('0x' + w[1])) / 1e6; s.bets += 1; }
+        else {
+          s.wagered += Number(BigInt('0x' + w[1])) / 1e6;
+          s.bets += 1;
+          const c = l.address.toLowerCase();
+          const kind = ROUNDS_SET.has(c) ? 'rounds' : MARATHON_SET.has(c) ? 'marathon' : '';
+          if (kind && l.topics[0] === T_BACKED5) {
+            const id = BigInt(l.topics[1]).toString(), side = Number(BigInt('0x' + w[0]));
+            const m = betsBy.get(who) || new Map();
+            const k = c + ':' + id + ':' + side;
+            const b = m.get(k) || { c, kind, id, side, amt: 0, at: parseInt(l.blockNumber, 16) };
+            b.amt = +(b.amt + Number(BigInt('0x' + w[1])) / 1e6).toFixed(6);
+            m.set(k, b);
+            betsBy.set(who, m);
+          }
+        }
         stats.set(who, s);
       }
       next = to + 1;
@@ -97,6 +115,12 @@ function startLeaderboard() {
   setInterval(scan, 60 * 1000);
 }
 
+/** A wallet's rounds/marathon bets, newest first. */
+function betsOf(addr) {
+  const m = betsBy.get(String(addr || '').toLowerCase());
+  return { bets: m ? [...m.values()].sort((a, b) => b.at - a.at).slice(0, 60) : [], updated, error: updated ? undefined : lastErr || 'loading' };
+}
+
 function statsMap() { return new Map([...stats].filter(([a]) => !exclude.has(a))); }
 
-module.exports = { startLeaderboard, board, stats: statsMap };
+module.exports = { startLeaderboard, board, betsOf, stats: statsMap };

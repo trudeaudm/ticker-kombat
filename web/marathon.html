@@ -288,13 +288,26 @@ function renderPanel(){
  $('#stats').innerHTML=[['Pot',usd(pot)],[`${A} tickets`,(R.ticketsA/1e6).toFixed(2)],[`${B} tickets`,(R.ticketsB/1e6).toFixed(2)],['Pays per ticket now',`${A} ${R.ticketsA?'$'+(net/R.ticketsA).toFixed(2):'–'} · ${B} ${R.ticketsB?'$'+(net/R.ticketsB).toFixed(2):'–'}`]].map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join('');
 }
 
+let syncAt=0;
+async function syncMine(){
+ if(!acct||Date.now()-syncAt<45000)return;syncAt=Date.now();
+ const who=[...new Set([acct,window.TKWallet&&TKWallet.main].filter(Boolean).map(a=>a.toLowerCase()))];
+ let add=false;
+ for(const a of who){try{const j=await (await fetch('/api/mybets?addr='+a,{signal:AbortSignal.timeout(6000)})).json();
+  for(const b of (j.bets||[]))if(b.kind==='marathon'&&!S.mine.some(m=>m.id===b.id&&maddrOf(m)===b.c)){
+   const id=BigInt(b.id),tr=b.c===ADDR.toLowerCase()&&S.tracks.find(t=>BigInt(t.i)===(id>>64n));
+   S.mine.push({id:b.id,c:b.c,A:tr?tr.A:'Race',B:tr?tr.B:'#'+(id&((1n<<64n)-1n)),start:tr?Number(id&((1n<<64n)-1n))*tr.period+tr.phase:0,at:b.at});add=true}
+ }catch(e){}}
+ if(add){S.mine.sort((x,y)=>(x.at||0)-(y.at||0));saveMine()}
+}
 async function renderMine(){
+ await syncMine();
  const rows=[];let won=0,back=0;
  for(const m of S.mine.slice(-12).reverse()){
   try{const id=BigInt(m.id),ih=pad(hx(id)),ca=maddrOf(m);const c=Number(u(words(await call(ca,'0xa0c7f71c'+ih+pad(acct)))[0]));const res=Number(u(words(await call(ca,'0x71bfabca'+ih))[0]));
    if(res===3)back+=c;else if(res)won+=c;
-   const what=c>0?(res===3?usd(c)+(ca!==MARATHON_V1?' · on its way':''):`<b style="color:#00e58f">${usd(c)} · collect!</b>`):'–';
-   rows.push(`<tr><td>${esc(m.A)} vs ${esc(m.B)} · ${new Date(m.start*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</td><td>${res===0?'racing':res===3?'refund':(res===1?m.A:m.B)+' won'}</td><td>${what}</td></tr>`)}catch(e){}
+   const what=c>0?(res===3?`<b style="color:#00e58f">${usd(c)}${ca!==MARATHON_V1?' · on its way':' · claim below'}</b>`:`<b style="color:#00e58f">${usd(c)} · collect!</b>`):'–';
+   rows.push(`<tr><td>${esc(m.A)} vs ${esc(m.B)} · ${m.start?new Date(m.start*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):''}</td><td>${res===0?'racing':res===3?'<span style="color:#00e58f">refund</span>':(res===1?m.A:m.B)+' won'}</td><td>${what}</td></tr>`)}catch(e){}
  }
  $('#mine').innerHTML=rows.join('')+(won>0?'<tr><td colspan="3" style="color:var(--mute)">Collect your winnings any time. Anything left after 24 hours is sent to your wallet for you.</td></tr>':'');
  const b=$('#claim');b.hidden=won+back===0;b.textContent=won>0?`🏆 Collect winnings ${usd(won+back)}`:`Claim refund ${usd(back)}`;
