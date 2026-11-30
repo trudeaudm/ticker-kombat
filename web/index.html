@@ -246,37 +246,20 @@ async function swapSource(pairA,pairB,opt){
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const usd=await Promise.all([pq(pairA),pq(pairB)]),pools=[pairA.toLowerCase(),pairB.toLowerCase()];
  const sw=async after=>{const r=await fetchT(`/api/swaps?pools=${pools.join(',')}${after?'&after='+after:''}`,6000);if(!r.ok)throw 0;return r.json()};
- let j;for(let i=0;i<6;i++){j=await sw('');if(pools.every(a=>j.pools[a]?.p>0))break;await new Promise(r=>setTimeout(r,700))}
- if(!pools.every(a=>j.pools[a]?.p>0))throw new Error('swap feed not ready');
- const p0=pools.map(a=>j.pools[a].p),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
- (async()=>{while(on){await new Promise(r=>setTimeout(r,1500));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e)}catch(e){}}})();
- const src={mode:'live',swaps:true,label:opt.label,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
-  next(){let take=Q.length>12?3:Q.length>5?2:Q.length?1:0;while(take--){const e=Q.shift(),k=pools.indexOf(e.pool);if(k<0)continue;cur[k]=usd[k]*e.p/p0[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
+ const ok=j=>pools.every(a=>j.pools[a]&&!j.pools[a].pending);
+ let j;for(let i=0;i<8;i++){j=await sw('');if(ok(j))break;await new Promise(r=>setTimeout(r,700))}
+ if(!ok(j))throw new Error('swap feed not ready: '+JSON.stringify(j.pools));
+ const p0=pools.map(a=>j.pools[a].p||null),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
+ const rate=n=>pools.reduce((s,a)=>s+(n.pools[a]?.rate||0),0);
+ (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
+ const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
+  next(){let take=Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift(),k=pools.indexOf(e.pool);if(k<0||!(e.p>0))continue;if(!p0[k]){p0[k]=e.p;continue}cur[k]=usd[k]*e.p/p0[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
   close(){on=false}};
  return src;
 }
-/* quiet pools: replay the last real trades of both pools, compressed into one round. Every punch is a real trade. */
-async function tapeSource(A,B){
- const tq=async t=>{const r=await fetchT('/api/tape?sym='+t,12000);if(!r.ok)throw 0;const j=await r.json();if(!j.trades?.length)throw 0;return j.trades};
- const [ta,tb]=await Promise.all([tq(A),tq(B)]);
- const all=[...ta.map(x=>({...x,side:'a'})),...tb.map(x=>({...x,side:'b'}))].sort((x,y)=>x.t-y.t);
- const N=Math.min(all.length,48);if(N<8)throw new Error('too few trades');
- const tr=all.slice(-N),t0=tr[0].t,t1=Math.max(t0+60,tr[N-1].t);
- // price each stock had just before the window
- const pre=k=>{const L=k==='a'?ta:tb;const before=L.filter(x=>x.t<t0);return(before.length?before[before.length-1]:L.find(x=>x.t>=t0)).p};
- const cur=[pre('a'),pre('b')];let mx=0;{const q=[...cur];for(const e of tr){q[e.side==='a'?0:1]=e.p;mx=Math.max(mx,Math.abs(q[0]/cur[0]-q[1]/cur[1]))}}
- const ko=Math.max(.0012,mx*.9),mins=Math.max(1,Math.round((t1-t0)/60));let st=null,i=0;
- const src={mode:'replay',swaps:true,label:`REPLAY · LAST ${mins>=120?Math.round(mins/60)+' HRS':mins+' MIN'} OF REAL TRADES`,ko,len:LEN,first:[...cur],ev:null,
-  next(){if(st==null)st=performance.now();const at=t0+(performance.now()-st)/(LEN*.95)*(t1-t0);
-   if(i<N&&tr[i].t<=at){const e=tr[i++],k=e.side==='a'?0:1;cur[k]=e.p;src.ev={side:e.side,buy:e.buy,usd:e.usd,p:e.p}}
-   return[...cur]},close(){}};
- return src;
-}
 async function poolSource(A,B){
- const busy=t=>(POOL[t]?.tx5||0)>=10;
- if(POOL[A]?.pair&&POOL[B]?.pair&&!(busy(A)&&busy(B))){try{return await tapeSource(A,B)}catch(e){console.warn('[tape]',e)}}
  if(POOL[A]?.pair&&POOL[B]?.pair){const wild=POOL[A].tier==='wild'||POOL[B].tier==='wild';
-  try{return await swapSource(POOL[A].pair,POOL[B].pair,{label:(wild?'WILDCARD · ':'')+'EVERY SWAP · BASE POOLS',ko:await histKO(A,B,1,wild?.004:.002),len:LEN})}catch(e){console.warn('[swaps]',e)}}
+  try{return await swapSource(POOL[A].pair,POOL[B].pair,{label:(wild?'WILDCARD · ':'')+'LIVE · EVERY SWAP',ko:await histKO(A,B,1,wild?.004:.002),len:LEN})}catch(e){console.warn('[swaps]',e)}}
  const pq=async t=>{const r=await fetchT('/api/pool?sym='+t,6000);if(!r.ok)throw 0;return r.json()};
  const l=await Promise.all([pq(A),pq(B)]);const cur=[l[0].p,l[1].p];let on=true;
  const poll=async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(A),pq(B)]);if(q[0].p>0&&q[1].p>0){cur[0]=q[0].p;cur[1]=q[1].p}}catch(e){}}};poll();
@@ -424,20 +407,21 @@ function tick(){
  if(G.mar)return tickM(pa,pb);
  const ra=a.p/a.p0-1,rb=b.p/b.p0-1,raw=ra-rb,d=Math.max(-KO*.35,Math.min(KO*.35,raw-(G.raw??0)));G.raw=raw;const ng=G.gap+d;G.gap=ng;G.ticks++;G.hist.push([ra,rb]);
  const ev=G.src.ev;G.src.ev=null;
+ const ad=Math.abs(d),thr=Math.min(KO/130,(G.vol||KO)*.35);if(ad>0){G.vol=G.vol?G.vol*.9+ad*.1:ad;G.nmv=(G.nmv||0)+1}
  if(ev){G.lastHit=performance.now();const f=G[ev.side],sz=ev.usd!=null?(ev.usd>=1000?'$'+(ev.usd/1000).toFixed(1)+'k':'$'+Math.round(ev.usd)):'';
-  G.txt.push({x:ev.side==='a'?VW/2-150:VW/2+150,y:140,s:`${ev.buy?'BUY':'SELL'} ${f.t} ${sz}`.trim(),c:ev.buy?'#00e58f':'#ff3b5c',t:0})}
- if(ev&&Math.abs(d)<=KO/130){const up=(ev.side==='a')===ev.buy,[atk,def]=up?[a,b]:[b,a];
+  G.txt.push({x:ev.side==='a'?VW/2-235:VW/2+235,y:340,s:`${ev.buy?'BUY':'SELL'} ${f.t} ${sz}`.trim(),c:ev.buy?'#00e58f':'#ff3b5c',t:0})}
+ if(ev&&ad<=thr){const up=(ev.side==='a')===ev.buy,[atk,def]=up?[a,b]:[b,a];
   atk.punch=.55;def.hit=.35;burst(VW/2+(def===a?-80:80),255,atk.f.c,6);play('jab',.3)}
  if(ev&&ev.usd!=null){G.usdAvg=G.usdAvg?G.usdAvg*.9+ev.usd*.1:ev.usd;
   if(ev.usd>=Math.max(1500,G.usdAvg*4)){const up=(ev.side==='a')===ev.buy;special(up?a:b,up?b:a,1,`WHALE ${ev.buy?'BUY':'SELL'} $${(ev.usd/1000).toFixed(1)}K`)}}
- if(Math.abs(d)>KO/130){
+ if(ad>thr){
   const [atk,def]=d>0?[a,b]:[b,a];
   atk.punch=1;def.hit=1;atk.combo++;def.combo=0;
-  const bps=Math.abs(d)*1e4,big=Math.abs(d)>KO*.17;
+  const bps=ad*1e4,big=ad>KO*.17||(G.nmv>8&&ad>G.vol*3.5&&ad>KO/80);
   const hx=def===a?-80:80;
   burst(VW/2+hx,255,atk.f.c,big?40:14);
-  G.txt.push({x:VW/2+hx*.9,y:175,s:`-${bps<10?bps.toFixed(1):bps.toFixed(0)} BPS`,c:'#fff',t:0});
-  if(atk.combo>=3)G.txt.push({x:VW/2-hx*.6,y:190,s:`${atk.combo} HIT COMBO`,c:'#ffd60a',t:0});
+  G.txt.push({x:VW/2+hx*.9,y:236,s:`-${bps<10?bps.toFixed(1):bps.toFixed(0)} BPS`,c:'#fff',t:0});
+  if(atk.combo>=3)G.txt.push({x:VW/2-hx*.6,y:258,s:`${atk.combo} HIT COMBO`,c:'#ffd60a',t:0});
   G.shake=big?16:5;G.crowd=Math.min(1,G.crowd+.25);
   if(big)special(atk,def,0,(bps<10?bps.toFixed(1):bps.toFixed(0))+' BPS SWING');
   else if(atk.combo>0&&atk.combo%4===0)special(atk,def,2,atk.combo+' HITS IN A ROW');
@@ -661,14 +645,15 @@ function drawBG(t){
  for(const [x,s] of [[250,1],[710,-1]]){cx.beginPath();cx.moveTo(x,0);cx.lineTo(x+s*40+Math.sin(t/900)*30,380);cx.lineTo(x-s*120+Math.sin(t/900)*30,380);cx.fill()}
  cx.globalAlpha=1;
  // price race backdrop
- const h=G.hist,n=Math.max(40,h.length);const x0=VX0+50,x1=VX1-50,yM=150;let mx=.004;for(const p of h)mx=Math.max(mx,Math.abs(p[0]),Math.abs(p[1]));const sc=36/mx;
+ const h=G.hist,n=Math.max(40,h.length);const x0=VX0+50,x1=VX1-50,yM=178;const LY=[];let mx=.004;for(const p of h)mx=Math.max(mx,Math.abs(p[0]),Math.abs(p[1]));const sc=26/mx;
  cx.strokeStyle='#ffffff22';cx.lineWidth=1;cx.beginPath();cx.moveTo(x0,yM);cx.lineTo(x1,yM);cx.stroke();
  for(const [k,f] of [[0,G.a],[1,G.b]]){
   cx.beginPath();h.forEach((p,i)=>{const x=x0+(x1-x0)*i/(n-1),y=yM-p[k]*sc;i?cx.lineTo(x,y):cx.moveTo(x,y)});
   cx.globalAlpha=.27;cx.strokeStyle=f.f.c;cx.lineWidth=10;cx.stroke();cx.globalAlpha=1;cx.strokeStyle=f.f.c;cx.lineWidth=2.5;cx.stroke();
   const L=h[h.length-1],lx=x0+(x1-x0)*(h.length-1)/(n-1),ly=yM-L[k]*sc;
   cx.fillStyle=f.f.c;cx.beginPath();cx.arc(lx,ly,5,0,7);cx.fill();
-  cx.font='10px "Press Start 2P"';cx.fillText(f.t,Math.min(lx+8,x1-40),ly+4);
+  cx.font='10px "Press Start 2P"';let ty=ly+4;if(LY.length&&Math.abs(ty-LY[0])<13)ty=LY[0]+(ty>=LY[0]?13:-13);LY.push(ty);
+  const tw=cx.measureText(f.t).width;cx.fillText(f.t,Math.min(lx+8,x1+40-tw),ty);
  }
  // crowd
  for(const p of crowd){const by=VH-120+p.r*24,bob=Math.abs(Math.sin(t/(260-G.crowd*120)+p.ph))*(4+G.crowd*12);
@@ -678,7 +663,7 @@ function drawBG(t){
  cx.fillStyle='#e9eeff';cx.beginPath();cx.moveTo(70,410);cx.lineTo(VW-70,410);cx.lineTo(VW-10,470);cx.lineTo(10,470);cx.fill();
  cx.fillStyle='#c8d3ff';cx.fillRect(10,470,VW-20,8);
  cx.fillStyle='#00113d';cx.fillRect(10,478,VW-20,62);
- cx.fillStyle='#ffd60a';cx.font='16px Bungee';cx.textAlign='center';cx.fillText('TICKER KOMBAT · LIVE FROM THE ORDER BOOK',VW/2,516);cx.textAlign='left';
+ if(document.getElementById('hud').hidden){const tg='TICKER KOMBAT · LIVE FROM THE ORDER BOOK';let fs=16;cx.font=fs+'px Bungee';while(fs>9&&cx.measureText(tg).width>VX1-VX0-40){fs--;cx.font=fs+'px Bungee'}cx.fillStyle='#ffd60a';cx.textAlign='center';cx.fillText(tg,VW/2,516);cx.textAlign='left'}
  for(const x of [70,VW-70]){cx.fillStyle='#ffd60a';rr(x-7,250,14,165,4);cx.fill()}
  for(let i=0;i<3;i++){cx.strokeStyle=['#ff3b5c','#fff','#00e58f'][i];cx.lineWidth=4;cx.beginPath();cx.moveTo(70,272+i*40);cx.quadraticCurveTo(VW/2,280+i*40+Math.sin(t/300)*G.crowd*4,VW-70,272+i*40);cx.stroke()}
 }
@@ -748,15 +733,20 @@ function drawHUD(t){
   if(POOL[f.t]?.pair){const tw=cx.measureText(f.t).width;cx.font='9px "Press Start 2P"';cx.fillStyle=HOVER===f?'#ffd60a':'#7f8fd6';cx.fillText('↗',al>0?x+tw+3:x+bw-tw-3,66);HIT.push({f,x0:al>0?x:x+bw-tw-14,x1:al>0?x+tw+14:x+bw})}
   cx.font='10px "Press Start 2P"';cx.fillStyle=r>=0?'#00e58f':'#ff3b5c';
   cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(2)}%`,al>0?x:x+bw,98);
-  cx.fillStyle='#b9c6ff';cx.fillText(f.f.nick.toUpperCase(),al>0?x+(f.t.length*17+14):x+bw-(f.t.length*17+14),80);
+  {cx.font='20px Bungee';const tw=cx.measureText(f.t).width+18;cx.font='10px "Press Start 2P"';let nk=f.f.nick.toUpperCase();const room=bw-tw-4;
+   while(nk.length>3&&cx.measureText(nk).width>room)nk=nk.slice(0,-2).trim()+'…';
+   if(room>60&&cx.measureText(nk).width<=room){cx.fillStyle='#b9c6ff';cx.fillText(nk,al>0?x+tw:x+bw-tw,80)}}
  }
  cx.textAlign='center';cx.fillStyle='#ffd60a';rr(VW/2-42,12,84,48,10);cx.fill();
  cx.fillStyle='#00113d';cx.font='22px "Press Start 2P"';
  const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
- if(G.src){cx.font='8px "Press Start 2P"';cx.fillStyle='#ffd60a';cx.fillText('KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD',VW/2,92);cx.font='9px "Press Start 2P"';cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText((G.src.mode==='live'?'● ':'')+G.src.label,VW/2,78)}
+ if(G.src){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
+  cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
+  cx.font='8px "Press Start 2P"';const k='KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
  cx.textAlign='left';
 }
-function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;cx.lineJoin='round';cx.lineWidth=sz/6;cx.strokeStyle='#00113d';cx.strokeText(s,VW/2,y);cx.fillStyle=c;cx.fillText(s,VW/2,y);cx.restore()}
+function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;
+ {const maxW=VX1-VX0-36,w=cx.measureText(s).width;if(w>maxW){sz=Math.max(12,Math.floor(sz*maxW/w));cx.font=`${sz}px Bungee`}}cx.lineJoin='round';cx.lineWidth=sz/6;cx.strokeStyle='#00113d';cx.strokeText(s,VW/2,y);cx.fillStyle=c;cx.fillText(s,VW/2,y);cx.restore()}
 
 let last=performance.now(),acc_=0;
 function frame(now){
@@ -784,7 +774,8 @@ function frame(now){
  for(const p of G.fx){cx.globalAlpha=p.l;cx.fillStyle=p.c;p.conf?cx.fillRect(p.x,p.y,p.r,p.r*1.6):(cx.beginPath(),cx.arc(p.x,p.y,p.r,0,7),cx.fill())}
  cx.globalAlpha=1;
  G.txt=G.txt.filter(x=>(x.t+=dt,x.t<900));
- for(const x of G.txt){cx.save();cx.globalAlpha=1-x.t/900;cx.font='14px "Press Start 2P"';cx.textAlign='center';cx.lineWidth=5;cx.strokeStyle='#00113d';cx.strokeText(x.s,x.x,x.y-x.t/18);cx.fillStyle=x.c;cx.fillText(x.s,x.x,x.y-x.t/18);cx.restore()}
+ {cx.font='14px "Press Start 2P"';const kept=[];for(let i=G.txt.length-1;i>=0;i--){const x=G.txt[i];x.w=x.w||cx.measureText(x.s).width;if(!kept.some(k=>Math.abs(k.x-x.x)<(k.w+x.w)/2+6&&Math.abs(k.y-x.y)<26))kept.unshift(x)}G.txt=kept}
+ for(const x of G.txt){cx.save();cx.globalAlpha=1-x.t/900;cx.font='14px "Press Start 2P"';cx.textAlign='center';{const hw=cx.measureText(x.s).width/2+8;x.x=Math.max(VX0+hw,Math.min(VX1-hw,x.x))}cx.lineWidth=5;cx.strokeStyle='#00113d';cx.strokeText(x.s,x.x,x.y-x.t/18);cx.fillStyle=x.c;cx.fillText(x.s,x.x,x.y-x.t/18);cx.restore()}
  if(G.mar){cx.fillStyle='#00113dcc';cx.fillRect(0,0,VW,112)}
  drawHUD(now);
  if(G.banner){G.banner.t+=dt;const k=G.banner.t;const sc=k<200?.6+k/500:1;if(k>=0){const al=k>1200?Math.max(0,1-(k-1200)/400):1;bigText(G.banner.s,G.banner.c,250,Math.round(44*sc),al);if(G.banner.sub){cx.save();cx.globalAlpha=al;cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.lineWidth=5;cx.strokeStyle='#00113d';cx.strokeText(G.banner.sub,VW/2,286);cx.fillStyle='#fff';cx.fillText(G.banner.sub,VW/2,286);cx.restore()}}if(k>1600)G.banner=null}
