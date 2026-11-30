@@ -134,6 +134,14 @@ Rules: `duration` can't exceed `period`, `closeBefore` must be at least 300, and
 
 - **Deploy:** `script/DeployMarathon.s.sol` with `M_STOCKS`, `M_POOLS`, `M_TICKS` and `M_SIGMAS`. The step-by-step is in the Cursor prompt.
 
+## House seed
+
+If a fight or race has bets on only one side 30 seconds before its bell, the house wallet backs the empty side with a small stake. The lone player then gets a real contest instead of a refund. `keeper/house.js` runs inside `server.js` and calls the normal `back()`, so the contracts are unchanged.
+
+- Env on Render: `HOUSE_PRIVATE_KEY` (its own wallet holding USDC plus a little ETH), `HOUSE_SEED` (default 0.5 USDC) and `HOUSE_DAILY_CAP` (default 10 USDC per UTC day). The daily counter lives in memory, so a restart resets it. The wallet's USDC balance is the hard limit.
+- It approves the contracts once, and automatically claims back anything it wins or gets refunded.
+- Nobody betting at all still means no fight and no gas.
+
 ## Stock rewards
 
 Winners can take their payout as **the stock that won** instead of USDC. Turn on **Stock rewards** in the Live fights panel. When you claim, the game claims your USDC and then buys the winning stock with it through that stock's own Base pool, using `src/StockSwapper.sol`.
