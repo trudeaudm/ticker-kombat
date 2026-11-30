@@ -176,7 +176,7 @@ const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
 function addFighter(x){
  if(!F[x.t]){const h=hue(x.t);F[x.t]={n:x.name||x.t,nick:(x.name||x.t).replace(/,? (Inc|Corp|Corporation|Holdings|Ltd|plc|Co)\.?$/i,'').slice(0,18),c:`hsl(${h} 85% 58%)`,d:`hsl(${h} 70% 26%)`,p:x.p||100,mv:x.t+' BREAKOUT',acc:['pins','bolt','leaf','pane','loop','dots','smile','horn'][h%8],addr:x.addr}}
  else if(x.p)F[x.t].p=x.p;
- POOL[x.t]={tier:x.tier,liq:x.liq,dex:x.dex};
+ POOL[x.t]={tier:x.tier,liq:x.liq,dex:x.dex,pair:x.pair};
 }
 async function loadRoster(){
  try{const r=await fetchT('/api/roster',12000);if(!r.ok)return;const j=await r.json();
@@ -325,6 +325,12 @@ const VW=960,VH=540;
 let VX0=0,VX1=VW;
 function size(){const r=cv.getBoundingClientRect();DPR=Math.min(2,devicePixelRatio||1);cv.width=r.width*DPR;cv.height=r.height*DPR;W=r.width;H=r.height;SC=W/H<1.5?H/VH:Math.min(W/VW,H/VH);VX0=Math.max(0,(VW-W/SC)/2);VX1=VW-VX0}
 const ro=new ResizeObserver(size);ro.observe(cv);size();
+/* click a ticker in the HUD to open the exact Base pool its price comes from */
+const HIT=[];let HOVER=null;
+function hudAt(e){const r=cv.getBoundingClientRect(),ox=(W-VW*SC)/2,oy=(H-VH*SC)/2,vx=(e.clientX-r.left-ox)/SC,vy=(e.clientY-r.top-oy)/SC;
+ return vy>=56&&vy<=104?HIT.find(h=>vx>=h.x0-6&&vx<=h.x1+6)||null:null}
+cv.addEventListener('mousemove',e=>{const h=hudAt(e);HOVER=h?h.f:null;cv.style.cursor=h?'pointer':''});
+cv.addEventListener('click',e=>{const h=hudAt(e);if(!h)return;const pr=POOL[h.f.t]?.pair;if(pr)window.open('https://dexscreener.com/base/'+pr,'_blank','noopener')});
 
 let G;function resetScene(){
  const [A,B]=curPair();
@@ -563,6 +569,7 @@ function acc(f,hy,c,d){
  if(a==='horn'){cx.beginPath();cx.moveTo(-30,hy+6);cx.lineTo(-40,hy-22);cx.lineTo(-18,hy);cx.moveTo(30,hy+6);cx.lineTo(40,hy-22);cx.lineTo(18,hy);cx.fill()}
 }
 function drawHUD(t){
+ HIT.length=0;
  const pad=VX0+24,bw=Math.min(360,(VX1-VX0)/2-74);
  for(const [f,x,al] of [[G.a,pad,1],[G.b,VX1-24-bw,-1]]){
   cx.fillStyle='#00113d';rr(x-4,18,bw+8,34,8);cx.fill();
@@ -573,6 +580,7 @@ function drawHUD(t){
   cx.fillStyle='#00113d';cx.font='12px "Press Start 2P"';cx.textAlign=al>0?'left':'right';
   const r=(f.p/f.p0-1)*100;
   cx.fillStyle='#fff';cx.font='20px Bungee';cx.fillText(f.t,al>0?x:x+bw,80);
+  if(POOL[f.t]?.pair){const tw=cx.measureText(f.t).width;cx.font='9px "Press Start 2P"';cx.fillStyle=HOVER===f?'#ffd60a':'#7f8fd6';cx.fillText('↗',al>0?x+tw+3:x+bw-tw-3,66);HIT.push({f,x0:al>0?x:x+bw-tw-14,x1:al>0?x+tw+14:x+bw})}
   cx.font='10px "Press Start 2P"';cx.fillStyle=r>=0?'#00e58f':'#ff3b5c';
   cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(2)}%`,al>0?x:x+bw,98);
   cx.fillStyle='#b9c6ff';cx.fillText(f.f.nick.toUpperCase(),al>0?x+(f.t.length*17+14):x+bw-(f.t.length*17+14),80);
