@@ -120,6 +120,17 @@ async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
+    if (url.pathname === '/api/pair') {
+      // Live price of one specific Base pool (the exact pool a KombatRounds card reads onchain).
+      const addr = (url.searchParams.get('addr') || '').toLowerCase();
+      if (!/^0x[0-9a-f]{40}$/.test(addr)) return json(res, 400, { error: 'bad pool address' });
+      return json(res, 200, await cached('pair' + addr, 2000, async () => {
+        const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/base/${addr}`, 5000);
+        const p = (j.pairs || [j.pair]).filter(Boolean)[0];
+        if (!p || !(+p.priceUsd > 0)) throw new Error('pool not found');
+        return { addr, p: +p.priceUsd, sym: p.baseToken && p.baseToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
+      }));
+    }
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minVol5: MIN_VOL5, stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
