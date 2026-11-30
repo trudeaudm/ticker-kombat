@@ -134,6 +134,16 @@ Rules: `duration` can't exceed `period`, `closeBefore` must be at least 300, and
 
 - **Deploy:** `script/DeployMarathon.s.sol` with `M_STOCKS`, `M_POOLS`, `M_TICKS` and `M_SIGMAS`. The step-by-step is in the Cursor prompt.
 
+## Stock rewards
+
+Winners can take their payout as **the stock that won** instead of USDC. Turn on **Stock rewards** in the Live fights panel. When you claim, the game claims your USDC and then buys the winning stock with it through that stock's own Base pool, using `src/StockSwapper.sol`.
+
+- **No changes to the fight contracts.** The swapper is a small, stateless, ownerless helper that never holds funds. It only trades USDC into the stock of the pool you name, and the pool can't pull more USDC than you offered.
+- **Slippage protection:** the minimum out is 3% under the live pool price. If the swap can't meet it, only that swap reverts and you keep USDC. Pools thinner than 50x the payout are skipped automatically, and that part stays in USDC.
+- **One tap** in smart wallets that support batched calls (EIP-5792): claim, approve and swap together. Other wallets confirm each step.
+- **USDC stays the default** so anyone can play. Set `STOCK_DEFAULT=true` in `web/index.html` to make stock payouts the default later.
+- Deploy with `forge script script/DeploySwapper.s.sol --rpc-url base --broadcast`, then set `SWAPPER_ADDR` in `web/index.html`.
+
 ## Roadmap to the Dec 12 submission
 
 - [x] Live mode: real market prices in market hours, real replay when closed

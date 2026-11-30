@@ -66,3 +66,68 @@ contract BrokenPool {
     address public token0;
     address public token1;
 }
+
+interface IMintable {
+    function mint(address, uint256) external;
+}
+
+interface ISwapCallback {
+    function uniswapV3SwapCallback(int256, int256, bytes calldata) external;
+}
+
+interface IBal {
+    function balanceOf(address) external view returns (uint256);
+}
+
+/// Swap double: sells `stock` for USDC at a fixed price (USDC 6 decimals per 1e8 stock units).
+contract MockSwapPool {
+    address public token0;
+    address public token1;
+    address public stock;
+    address public usdc;
+    uint256 public price; // USDC (6 dp) per whole stock (8 dp)
+    uint256 public skimBps; // extra slippage to simulate
+
+    constructor(address _usdc, address _stock, bool usdcIsToken0, uint256 _price) {
+        usdc = _usdc;
+        stock = _stock;
+        (token0, token1) = usdcIsToken0 ? (_usdc, _stock) : (_stock, _usdc);
+        price = _price;
+    }
+
+    function setSkim(uint256 bps) external {
+        skimBps = bps;
+    }
+
+    function swap(address recipient, bool zeroForOne, int256 amountSpecified, uint160, bytes calldata data)
+        external
+        returns (int256 a0, int256 a1)
+    {
+        uint256 inUsdc = uint256(amountSpecified);
+        uint256 out = (inUsdc * 1e8) / price;
+        out -= (out * skimBps) / 10_000;
+        IMintable(stock).mint(recipient, out);
+        bool usdcIs0 = token0 == usdc;
+        require(zeroForOne == usdcIs0, "direction");
+        (a0, a1) = usdcIs0 ? (int256(inUsdc), -int256(out)) : (-int256(out), int256(inUsdc));
+        uint256 b = IBal(usdc).balanceOf(address(this));
+        ISwapCallback(msg.sender).uniswapV3SwapCallback(a0, a1, data);
+        require(IBal(usdc).balanceOf(address(this)) >= b + inUsdc, "not paid");
+    }
+}
+
+/// Pool that tries to collect more than it should.
+contract GreedyPool {
+    address public token0;
+    address public token1;
+
+    constructor(address _usdc, address _stock) {
+        token0 = _usdc;
+        token1 = _stock;
+    }
+
+    function swap(address, bool, int256 amountSpecified, uint160, bytes calldata data) external returns (int256, int256) {
+        ISwapCallback(msg.sender).uniswapV3SwapCallback(amountSpecified * 2, 0, data);
+        return (0, 0);
+    }
+}
