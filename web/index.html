@@ -624,7 +624,7 @@ function result(w,ko){
  const pl=pools(),mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
  let pay=0,msg;
  const watching=!!S.watch;
- if(watching){msg=`ROUND ${S.watch.r+1} OVER · THE CONTRACT SCORES IT FROM EACH POOL'S TIME-WEIGHTED PRICE`}
+ if(watching){msg=`ROUND ${S.watch.r+1} OVER · THE ARENA'S CALL. THE CONTRACT SCORES IT FROM EACH POOL'S TIME-WEIGHTED PRICE`}
  else if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
@@ -634,7 +634,7 @@ function result(w,ko){
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
  const sh=W_?(W_.p/W_.p0*100-100):0;
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
-  <div class="big">${watching?(W_?`${W_.t} ${ko?'KO':'TAKES IT'}?`:'LEVEL'):W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
+  <div class="big">${watching?(W_?`${W_.t} ${ko?'KO':'AHEAD'}`:'LEVEL'):W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
@@ -1109,7 +1109,8 @@ function nextRound(c,s){
 function watchCard(i){const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
  const nr=nextRound(c,s);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start()}
+ S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start();
+ if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
  try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB)}catch(e){console.warn('[swaps]',e)}
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
@@ -1124,7 +1125,15 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
  const draw=async()=>{if(!document.body.contains(el)||$('#resv').hidden){clearInterval(BRK);return}
   if(!busy){busy=true;try{await loadStatus()}catch(e){}busy=false}
   const s=RC.st[ci];if(!s)return;
-  if(fid!=null&&s.id!==fid){el.innerHTML='<p class="mono" style="color:var(--y)">FIGHT OVER · THE NEXT FIGHT ON THIS CARD IS TAKING WAGERS</p>';return}
+  if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='FIGHT OVER',big=null;
+   try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
+    if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK';big='NO CONTEST'}
+    else if(res===1||res===2){const wn=res===1?c.A:c.B;m=`ONCHAIN RESULT · ${wn} WINS ${ko?'BY KO':Math.max(wa,wb)+'-'+Math.min(wa,wb)}`;big=`${wn} ${ko?'KO':'WINS'}`}}catch(e){}
+   const bg=$('#rescard .big');if(big&&bg)bg.textContent=big;const ag=$('#again');if(ag)ag.textContent='WATCH NEXT FIGHT';
+   el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p><p class="note">The next fight on this card opens with a 5-minute wager window.</p>`;return}
+  /* the contract has scored the round we watched: replace the arena's guess with the onchain call */
+  const wr=S.watch?.r??null;if(wr!=null&&s.round>wr&&!el.__scored){el.__scored=1;const bg=$('#rescard .big');
+   if(bg)bg.textContent=s.round===wr+1?(s.lastA>s.lastB?`${c.A} WINS ROUND ${wr+1}`:s.lastB>s.lastA?`${c.B} WINS ROUND ${wr+1}`:`ROUND ${wr+1} DRAWN`):bg.textContent.replace('?','')}
   const lead=s.winsA===s.winsB?`LEVEL ${s.winsA}-${s.winsB}`:(s.winsA>s.winsB?`${c.A} LEADS ${s.winsA}-${s.winsB}`:`${c.B} LEADS ${s.winsB}-${s.winsA}`);
   if(!s.open){el.innerHTML=`<p class="mono" style="color:var(--y)">${s.round>(S.watch?.r??0)?'NEXT ROUND IS LIVE':'SCORING THE ROUND ONCHAIN…'} · ${lead}</p>`;return}
   const left=(s.fbell||s.bell)+120*s.round-nowS();
