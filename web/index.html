@@ -129,6 +129,10 @@ main{padding-block:16px 40px}
       <div class="mono" id="rclock" style="color:var(--y)">Loading rounds from Base…</div>
       <div class="field" style="margin:8px 0"><input id="ramt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC"><span class="note" style="align-self:center;margin:0">USDC per bet, $0.10 to $10</span></div>
       <div id="rcards"></div>
+      <label id="stockbox" style="display:flex;gap:10px;align-items:center;margin:10px 0;padding:10px 12px;border:2px solid var(--y);border-radius:12px;background:rgba(255,214,10,.08);cursor:pointer">
+        <input type="checkbox" id="stockmode" style="width:22px;height:22px;accent-color:var(--y)">
+        <span><b style="font:400 14px/1.2 Bungee,sans-serif;color:var(--y)">STOCK REWARDS</b><br><span class="note" style="margin:0" id="stocknote">Take your winnings as the stock that won, swapped onchain through its Base pool. Off = plain USDC.</span></span>
+      </label>
       <div id="rmine" class="mono" style="margin-top:8px"></div>
       <div class="row" style="margin-top:6px"><button class="ghost" id="rclaim" hidden>Claim all</button></div>
     </section>
@@ -714,7 +718,7 @@ let myR=[];try{myR=JSON.parse(localStorage.getItem('tkf')||'[]')}catch(e){}
 const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}catch(e){}};
 async function loadCards(){
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
- for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5]))})}
+ for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
  RC.cards=out;
 }
 async function loadStatus(){
@@ -773,12 +777,62 @@ async function backRound(ci,side){
   loadStatus().then(renderRounds);renderMine();
  }catch(e){setW('Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
 }
+/* ---------- stock rewards: swap USDC winnings into the winning stock (StockSwapper) ---------- */
+const SWAPPER_ADDR='';/* set after deploying StockSwapper (or ?swapper=0x… for testing) */
+const STOCK_DEFAULT=false;/* flip to true to make stock payouts the default */
+const SWAPPER=(new URLSearchParams(location.search).get('swapper')||SWAPPER_ADDR).trim();
+const USDC_ADDR='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const stockOn=()=>/^0x[0-9a-fA-F]{40}$/.test(SWAPPER)&&$('#stockmode').checked;
+(()=>{const box=$('#stockmode');let v=store.stock;if(v===undefined)v=STOCK_DEFAULT;box.checked=!!v;
+ if(!/^0x[0-9a-fA-F]{40}$/.test(SWAPPER)){box.checked=false;box.disabled=true;$('#stocknote').textContent='Take your winnings as the stock that won, swapped onchain through its Base pool. Switching on very soon.'}
+ box.onchange=()=>{store.stock=box.checked;save();if(box.checked)play('select')}})();
+/* Plan the swap for one win: pool, stock token, and a minimum out 3% under the live pool price. */
+async function stockLeg(card,side,amt){
+ const tick=side?card.B:card.A,pool=side?card.poolB:card.poolA;
+ const t0='0x'+words(await call(pool,'0x0dfe1681'))[0].slice(-40),t1='0x'+words(await call(pool,'0xd21220a7'))[0].slice(-40);
+ const stock=t0.toLowerCase()===USDC_ADDR?t1:t0;
+ const liq=(POOL[tick]&&POOL[tick].liq)||0;
+ if(liq&&Number(amt)/1e6>liq*0.02)throw new Error(tick+' pool too thin for this size');
+ const q=await (await fetchT('/api/pool?sym='+tick,6000)).json();if(!(q.p>0))throw new Error('no live '+tick+' price');
+ const dec=parseInt(await call(stock,'0x313ce567'),16)||8;
+ const exp=Number(amt)/1e6/q.p;const min=BigInt(Math.floor(exp*0.97*10**dec));
+ return{tick,pool,stock,amt,min,exp};
+}
+async function sendBatch(calls){
+ /* One tap in smart wallets (EIP-5792); otherwise one transaction at a time. */
+ try{
+  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'}))}]});
+  const id=typeof r==='string'?r:r&&r.id;
+  for(let i=0;i<60;i++){await new Promise(x=>setTimeout(x,1500));let st;try{st=await eth.request({method:'wallet_getCallsStatus',params:[id]})}catch(e){continue}
+   const s=st&&st.status;if(s==='CONFIRMED'||s===200)return calls.map((_,k)=>!st.receipts||!st.receipts[k]||st.receipts[k].status==='0x1'||st.receipts[k].status===1);if(s==='FAILED'||(typeof s==='number'&&s>=400))return calls.map(()=>false)}
+  return calls.map(()=>false);
+ }catch(e){if(e&&e.code===4001)throw e}
+ const ok=[];for(const c of calls){if(c.need&&!ok[c.need-1]){ok.push(false);continue}try{ok.push(await waitTx(await send(c.to,c.data)))}catch(e){if(e&&e.code===4001&&ok.length)ok.push(false);else throw e}}
+ return ok;
+}
 async function claimRounds(){
  if(!(await onBase()))return;
- const ids=[];for(const r of myR){try{if(u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0])>0n)ids.push(BigInt(r.id))}catch(e){}}
+ const wins=[];const ids=[];
+ for(const r of myR){try{const id=BigInt(r.id);const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(id))+pad(acct)))[0]);if(cl===0n)continue;ids.push(id);
+  const res=Number(u(words(await call(RADDR,'0x71bfabca'+pad(hx(id))))[0]));if(res===1||res===2)wins.push({id,side:res-1,amt:cl})}catch(e){}}
  if(!ids.length)return;
- const data='0x925489a8'+pad('20')+pad(hx(ids.length))+ids.map(x=>pad(hx(x))).join('');
- try{const tx=await send(RADDR,data);const ok=await waitTx(tx);setW(ok?'Claimed. Check your USDC.':'Claim failed.',ok?'ok':'bad');renderMine()}catch(e){setW('Claim declined or failed.','bad')}
+ const calls=[{to:RADDR,data:'0x925489a8'+pad('20')+pad(hx(ids.length))+ids.map(x=>pad(hx(x))).join('')}];
+ const legs=[],kept=[];
+ if(stockOn()&&wins.length){
+  setW('Pricing your stock payout…');
+  for(const w of wins){const card=RC.cards.find(c=>BigInt(c.i)===(w.id>>64n));if(!card){kept.push('one win');continue}
+   try{legs.push(await stockLeg(card,w.side,w.amt))}catch(e){kept.push(esc(e.message))}}
+  if(legs.length){const tot=legs.reduce((a,l)=>a+l.amt,0n);calls.push({to:USDC_ADDR,data:'0x095ea7b3'+pad(SWAPPER)+pad(hx(tot)),need:1});
+   for(const l of legs)calls.push({to:SWAPPER,data:'0x24d1514f'+pad(l.pool)+pad(l.stock)+pad(hx(l.amt))+pad(hx(l.min))+pad(acct),need:2,leg:l})}
+ }
+ setW(legs.length?`Confirm in your wallet: claim, then swap into ${legs.map(l=>l.tick).join(' + ')}…`:'Confirm the claim in your wallet…');
+ try{
+  const ok=await sendBatch(calls);
+  if(!ok[0]){setW('Claim failed.','bad');return}
+  const got=calls.map((c,k)=>c.leg&&ok[k]?`~${c.leg.exp.toFixed(4)} ${c.leg.tick}c`:null).filter(Boolean),miss=calls.filter((c,k)=>c.leg&&!ok[k]).map(c=>c.leg.tick);
+  let m='Claimed.';if(got.length)m+=` 💎 You now hold ${got.join(' + ')}.`;if(miss.length)m+=` The ${miss.join(', ')} swap didn't go through, so that part stays in USDC.`;if(kept.length)m+=` Kept as USDC: ${kept.join('; ')}.`;if(!legs.length&&!kept.length)m+=' Check your USDC.';
+  setW(m,'ok');if(got.length){play('ko');}renderMine();
+ }catch(e){setW('Claim declined or failed.','bad')}
 }
 $('#rcards').onclick=e=>{const b=e.target.closest('button[data-rc]');if(b)backRound(Number(b.dataset.rc),Number(b.dataset.rs))};
 $('#rclaim').onclick=claimRounds;
