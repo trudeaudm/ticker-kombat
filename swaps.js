@@ -17,6 +17,7 @@ const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const WETH = '0x4200000000000000000000000000000000000006';
 const POOL_MANAGER = '0x498581ff718922c3f8e6a244956af099b2652b2b'; // Uniswap v4 on Base
 const T_SWAP3 = '0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67'; // Swap(address,address,int256,int256,uint160,uint128,int24)
+const T_SWAP_PCS = '0x19b47279256b2a23a1665c810c8d55a1758940ee09377d4f8d26497a3577dc83'; // PancakeSwap v3: Swap(...,uint128,uint128), same first words
 const T_SWAP4 = '0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f'; // Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)
 const T_SYNC = '0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1'; // Sync(uint112,uint112)
 const T_SWAP2 = '0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822'; // Swap(address,uint256,uint256,uint256,uint256,address)
@@ -56,6 +57,11 @@ const Q96 = 2 ** 96;
 const isV4 = (id) => id.length === 66;
 
 const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, events: [], times: [] }
+// An RPC's newest block is often not in its log index yet (and load-balanced nodes disagree), so a getLogs
+// on the head silently returns nothing and those swaps were lost for good. Each poll now stops LAG blocks
+// short of the head and re-reads the last OVERLAP blocks, skipping swaps already seen.
+const LAG = 1, OVERLAP = 8;
+let seq = 0;
 let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0;
 const health = { rpc: '', okAt: 0, errs: 0, lastErr: '', head: 0, logs: 0 };
 
@@ -114,13 +120,13 @@ async function poll() {
     }
     head = parseInt(await rpc('eth_blockNumber', []), 16);
     if (!from) from = head - 3;
-    if (from > head) return;
-    const to = Math.min(head, from + 200);
+    const to = Math.min(head - LAG, from + 200), lo = Math.max(1, Math.min(from, to + 1) - OVERLAP);
+    if (lo > to) return;
     const ready = [...pools.keys()].filter((a) => pools.get(a).ready);
     const addrs = ready.filter((a) => !isV4(a)), ids = ready.filter(isV4);
-    const range = { fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16) };
+    const range = { fromBlock: '0x' + lo.toString(16), toBlock: '0x' + to.toString(16) };
     const [l23, l4] = await Promise.all([
-      addrs.length ? getLogs({ ...range, address: addrs, topics: [[T_SWAP3, T_SYNC, T_SWAP2, T_SYNC_AERO, T_SWAP_AERO]] }) : [],
+      addrs.length ? getLogs({ ...range, address: addrs, topics: [[T_SWAP3, T_SWAP_PCS, T_SYNC, T_SWAP2, T_SYNC_AERO, T_SWAP_AERO]] }) : [],
       ids.length ? getLogs({ ...range, address: POOL_MANAGER, topics: [T_SWAP4, ids] }) : [],
     ]);
     const logs = [...l23, ...l4].sort((x, y) => parseInt(x.blockNumber, 16) - parseInt(y.blockNumber, 16) || parseInt(x.logIndex, 16) - parseInt(y.logIndex, 16));
@@ -129,7 +135,7 @@ async function poll() {
       const a = l.topics[0] === T_SWAP4 ? l.topics[1].toLowerCase() : l.address.toLowerCase(), P = pools.get(a);
       if (!P) continue;
       const k = parseInt(l.blockNumber, 16) + ':' + parseInt(l.logIndex, 16);
-      if (l.topics[0] === T_SWAP3 || l.topics[0] === T_SWAP4) {
+      if (l.topics[0] === T_SWAP3 || l.topics[0] === T_SWAP_PCS || l.topics[0] === T_SWAP4) {
         const a0 = sInt(word(l.data, 0)), a1 = sInt(word(l.data, 1));
         P.p = price3(BigInt('0x' + word(l.data, 2)), P);
         // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
@@ -149,7 +155,7 @@ async function poll() {
         push(P, { ...e, buy: !stockIn, usd: STABLES.includes(P.quote) ? Number(q) / 1e6 : null, usdq: STABLES.includes(P.quote) });
       }
     }
-    from = to + 1;
+    from = Math.max(from, to + 1);
     lastErr = '';
     Object.assign(health, { okAt: Date.now(), head, logs: health.logs + logs.length });
   } catch (e) {
@@ -162,30 +168,32 @@ async function poll() {
   }
 }
 function push(P, e) {
+  if (P.keys.has(e.k)) return; // already delivered from an earlier, overlapping poll
+  P.keys.add(e.k); P.keyQ.push(e.k); if (P.keyQ.length > 4000) P.keys.delete(P.keyQ.shift());
+  e.s = ++seq;
   P.events.push(e); if (P.events.length > 600) P.events.splice(0, P.events.length - 600);
   const t = Date.now(); P.times.push(t); while (P.times.length && t - P.times[0] > 60000) P.times.shift();
 }
 
-const cmp = (x, y) => { const [a, b] = x.split(':').map(Number), [c, d] = y.split(':').map(Number); return a - c || b - d; };
 
 function swaps(spec, after) {
   const now = Date.now(), list = [];
   for (const x of spec) {
     const [a, stock] = x.split('~');
     list.push(a);
-    if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [], stock: stock || null });
+    if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [], keys: new Set(), keyQ: [], stock: stock || null });
     pools.get(a).seen = now;
   }
   if (!timer) { timer = setInterval(poll, 2000); poll(); }
-  const out = { head, cursor: after || '', pools: {}, events: [], error: lastErr || undefined };
+  const aft = /^\d+$/.test(after || '') ? +after : null; // old block:log cursors restart from now
+  const out = { head, cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined };
   for (const a of list) {
     const P = pools.get(a);
     out.pools[a] = P.ready ? { p: P.p, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
-    for (const e of P.events) if (!after || cmp(e.k, after) > 0) out.events.push(e);
+    if (aft !== null) for (const e of P.events) if (e.s > aft) out.events.push(e);
   }
-  out.events.sort((x, y) => cmp(x.k, y.k));
-  if (out.events.length) out.cursor = out.events[out.events.length - 1].k;
-  else if (!after && head) out.cursor = head + ':0';
+  out.events.sort((x, y) => x.s - y.s);
+  if (out.events.length) out.cursor = String(out.events[out.events.length - 1].s);
   return out;
 }
 
