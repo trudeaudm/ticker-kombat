@@ -243,24 +243,36 @@ function sig(m){const t=[...m.keys()].sort((a,b)=>a-b),r=[];for(let i=1;i<t.leng
 function volKO(ma,mb,minutes,fallback){const a=sig(ma),b=sig(mb);if(!a||!b)return fallback;return Math.min(.08,Math.max(.0008,1.25*Math.sqrt(a*a+b*b)*Math.sqrt(minutes)))}
 const histKO=async(A,B,minutes,fb)=>{try{const [ma,mb]=await Promise.all([hist(A),hist(B)]);return volKO(ma,mb,minutes,fb)}catch(e){return fb}};
 /* every swap in the two pools, from Base logs via /api/swaps; one trade per arena tick */
-async function swapSource(pairA,pairB,opt){
+/* each side watches every active pool of its stock (all DEXes, fee tiers, v4); the main pool sets the price */
+async function sidePools(t,main){
+ let L=[];try{const r=await fetchT('/api/pools?sym='+encodeURIComponent(t),6000);if(r.ok){const j=await r.json();L=(j.pools||[]).map(p=>({id:p.id,stock:j.stock,usdq:p.usdq}))}}catch(e){}
+ const m=main?main.toLowerCase():L[0]?.id;if(!m)throw new Error('no pools for '+t);
+ const st=L[0]?.stock;const all=[{id:m,stock:st,usdq:true},...L.filter(p=>p.id!==m)].slice(0,8);return all}
+async function swapSource(tA,tB,opt,mainA,mainB){
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
- const usd=await Promise.all([pq(pairA),pq(pairB)]),pools=[pairA.toLowerCase(),pairB.toLowerCase()];
- const sw=async after=>{const r=await fetchT(`/api/swaps?pools=${pools.join(',')}${after?'&after='+after:''}`,6000);if(!r.ok)throw 0;return r.json()};
- const ok=j=>pools.every(a=>j.pools[a]&&!j.pools[a].pending);
+ const SP=await Promise.all([sidePools(tA,mainA),sidePools(tB,mainB)]);
+ const usd=await Promise.all([pq(SP[0][0].id),pq(SP[1][0].id)]);
+ const side=new Map();SP.forEach((L,k)=>L.forEach(p=>side.set(p.id,k)));
+ const pools=[...side.keys()],spec=SP.flat().map(p=>p.stock?p.id+'~'+p.stock:p.id);
+ const sw=async after=>{const r=await fetchT(`/api/swaps?pools=${spec.join(',')}${after?'&after='+after:''}`,6000);if(!r.ok)throw 0;return r.json()};
+ const ok=j=>[SP[0][0].id,SP[1][0].id].every(a=>j.pools[a]&&!j.pools[a].pending);
  let j;for(let i=0;i<14;i++){j=await sw('');if(ok(j))break;await new Promise(r=>setTimeout(r,700))}
  if(!ok(j))throw new Error('swap feed not ready: '+JSON.stringify(j.pools));
- const p0=pools.map(a=>j.pools[a].p||null),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
+ /* price: each stablecoin pool moves its side relative to its own first price; other pools still throw jabs */
+ const p0=new Map(),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
+ const hasUsd=[0,1].map(k=>SP[k].some(p=>j.pools[p.id]?.usdq));
  const rate=n=>pools.reduce((s,a)=>s+(n.pools[a]?.rate||0),0);
  (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
-  next(){let take=Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift(),k=pools.indexOf(e.pool);if(k<0||!(e.p>0))continue;if(!p0[k]){p0[k]=e.p;continue}cur[k]=usd[k]*e.p/p0[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
+  next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift(),k=side.get(e.pool);if(k===undefined||!(e.p>0))continue;
+   if(!p0.has(e.pool)){p0.set(e.pool,e.p);if(!hasUsd[k]||e.usdq)continue}
+   if(e.usdq||!hasUsd[k])cur[k]=usd[k]*e.p/p0.get(e.pool);src.ev={...e,side:k?'b':'a'}}return[...cur]},
   close(){on=false}};
  return src;
 }
 async function poolSource(A,B){
  if(POOL[A]?.pair&&POOL[B]?.pair){const wild=POOL[A].tier==='wild'||POOL[B].tier==='wild';
-  try{return await swapSource(POOL[A].pair,POOL[B].pair,{label:(wild?'WILDCARD · ':'')+'LIVE · EVERY SWAP',ko:await histKO(A,B,1,wild?.004:.002),len:LEN})}catch(e){console.warn('[swaps]',e)}}
+  try{return await swapSource(A,B,{label:(wild?'WILDCARD · ':'')+'LIVE · EVERY SWAP',ko:await histKO(A,B,1,wild?.004:.002),len:LEN},POOL[A].pair,POOL[B].pair)}catch(e){console.warn('[swaps]',e)}}
  const pq=async t=>{const r=await fetchT('/api/pool?sym='+t,6000);if(!r.ok)throw 0;return r.json()};
  const l=await Promise.all([pq(A),pq(B)]);const cur=[l[0].p,l[1].p];let on=true;
  const poll=async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(A),pq(B)]);if(q[0].p>0&&q[1].p>0){cur[0]=q[0].p;cur[1]=q[1].p}}catch(e){}}};poll();
@@ -1088,7 +1100,7 @@ function watchCard(i){const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start()}
 async function cardSource(W){
- try{return await swapSource(W.poolA,W.poolB,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000})}catch(e){console.warn('[swaps]',e)}
+ try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB)}catch(e){console.warn('[swaps]',e)}
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const cur=await Promise.all([pq(W.poolA),pq(W.poolB)]);let on=true;
  (async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(W.poolA),pq(W.poolB)]);cur[0]=q[0];cur[1]=q[1]}catch(e){}}})();
