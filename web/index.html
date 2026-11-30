@@ -452,10 +452,13 @@ function start(){
  if(!S.watch){if(S.pts<S.stake)return;
  S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart()}
  resetScene();S.phase='intro';G.t0=performance.now();
- const [A,B]=curPair(),srcP=prepFeed(A,B),t0=G.t0;
+ const [A,B]=curPair(),W_=S.watch,t0=G.t0;
+ const wait=W_?Math.max(0,W_.start*1000-Date.now()):0;G.waitUntil=W_?performance.now()+wait:0;
+ const srcP=W_?cardSource(W_):prepFeed(A,B);
  $('#sel').hidden=true;$('#hud').hidden=false;
- [0,700,1400].forEach(t=>setTimeout(()=>play('beep'),t));
- setTimeout(async()=>{G.src=await srcP;if(G.t0!==t0)return;G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},2100);
+ [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
+ setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
+  if(G.t0!==t0)return;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
 $('#go').onclick=start;
 let HERO=store.hero||'pts';
@@ -476,7 +479,7 @@ function result(w,ko){
  const pl=pools(),mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
  let pay=0,msg;
  const watching=!!S.watch;
- if(watching){msg='LIVE PRICES · THE ONCHAIN ROUNDS DECIDE THE REAL PAYOUT'}
+ if(watching){msg=`ROUND ${S.watch.r+1} OVER · THE CONTRACT SCORES IT FROM EACH POOL'S TIME-WEIGHTED PRICE`}
  else if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
@@ -486,14 +489,16 @@ function result(w,ko){
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
  const sh=W_?(W_.p/W_.p0*100-100):0;
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
-  <div class="big">${watching?'PREVIEW':W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
+  <div class="big">${watching?(W_?`${W_.t} ${ko?'KO':'TAKES IT'}?`:'LEVEL'):W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
   <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
   <p class="note" id="cmsg"></p>`;
  $('#resv').hidden=false;
- $('#again').onclick=()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene()};
+ const wn=watching&&S.watch.bo===3&&S.watch.r<2?S.watch.card:null;if(wn!=null)$('#again').textContent='WATCH NEXT ROUND';
+ $('#again').onclick=async()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene();
+  if(wn!=null){await loadStatus().catch(()=>{});renderRounds();watchCard(wn)}};
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(share);$('#cmsg').textContent='Copied. Go post it.'}catch(e){$('#cmsg').textContent=share}};
  renderLB();
 }
@@ -625,7 +630,9 @@ function frame(now){
  if(G.mar){cx.fillStyle='#00113dcc';cx.fillRect(0,0,VW,112)}
  drawHUD(now);
  if(G.banner){G.banner.t+=dt;const k=G.banner.t;const sc=k<200?.6+k/500:1;bigText(G.banner.s,G.banner.c,250,Math.round(44*sc),k>1200?Math.max(0,1-(k-1200)/400):1);if(k>1600)G.banner=null}
- if(S.phase==='intro'){const k=(now-G.t0)/700|0;bigText(['3','2','1'][k]||'FIGHT!',k>2?'#ffd60a':'#fff',290,90)}
+ if(S.phase==='intro'){const left=G.waitUntil?(G.waitUntil-now)/1000:0;
+  if(left>2.1){bigText(S.watch.r?'ROUND '+(S.watch.r+1)+' IN':'BELL IN',S.watch.r?'#ffd60a':'#fff',250,60);bigText(mmss(left-2.1+1),'#ffd60a',330,90);cx.save();cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.fillStyle='#fff';cx.fillText(S.watch.r?'BREAK · WAGERS OPEN AT LIVE ODDS':'WAGERS STILL OPEN · REAL USDC',VW/2,390);cx.restore()}
+  else{const k=(2.1-Math.max(0,left))/.7|0;const kk=G.waitUntil?k:(now-G.t0)/700|0;bigText(['3','2','1'][kk]||'FIGHT!',kk>2?'#ffd60a':'#fff',290,90)}}
  if(S.phase==='sel'){bigText(G.mar?`${G.a.t}  RACE  ${G.b.t}`:`${G.a.t}  VS  ${G.b.t}`,'#fff',G.mar?250:300,54)}
  if(G.over){G.over.t+=dt;bigText(G.over.w?(G.over.ko?(G.mar?'LAPPED!':'K.O.'):(G.mar?'CLOSING BELL':'TIME!')):'DRAW',G.over.ko?'#ff3b5c':'#ffd60a',290,110);if(G.over.w)bigText(`${G[G.over.w].t} WINS`,'#fff',360,36)}
  if(G.flash>0){cx.fillStyle=`rgba(255,255,255,${G.flash})`;cx.fillRect(0,0,VW,VH);G.flash=Math.max(0,G.flash-dt/300)}
@@ -765,7 +772,7 @@ let myR=[];try{myR=JSON.parse(localStorage.getItem('tkf')||'[]')}catch(e){}
 const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}catch(e){}};
 async function loadCards(){
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
- for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
+ for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),ko:Number(u(w[6]))/1e12,poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
  RC.cards=out;
 }
 async function loadStatus(){
@@ -883,9 +890,23 @@ async function claimRounds(){
 }
 $('#rcards').onclick=e=>{const w=e.target.closest('button[data-watch]');if(w){watchCard(Number(w.dataset.watch));return}
  const b=e.target.closest('button[data-rc]');if(b)backRound(Number(b.dataset.rc),Number(b.dataset.rs))};
-function watchCard(i){const c=RC.cards.find(x=>x.i===i);if(!c||S.phase!=='sel')return;
+/* Watch a real fight: the arena follows the card's own onchain pools and the real round clock. */
+function nextRound(c,s){
+ const t=nowS(),bell=s.fbell||s.bell;if(s.winsA*2>c.bo||s.winsB*2>c.bo)return null;
+ for(let r=s.round;r<c.bo;r++){const st=bell+120*r;if(t<st+60)return{r,start:st,end:st+60}}
+ return null;
+}
+function watchCard(i){const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
+ const nr=nextRound(c,s);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B};start()}
+ S.watch={A:c.A,B:c.B,card:c.i,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start()}
+async function cardSource(W){
+ const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
+ const cur=await Promise.all([pq(W.poolA),pq(W.poolB)]);let on=true;
+ (async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(W.poolA),pq(W.poolB)]);cur[0]=q[0];cur[1]=q[1]}catch(e){}}})();
+ return{mode:'live',label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · ONCHAIN POOLS`,ko:W.ko,len:60000,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
+}
+function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
 $('#rclaim').onclick=claimRounds;
 (async()=>{
  if(!/^0x[0-9a-fA-F]{40}$/.test(RADDR)){$('#rclock').textContent='Live fights open as soon as the fights contract is deployed.';return}
