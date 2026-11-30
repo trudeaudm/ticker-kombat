@@ -142,6 +142,14 @@ If a fight or race has bets on only one side 30 seconds before its bell, the hou
 - It approves the contracts once, and automatically claims back anything it wins or gets refunded.
 - Nobody betting at all still means no fight and no gas.
 
+## Auto-payouts
+
+Collecting a win is the player's moment: the **Collect winnings** button pays out and plays a celebration (`web/collect.js`). Everything else is sent automatically.
+
+- `claimForMany(ids, players)` on `KombatRounds` and `KombatMarathon` is permissionless but only ever pays each player's own wallet. Refunds are payable at once. Winnings become payable only `SWEEP_DELAY` (24 hours) after the fight or race settles, so the keeper can't beat the player to the button. Entries that aren't payable yet are skipped, and a transfer that fails (for example a blocklisted wallet) is skipped and left claimable, so one bad entry never blocks the batch.
+- `keeper/payouts.js` runs inside `server.js` when `KEEPER_PRIVATE_KEY` and `ROUNDS`/`MARATHON` are set (`PAYOUTS=off` turns it off). It learns who bet from `Backed` logs, checks every 20 seconds, and batches up to 25 payouts per transaction (about $0.002 each on Base). Its progress is saved in `DATA_DIR/payouts.json`. Status: `/api/payouts/status`.
+- Contracts deployed before this feature (`ROUNDS_V1`, `MARATHON_V1` in the pages) have no `claimForMany`. The keeper skips them, and the pages keep old fights claimable by hand.
+
 ## Stock rewards
 
 Winners can take their payout as **the stock that won** instead of USDC. Turn on **Stock rewards** in the Live fights panel. When you claim, the game claims your USDC and then buys the winning stock with it through that stock's own Base pool, using `src/StockSwapper.sol`.

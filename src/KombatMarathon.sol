@@ -39,12 +39,17 @@ interface IMarathonV2Pool {
 ///
 ///   Refunds: one side has no bets at the finish, an exact tie, a pool read failing, or a snapshot
 ///   arriving more than GRACE late. A race nobody finishes becomes refundable on its own.
+///
+///   Payouts: players collect with `claim`. Anyone (in practice the keeper) may also call `claimForMany`,
+///   which only ever pays the player's own wallet: refunds at once, winnings once they have sat
+///   unclaimed for SWEEP_DELAY (24h), so collecting a win stays the player's moment.
 contract KombatMarathon {
     uint256 public constant W = 300; // start and finish TWAP window
     uint256 public constant MARK = 60; // minimum age of the mark used to price a bet
     uint256 public constant MARK_EVERY = 120; // keeper takes a mark this often while betting is open
     uint256 public constant MAX_MARK_AGE = 600; // older than this, in-race betting waits for a fresh mark
     uint256 public constant GRACE = 120;
+    uint256 public constant SWEEP_DELAY = 24 hours; // winnings unclaimed this long may be sent by claimForMany
     uint256 public constant P_MIN = 50_000; // win chance clamp, 1e6 = 100%
     uint256 public constant P_MAX = 950_000;
     uint256 public constant LATE_FLOOR = 500_000; // tickets at the betting cutoff are worth half
@@ -108,6 +113,7 @@ contract KombatMarathon {
     mapping(uint256 => Obs[2]) internal marks; // older, newer
     mapping(uint256 => mapping(address => uint256[4])) internal bets; // stakeA, stakeB, ticketsA, ticketsB
     mapping(uint256 => mapping(address => bool)) public claimed;
+    mapping(uint256 => uint64) public settledAt;
     uint256 public feesOwed;
 
     event TrackAdded(uint256 indexed track, address poolA, address poolB, bytes8 tickA, bytes8 tickB);
@@ -117,6 +123,7 @@ contract KombatMarathon {
     event Marked(uint256 indexed id, uint64 t);
     event Settled(uint256 indexed id, uint8 result, int256 scoreA, int256 scoreB);
     event Claimed(uint256 indexed id, address indexed who, uint256 amount);
+    event DeliveryFailed(uint256 indexed id, address indexed who, uint256 amount);
 
     error NotOwner();
     error BadParams();
@@ -307,8 +314,8 @@ contract KombatMarathon {
     function claim(uint256 id) public {
         uint256 amt = claimable(id, msg.sender);
         if (amt == 0) revert Nothing();
+        _settleAbandoned(id);
         claimed[id][msg.sender] = true;
-        if (races[id].result == 0) _finish(id, 3, 0, 0); // abandoned race
         if (!token.transfer(msg.sender, amt)) revert TransferFailed();
         emit Claimed(id, msg.sender, amt);
     }
@@ -317,6 +324,43 @@ contract KombatMarathon {
         for (uint256 i; i < ids.length; i++) {
             if (claimable(ids[i], msg.sender) > 0) claim(ids[i]);
         }
+    }
+
+    /// @notice What `claimFor` would send `who` right now: a refund at once, winnings only after SWEEP_DELAY.
+    function sweepable(uint256 id, address who) public view returns (uint256) {
+        uint256 amt = claimable(id, who);
+        if (amt == 0 || resultOf(id) == 3) return amt;
+        return block.timestamp >= uint256(settledAt[id]) + SWEEP_DELAY ? amt : 0;
+    }
+
+    /// @notice Permissionless. Pays each `whos[i]` their refund, or winnings left unclaimed past SWEEP_DELAY,
+    ///         from race `ids[i]`, always to that player's own wallet. Anything not payable yet is skipped, and so
+    ///         is a transfer that fails (left claimable), so one bad entry never blocks the rest. Returns how many were paid.
+    function claimForMany(uint256[] calldata ids, address[] calldata whos) external returns (uint256 paid) {
+        if (ids.length != whos.length) revert BadParams();
+        for (uint256 i; i < ids.length; i++) {
+            if (_deliver(ids[i], whos[i])) paid++;
+        }
+    }
+
+    function _deliver(uint256 id, address who) internal returns (bool) {
+        uint256 amt = sweepable(id, who);
+        if (amt == 0) return false;
+        _settleAbandoned(id);
+        claimed[id][who] = true;
+        try token.transfer(who, amt) returns (bool ok) {
+            if (ok) {
+                emit Claimed(id, who, amt);
+                return true;
+            }
+        } catch {}
+        claimed[id][who] = false;
+        emit DeliveryFailed(id, who, amt);
+        return false;
+    }
+
+    function _settleAbandoned(uint256 id) internal {
+        if (races[id].result == 0) _finish(id, 3, 0, 0); // abandoned race
     }
 
     /// @notice 0 pending, 1 A won, 2 B won, 3 refund. A race nobody finished becomes a refund.
@@ -623,6 +667,7 @@ contract KombatMarathon {
         Race storage r = races[id];
         r.result = res;
         r.stage = 4;
+        settledAt[id] = uint64(block.timestamp);
         r.scoreA = sa;
         r.scoreB = sb;
         if (res == 1 || res == 2) feesOwed += ((uint256(r.stakeA) + r.stakeB) * feeBps) / 10_000;

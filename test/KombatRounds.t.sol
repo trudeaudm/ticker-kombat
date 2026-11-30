@@ -61,6 +61,11 @@ contract KombatRoundsTest {
         kr.back(c, cur, side, amt);
     }
 
+    function _who(address w) internal pure returns (address[] memory a) {
+        a = new address[](1);
+        a[0] = w;
+    }
+
     function _ids(uint256 id) internal pure returns (uint256[] memory a) {
         a = new uint256[](1);
         a[0] = id;
@@ -263,6 +268,70 @@ contract KombatRoundsTest {
         vm.prank(alice);
         kr.claim(id);
         _eq(usdc.balanceOf(alice), 100e6, "refunded");
+    }
+
+    function _two(uint256 id, address a, address b) internal pure returns (uint256[] memory ids, address[] memory whos) {
+        ids = new uint256[](2);
+        whos = new address[](2);
+        ids[0] = id;
+        ids[1] = id;
+        whos[0] = a;
+        whos[1] = b;
+    }
+
+    function test_claimForSendsRefundsAtOnce() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 3e6);
+        _round(id, 0, 1000, -2000); // nothing moved: refund
+        _eq(kr.sweepable(id, bob), 3e6, "refund sweepable now");
+        vm.prank(carol); // anyone can trigger it, but the money goes to bob
+        kr.claimForMany(_ids(id), _who(bob));
+        _eq(usdc.balanceOf(bob), 100e6, "bob refunded");
+        _eq(usdc.balanceOf(carol), 100e6, "carol got nothing");
+        _eq(kr.claimable(id, bob), 0, "claimed");
+        _eq(kr.claimForMany(_ids(id), _who(bob)), 0, "nothing payable");
+    }
+
+    function test_claimForWaitsADayOnWinnings() public {
+        uint256 id = _bet(alice, single, 0, 2e6);
+        _bet(bob, single, 1, 2e6);
+        _round(id, 0, 1010, -1995);
+        _eq(kr.sweepable(id, alice), 0, "winner collects first");
+        _eq(kr.claimForMany(_ids(id), _who(alice)), 0, "nothing payable");
+        vm.warp(block.timestamp + 24 hours);
+        uint256 win = kr.claimable(id, alice);
+        _eq(kr.sweepable(id, alice), win, "sweepable after a day");
+        kr.claimForMany(_ids(id), _who(alice));
+        _eq(usdc.balanceOf(alice), 98e6 + win, "paid to alice");
+        _eq(kr.sweepable(id, bob), 0, "loser has nothing");
+    }
+
+    function test_claimForAbandonedFight() public {
+        uint256 id = _bet(alice, bo3, 0, 1e6);
+        _bet(bob, bo3, 1, 1e6);
+        vm.warp(T + 300 + 240 + 106);
+        (uint256[] memory ids, address[] memory whos) = _two(id, alice, bob);
+        _eq(kr.claimForMany(ids, whos), 2, "both refunded");
+        _eq(usdc.balanceOf(alice), 100e6, "alice");
+        _eq(usdc.balanceOf(bob), 100e6, "bob");
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 3, "recorded as refund");
+    }
+
+    function test_claimForManySkipsFailures() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 1e6);
+        _round(id, 0, 1000, -2000); // refund
+        usdc.setBlocked(alice, true);
+        (uint256[] memory ids, address[] memory whos) = _two(id, alice, bob);
+        _eq(kr.claimForMany(ids, whos), 1, "only bob paid");
+        _eq(usdc.balanceOf(bob), 100e6, "bob refunded");
+        _eq(kr.claimable(id, alice), 1e6, "alice still claimable");
+        _eq(kr.claimForMany(ids, whos), 0, "nothing left payable");
+        usdc.setBlocked(alice, false);
+        vm.prank(alice);
+        kr.claim(id);
+        _eq(usdc.balanceOf(alice), 100e6, "alice claims herself later");
     }
 
     function test_dueRounds() public {
