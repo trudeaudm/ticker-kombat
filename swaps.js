@@ -141,10 +141,10 @@ async function poll() {
         // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
         const stockAmt = P.stock0 ? a0 : a1, quoteAmt = P.stock0 ? a1 : a0;
         const stockIn = P.kind === 'v4' ? stockAmt < 0n : stockAmt > 0n; // stock went into the pool = someone sold it
-        push(P, { pool: a, k, p: P.p, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
+        push(P, { pool: a, k, tx: l.transactionHash, p: P.p, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
       } else if (l.topics[0] === T_SYNC || l.topics[0] === T_SYNC_AERO) {
         P.p = price2(BigInt('0x' + word(l.data, 0)), BigInt('0x' + word(l.data, 1)), P);
-        pend.set(l.transactionHash + a, { pool: a, k, p: P.p });
+        pend.set(l.transactionHash + a, { pool: a, k, tx: l.transactionHash, p: P.p });
       } else {
         const e = pend.get(l.transactionHash + a);
         if (!e) continue;
