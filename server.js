@@ -121,6 +121,12 @@ async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
+    if (url.pathname === '/api/swaps') {
+      const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x[0-9a-f]{40}$/.test(a)).slice(0, 4);
+      if (!list.length) return json(res, 400, { error: 'pools=0x…,0x…' });
+      const after = url.searchParams.get('after') || '';
+      return json(res, 200, require('./swaps').swaps(list, /^\d+:\d+$/.test(after) ? after : ''));
+    }
     if (url.pathname === '/api/pair') {
       // Live price of one specific Base pool (the exact pool a KombatRounds card reads onchain).
       const addr = (url.searchParams.get('addr') || '').toLowerCase();
