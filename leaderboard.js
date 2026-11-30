@@ -1,0 +1,97 @@
+// Real Top Backers board, built from onchain events on the deployed contracts (no sample data).
+// Scans Backed and Claimed logs on Base, incrementally, and ranks wallets by USDC wagered.
+const RPC = process.env.BASE_RPC || 'https://mainnet.base.org';
+const CONTRACTS = [
+  process.env.ROUNDS || '0x06ffab216e0245d12665a8b7a32c706057c92a41',
+  process.env.MARATHON || '0x237dbd608d1647311e869244cbeb5d7f90cce53e',
+  process.env.ARENA || '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e',
+].map((a) => a.toLowerCase());
+const T_BACKED5 = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256): rounds, marathon
+const T_BACKED4 = '0xb4927522049a4d0c858d4101e3fae8646754eda3c5cb9455905d84ef9c03ea6a'; // Backed(uint256,address,uint8,uint256): arena
+const T_CLAIMED = '0x4ec90e965519d92681267467f775ada5bd214aa92c0dc93d90a5e880ce9ed026'; // Claimed(uint256,address,uint256)
+
+let id = 0;
+async function rpc(method, params) {
+  const r = await fetch(RPC, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message || 'rpc error');
+  return j.result;
+}
+
+/** First block where any of the contracts has code (binary search over the last ~10 days). */
+async function deployBlock(latest) {
+  let lo = Math.max(0, latest - 450000), hi = latest;
+  const has = async (b) => {
+    for (const a of CONTRACTS) if ((await rpc('eth_getCode', [a, '0x' + b.toString(16)])) !== '0x') return true;
+    return false;
+  };
+  if (await has(lo)) return lo;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (await has(mid)) hi = mid; else lo = mid;
+  }
+  return hi;
+}
+
+const stats = new Map(); // addr -> {wagered, collected, bets}
+let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
+
+async function scan() {
+  if (busy) return;
+  busy = true;
+  try {
+    const latest = parseInt(await rpc('eth_blockNumber', []), 16);
+    if (!next) next = await deployBlock(latest);
+    let step = 2000;
+    while (next <= latest) {
+      const to = Math.min(latest, next + step - 1);
+      let logs;
+      try {
+        logs = await rpc('eth_getLogs', [{ address: CONTRACTS, fromBlock: '0x' + next.toString(16), toBlock: '0x' + to.toString(16), topics: [[T_BACKED5, T_BACKED4, T_CLAIMED]] }]);
+      } catch (e) {
+        if (step > 100) { step = Math.floor(step / 2); continue; }
+        throw e;
+      }
+      for (const l of logs) {
+        const who = '0x' + l.topics[2].slice(26).toLowerCase();
+        const w = l.data.slice(2).match(/.{64}/g) || [];
+        const s = stats.get(who) || { wagered: 0, collected: 0, bets: 0 };
+        if (l.topics[0] === T_CLAIMED) s.collected += Number(BigInt('0x' + w[0])) / 1e6;
+        else { s.wagered += Number(BigInt('0x' + w[1])) / 1e6; s.bets += 1; }
+        stats.set(who, s);
+      }
+      next = to + 1;
+    }
+    updated = Date.now();
+    lastErr = '';
+  } catch (e) {
+    lastErr = String(e.message || e);
+  } finally {
+    busy = false;
+  }
+}
+
+function board(limit = 10) {
+  const rows = [...stats.entries()]
+    .filter(([a]) => !exclude.has(a))
+    .map(([addr, s]) => ({ addr, wagered: +s.wagered.toFixed(2), collected: +s.collected.toFixed(2), bets: s.bets }))
+    .sort((a, b) => b.wagered - a.wagered)
+    .slice(0, limit);
+  return { rows, updated, error: updated ? undefined : lastErr || 'loading' };
+}
+
+function startLeaderboard() {
+  // Keep the house wallet off the board.
+  try {
+    if (process.env.HOUSE_PRIVATE_KEY) exclude.add(new (require('ethers').Wallet)(process.env.HOUSE_PRIVATE_KEY).address.toLowerCase());
+  } catch (e) { /* ethers not installed locally */ }
+  scan();
+  setInterval(scan, 60 * 1000);
+}
+
+module.exports = { startLeaderboard, board };

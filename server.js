@@ -119,6 +119,7 @@ function json(res, code, body) {
 async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
+    if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minVol5: MIN_VOL5, stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
@@ -178,3 +179,5 @@ if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON
     console.log('[house] not started:', e.message);
   }
 }
+
+require('./leaderboard').startLeaderboard();
