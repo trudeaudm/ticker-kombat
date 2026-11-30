@@ -134,3 +134,12 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY) {
     console.log('[keeper] not started:', e.message);
   }
 }
+
+// Marathon races need start/finish snapshots and an odds mark every couple of minutes while betting is open.
+if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
+  try {
+    require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
+  } catch (e) {
+    console.log('[marathon] not started:', e.message);
+  }
+}

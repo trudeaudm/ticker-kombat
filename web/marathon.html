@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Tokenized stocks race live on Base pools. Bet USDC the whole way, with odds that move as the race does.">
+<title>Ticker Kombat Marathon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Press+Start+2P&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* Same cabinet as the fight page: Base-blue, midnight, punch yellow, KO red. The race is the stage. */
+:root{color-scheme:dark;--blue:#0047ff;--deep:#00113d;--ink:#fff;--y:#ffd60a;--red:#ff3b5c;--grn:#00e58f;--mute:#b9c6ff;--panel:#001a5c;--edge:#2a5cff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+[hidden]{display:none!important}
+body{background:var(--deep);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(3vw,16px);padding-right:max(3vw,16px)}
+header{background:var(--blue);padding-block:12px}
+header .wrap{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.logo{font:400 clamp(22px,3.4vw,34px)/1 Bungee,Impact,sans-serif;color:#fff;text-shadow:3px 3px 0 var(--deep);text-decoration:none}
+.logo b{color:var(--y);font-weight:400}
+.tag{color:#dfe6ff;font-size:14px;flex:1 1 220px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 16px;font-weight:800;color:var(--deep);background:var(--y);box-shadow:0 4px 0 #b38f00}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #b38f00}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.ghost{background:#fff;box-shadow:0 4px 0 #8ea4ff}
+button[disabled]{opacity:.5;cursor:not-allowed}
+main{padding-block:16px 40px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;font:11px/1 'Press Start 2P',monospace;padding:0 12px}
+.chip.on{border-color:var(--y);color:var(--y)}
+.stage{position:relative;border-radius:18px;overflow:hidden;border:4px solid #000;box-shadow:0 0 0 4px var(--blue);background:#001a66}
+.screen{position:relative;aspect-ratio:16/7}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin-top:18px}
+.panel{background:var(--panel);border:2px solid var(--edge);border-radius:14px;padding:16px}
+.panel h3{font:400 18px/1.1 Bungee,sans-serif;margin:0 0 8px;color:var(--y)}
+.panel p,.panel li{color:#dfe6ff;font-size:15px}
+.panel ol{margin:0;padding-left:20px}.panel li{margin-bottom:6px}
+.mono{font:11px/1.7 'Press Start 2P',monospace;overflow-wrap:anywhere}
+.sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+.side{display:grid;gap:4px;justify-items:start;text-align:left;background:var(--deep);border:3px solid var(--edge);color:#fff;box-shadow:none;padding:10px 12px;min-height:96px}
+.side.on{border-color:var(--y);background:#0a2a8a}
+.side b{font:400 22px/1 Bungee,sans-serif}
+.side em{font:10px/1.5 'Press Start 2P',monospace;font-style:normal;color:var(--y)}
+.side small{color:var(--mute);font-size:13px;font-weight:600}
+.field{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.field input{width:120px;font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:10px;border:2px solid var(--edge);background:var(--deep);color:#fff}
+.go{font:400 18px/1 Bungee,sans-serif;padding:0 22px;min-height:50px;margin-left:auto}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.ok{color:var(--grn)}.bad{color:var(--red)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--deep);border-radius:10px;padding:8px 10px}
+.stat span{display:block;font-size:12px;color:var(--mute)}
+.stat b{font:13px/1.4 'Press Start 2P',monospace;color:#fff;font-weight:400}
+.mine td{padding:6px 4px;border-bottom:1px solid #1c3c9c;font-size:14px}
+.mine{width:100%;border-collapse:collapse}
+.mine td:last-child{text-align:right}
+a{color:var(--y)}
+@media(max-width:860px){.grid{grid-template-columns:1fr}.screen{aspect-ratio:16/10}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="/">TICKER <b>KOMBAT</b></a>
+  <div class="tag">Marathon: two stocks race on their Base pools. Bet USDC the whole way. The odds move with the race.</div>
+  <button class="ghost" id="wbtn">Connect wallet</button>
+</div></header>
+
+<main class="wrap">
+  <div class="tabs" id="tracks"></div>
+  <div class="tabs" id="which"></div>
+  <div class="stage"><div class="screen"><canvas id="cv" aria-label="Race course"></canvas></div></div>
+  <div class="stats" id="stats"></div>
+
+  <div class="grid">
+    <section class="panel">
+      <h3>Back a runner</h3>
+      <div class="mono" id="status" style="color:var(--y)">Loading races from Base…</div>
+      <div class="sides" id="sides"></div>
+      <div class="field">
+        <input id="amt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC">
+        <span class="note" style="margin:0">USDC, $0.10 to $10 per race</span>
+        <button class="go" id="bet">BACK</button>
+      </div>
+      <div class="mono" id="quote" style="margin-top:10px;color:#fff"></div>
+      <p class="note" id="wstat">Real USDC on Base. Your wallet asks once to approve USDC, then to confirm each bet.</p>
+      <table class="mine" id="mine"></table>
+      <div class="field" style="margin-top:8px"><button class="ghost" id="claim" hidden>Claim all</button></div>
+    </section>
+    <section class="panel">
+      <h3>How the odds work</h3>
+      <ol>
+        <li>Every bet buys tickets on a runner. At the finish, the winning side splits the whole pot by tickets, minus a 3% fee.</li>
+        <li>Before the start gun, every dollar buys one ticket.</li>
+        <li>During the race, the leader's tickets cost more and the trailer's cost less. A dollar buys 0.5 ÷ (the runner's win chance) tickets. The win chance comes from the current lead, the time left, and how much this pair usually swings.</li>
+        <li>Late bets are discounted. Tickets shrink steadily to half by the betting cutoff, so early backers are paid for the risk they took.</li>
+        <li>Win chances are capped between 5% and 95%. Betting closes 15 minutes before the finish.</li>
+      </ol>
+      <p class="note">Prices come only from each stock's Base pool, read onchain. The start and finish are 5-minute average prices, and the live lead is an average over the last minute or two, so a one-block push of a pool doesn't move anything. Refunds: one side empty, a dead heat, a pool read failing, or the finish not recorded in time.</p>
+    </section>
+  </div>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+const Q=new URLSearchParams(location.search);
+const MARATHON_ADDR='';/* set after deploying KombatMarathon (or ?marathon=0x… for testing) */
+const ADDR=(Q.get('marathon')||MARATHON_ADDR).trim();
+const DEMO=Q.has('demo')||!/^0x[0-9a-fA-F]{40}$/.test(ADDR);
+const COL={NVDA:'#76d100',TSLA:'#ff2a3d',AAPL:'#d9e1ee',MSFT:'#19b6ff',META:'#9b7bff',GOOGL:'#ffc414',AMZN:'#ff9a1f',MSTR:'#ff6a2b'};
+const col=t=>COL[t]||`hsl(${[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7)} 90% 60%)`;
+const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const nowS=()=>Date.now()/1000;
+const mmss=s=>{s=Math.max(0,Math.ceil(s));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+const pct=r=>(r>=0?'+':'')+(r*100).toFixed(3)+'%';
+const usd=x=>'$'+(Number(x)/1e6).toFixed(2);
+const W5=300,E6=1e6;
+
+/* ---------- chain plumbing (no libraries) ---------- */
+const eth=window.ethereum;let acct=null,chain=null;
+const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
+const pad=h=>String(h).replace(/^0x/,'').toLowerCase().padStart(64,'0');
+const hx=x=>BigInt(x).toString(16);
+const words=h=>h.replace(/^0x/,'').match(/.{64}/g)||[];
+const u=w=>BigInt('0x'+w);
+const sgn=w=>{const x=u(w);return x>=2n**255n?x-2n**256n:x};
+const b8=w=>{let t='';for(let i=0;i<16;i+=2){const c=parseInt(w.slice(i,i+2),16);if(c)t+=String.fromCharCode(c)}return t};
+async function call(to,data){
+ if(eth&&chain===MAIN)return eth.request({method:'eth_call',params:[{to,data},'latest']});
+ const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_call',params:[{to,data},'latest']})});
+ const j=await r.json();if(j.error)throw new Error(j.error.message);return j.result;
+}
+const send=(to,data)=>eth.request({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
+async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
+const setW=(m,c='')=>{$('#wstat').innerHTML=`<span class="${c}">${m}</span>`};
+const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
+async function toBase(){
+ try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
+ if(chain===MAIN)return true;
+ try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:MAIN}]})}catch(e){try{await eth.request({method:'wallet_addEthereumChain',params:[{chainId:MAIN,chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[SCAN]}]})}catch(e2){}}
+ try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
+ return chain===MAIN;
+}
+async function connect(){
+ if(!eth){setW('No wallet found. Open this page in a browser with a wallet such as Coinbase Wallet or MetaMask.','bad');return false}
+ try{[acct]=await eth.request({method:'eth_requestAccounts'});$('#wbtn').textContent=acct.slice(0,6)+'…'+acct.slice(-4);
+  if(eth.on&&!connect.w){connect.w=1;eth.on('accountsChanged',a=>{acct=a&&a[0]||null;refresh()});eth.on('chainChanged',c=>{chain=normC(c);refresh()})}
+  if(!(await toBase())){setW('Switch your wallet to Base to bet.','bad');return false}
+  refresh();return true}
+ catch(e){setW('Wallet connection was declined.','bad');return false}
+}
+$('#wbtn').onclick=connect;
+
+/* ---------- odds model (mirrors KombatMarathon._odds so the demo and the estimates match) ---------- */
+const PHI=[500000,539828,579260,617911,655422,691462,725747,758036,788145,815940,841345,864334,884930,903200,919243,933193,945201,955435];
+function phi(z){const i=Math.floor(z*10);if(i>=17)return PHI[17]/E6;return (PHI[i]+(PHI[i+1]-PHI[i])*(z*10-i))/E6}
+function winA(lead,remSec,sigma){const sd=sigma*Math.sqrt(Math.max(1,remSec)/60);const p=phi(Math.abs(lead)/sd);return Math.min(.95,Math.max(.05,lead>=0?p:1-p))}
+function lateK(R,t){const span=Math.max(1,R.close-R.open),g=Math.min(span,Math.max(0,t-R.open));return 1-.5*g/span}
+
+/* ---------- state ---------- */
+const S={tracks:[],ti:0,which:'now',side:0,R:null,hist:{},mine:[],busy:false};
+try{S.mine=JSON.parse(localStorage.getItem('tkm')||'[]')}catch(e){}
+const saveMine=()=>{try{localStorage.setItem('tkm',JSON.stringify(S.mine.slice(-60)))}catch(e){}};
+
+function epochs(tr,t){
+ // the race running now (if any) and the next race whose pre-race window is open (if any)
+ const e=Math.floor((t-tr.phase)/tr.period),out={};
+ for(const k of [e-1,e,e+1,e+2]){const st=k*tr.period+tr.phase,en=st+tr.duration;
+  if(t>=st&&t<en+W5)out.now=out.now??k;
+  if(t<st&&t+tr.preOpen>=st&&out.next==null)out.next=k}
+ return out;
+}
+
+/* ---------- demo: a simulated race with the same timing and odds, for previewing without a contract ---------- */
+const D={seed:7,rand(){return (this.seed=this.seed*16807%2147483647)/2147483647},g(){let a=0,b=0;while(!a)a=this.rand();while(!b)b=this.rand();return Math.sqrt(-2*Math.log(a))*Math.cos(2*Math.PI*b)}};
+function demoTracks(){return [{i:0,A:'NVDA',B:'TSLA',period:3600,phase:0,duration:3600,preOpen:1800,closeBefore:900,sigma:.0012},{i:1,A:'META',B:'GOOGL',period:3600,phase:0,duration:3600,preOpen:1800,closeBefore:900,sigma:.0009}]}
+const SPEED=Q.get('speed')?+Q.get('speed'):40;/* demo runs 40x faster than real time */
+const T0=nowS();const demoNow=()=>{const tr=S.tracks[S.ti];return Math.floor(T0/3600)*3600+3600-1500+(nowS()-T0)*SPEED};
+function demoRace(tr,k,t){
+ const key=tr.i+':'+k;let d=S.hist[key];
+ const start=k*tr.period+tr.phase,end=start+tr.duration,close=end-tr.closeBefore;
+ if(!d)d=S.hist[key]={pts:[],ra:0,rb:0,lt:start+W5,stakeA:4.2e6,stakeB:3.1e6,ticketsA:4.2e6,ticketsB:3.1e6};
+ while(t>=start+W5&&d.lt<Math.min(t,end)){d.lt+=10;const s=tr.sigma*Math.sqrt(10/60)/Math.SQRT2;d.ra+=s*D.g();d.rb+=s*D.g();d.pts.push([d.lt,d.ra,d.rb]);
+  if(d.lt<close&&D.rand()<.06){const side=D.rand()<.5?0:1,amt=Math.round((.1+D.rand()*9.9)*1e6),pA=winA(d.ra-d.rb,end-d.lt,tr.sigma),R0={open:start+W5,close};const tk=amt*.5*lateK(R0,d.lt)/(side?1-pA:pA);if(side){d.stakeB+=amt;d.ticketsB+=tk}else{d.stakeA+=amt;d.ticketsA+=tk}}}
+ const stage=t<start?0:t<start+W5?1:t<end-W5?2:t<end?3:4;
+ const R={id:key,track:tr.i,epoch:k,start,end,close,open:start+W5,stage,result:0,stakeA:d.stakeA,stakeB:d.stakeB,ticketsA:d.ticketsA,ticketsB:d.ticketsB,retA:d.ra,retB:d.rb,ok:stage>=2,pts:d.pts,t};
+ if(stage===4)R.result=d.ra>d.rb?1:d.rb>d.ra?2:3;
+ R.pA=winA(R.retA-R.retB,end-t,tr.sigma);
+ R.openBet=t<start?t+tr.preOpen>=start:stage===2&&t<close;
+ const k1=t<start?1:lateK(R,t);R.wA=R.openBet?(t<start?1:.5*k1/R.pA):0;R.wB=R.openBet?(t<start?1:.5*k1/(1-R.pA)):0;
+ return R;
+}
+
+/* ---------- live: read the contract ---------- */
+async function loadTracks(){
+ const n=Number(u(words(await call(ADDR,'0xab35678c'))[0]));const out=[];
+ for(let i=0;i<n;i++){const w=words(await call(ADDR,'0x629058ca'+pad(hx(i))));
+  const tr={i,A:b8(w[2])||'A',B:b8(w[3])||'B',period:Number(u(w[4])),phase:Number(u(w[5])),duration:Number(u(w[6])),preOpen:Number(u(w[7])),closeBefore:Number(u(w[8])),sigma:Number(u(w[9]))/1e12,live:u(w[10])===1n};
+  if(!tr.live){/* a rescheduled track still shows while a race that already opened on it runs out */
+   const k=epochs(tr,nowS()).now;if(k==null)continue;
+   const r=words(await call(ADDR,'0x7bbc469e'+pad(hx((BigInt(i)<<64n)|BigInt(k)))));if(u(r[0])===0n)continue}
+  out.push(tr)}
+ const cur=S.tracks[S.ti];S.tracks=out;S.tracksAt=Date.now();
+ if(cur){const j=out.findIndex(x=>x.i===cur.i);S.ti=j<0?0:j}
+}
+async function liveRace(tr,k,t){
+ const id=(BigInt(tr.i)<<64n)|BigInt(k),ih=pad(hx(id));
+ const [rw,sw,qa,qb]=await Promise.all([call(ADDR,'0x7bbc469e'+ih),call(ADDR,'0xe73f3e5d'+ih),call(ADDR,'0x32fbd464'+ih+pad('0')+pad(hx(1e6))),call(ADDR,'0x32fbd464'+ih+pad('1')+pad(hx(1e6)))]).then(a=>a.map(words));
+ const st=Number(u(rw[0]));const start=st||k*tr.period+tr.phase,end=st?Number(u(rw[1])):start+tr.duration,close=st?Number(u(rw[2])):end-tr.closeBefore;
+ const key=tr.i+':'+k,h=S.hist[key]=S.hist[key]||{pts:[]};
+ const R={id:key,big:id,track:tr.i,epoch:k,start,end,close,open:start+W5,stage:Number(u(rw[4])),result:Number(u(rw[5])),stakeA:Number(u(rw[6])),stakeB:Number(u(rw[7])),ticketsA:Number(u(rw[8])),ticketsB:Number(u(rw[9])),t};
+ if(R.result===0&&st&&t>end+W5+240)R.result=3;
+ R.ok=u(sw[0])===1n;R.retA=Number(sgn(sw[1]))/1e12;R.retB=Number(sgn(sw[2]))/1e12;
+ if(R.result===1||R.result===2){R.retA=Number(sgn(rw[10]))/1e12;R.retB=Number(sgn(rw[11]))/1e12;R.ok=true}
+ if(R.ok&&(!h.pts.length||t-h.pts[h.pts.length-1][0]>=5))h.pts.push([t,R.retA,R.retB]);
+ R.pts=h.pts;
+ R.openBet=u(qa[0])===1n;R.wA=Number(u(qa[1]))/1e6;R.wB=Number(u(qb[1]))/1e6;
+ R.pA=Number(u(qa[2]))/1e6||.5;
+ if(acct){const b=words(await call(ADDR,'0xc553e47b'+ih+pad(acct)));R.my=b.map(x=>Number(u(x)))}
+ return R;
+}
+
+async function refresh(){
+ if(S.busy)return;S.busy=true;
+ try{
+  if(!S.tracks.length||!DEMO&&Date.now()-(S.tracksAt||0)>120000){DEMO?S.tracks=demoTracks():await loadTracks();renderTabs()}
+  const tr=S.tracks[S.ti];if(!tr){$('#status').textContent='No race tracks are live yet.';return}
+  const t=DEMO?demoNow():nowS(),ep=epochs(tr,t);
+  if(S.which==='next'&&ep.next==null)S.which='now';
+  if(S.which==='now'&&ep.now==null&&ep.next!=null)S.which='next';
+  renderWhich(ep);
+  const k=S.which==='next'?ep.next:ep.now;if(k==null){S.R=null;$('#status').textContent='Between races. The next one opens soon.';return}
+  S.R=DEMO?demoRace(tr,k,t):await liveRace(tr,k,t);S.R.tr=tr;
+  renderPanel();
+  if(!DEMO&&acct)await renderMine();
+ }catch(e){console.warn('[marathon]',e);$('#status').textContent='Could not read the race on Base right now. Retrying…'}
+ finally{S.busy=false}
+}
+
+/* ---------- UI ---------- */
+const lenTxt=d=>d%86400===0?d/86400+'D':d%3600===0?d/3600+'H':Math.round(d/60)+'M';
+function renderTabs(){
+ $('#tracks').innerHTML=S.tracks.map((tr,j)=>`<button class="chip${j===S.ti?' on':''}" data-t="${j}">${esc(tr.A)} vs ${esc(tr.B)} · ${lenTxt(tr.duration)}${tr.live===false?' · LAST RACE':''}</button>`).join('')+(DEMO?'<span class="mono" style="align-self:center;color:var(--red)">DEMO · SIMULATED RACE AT 40X SPEED</span>':'');
+}
+$('#tracks').onclick=e=>{const b=e.target.closest('[data-t]');if(b){S.ti=+b.dataset.t;renderTabs();refresh()}};
+function renderWhich(ep){
+ $('#which').innerHTML=[['now','Running now',ep.now!=null],['next','Next race · pre-race odds',ep.next!=null]].filter(x=>x[2]).map(([k,l])=>`<button class="chip${S.which===k?' on':''}" data-w="${k}">${l.toUpperCase()}</button>`).join('');
+}
+$('#which').onclick=e=>{const b=e.target.closest('[data-w]');if(b){S.which=b.dataset.w;refresh()}};
+$('#sides').onclick=e=>{const b=e.target.closest('[data-s]');if(b){S.side=+b.dataset.s;renderPanel()}};
+$('#amt').oninput=()=>renderPanel();
+
+function phaseText(R){
+ const t=R.t;
+ if(R.result===1||R.result===2)return `${R.result===1?R.tr.A:R.tr.B} won. ${R.tr.A} ${pct(R.retA)}, ${R.tr.B} ${pct(R.retB)}.`;
+ if(R.result===3)return 'Refunded. Claim your stake back below.';
+ if(t<R.start)return `Pre-race betting · start gun in ${mmss(R.start-t)} · every $1 buys 1 ticket`;
+ if(t<R.open)return `Start price being measured · betting reopens in ${mmss(R.open-t)}`;
+ if(t<R.close)return `Racing · betting closes in ${mmss(R.close-t)} · finish in ${mmss(R.end-t)}`;
+ if(t<R.end)return `Betting closed · finish in ${mmss(R.end-t)}`;
+ return 'Recording the finish…';
+}
+function renderPanel(){
+ const R=S.R;if(!R)return;const tr=R.tr,A=tr.A,B=tr.B;
+ $('#status').textContent=phaseText(R);
+ const pot=R.stakeA+R.stakeB,net=pot*.97;
+ const side=(k,t,w,p)=>`<button class="side${S.side===k?' on':''}" data-s="${k}" style="border-left:10px solid ${col(t)}"><b>${esc(t)}</b><em>${R.openBet?`${w.toFixed(2)} TICKETS / $1`:'BETTING CLOSED'}</em><small>Win chance ${(p*100).toFixed(0)}% · ${R.ok?pct(k?R.retB:R.retA):'not started'}</small></button>`;
+ $('#sides').innerHTML=side(0,A,R.wA,R.pA)+side(1,B,R.wB,1-R.pA);
+ const amt=Math.max(0,+$('#amt').value||0),w=S.side?R.wB:R.wA,tk=amt*1e6*w,sideT=S.side?R.ticketsB:R.ticketsA;
+ const est=tk>0?tk/(sideT+tk)*(pot+amt*1e6)*.97:0;
+ $('#quote').innerHTML=R.openBet&&amt>0?`$${amt.toFixed(2)} buys ${(tk/1e6).toFixed(2)} tickets on ${esc(S.side?B:A)}.<br>Pays about ${usd(est)} if ${esc(S.side?B:A)} wins and nobody else bets.`:'';
+ $('#bet').disabled=!R.openBet;$('#bet').textContent=R.openBet?'BACK '+(S.side?B:A):'CLOSED';
+ $('#stats').innerHTML=[['Pot',usd(pot)],[`${A} tickets`,(R.ticketsA/1e6).toFixed(2)],[`${B} tickets`,(R.ticketsB/1e6).toFixed(2)],['Pays per ticket now',`${A} ${R.ticketsA?'$'+(net/R.ticketsA).toFixed(2):'–'} · ${B} ${R.ticketsB?'$'+(net/R.ticketsB).toFixed(2):'–'}`]].map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join('');
+}
+
+async function renderMine(){
+ const rows=[];let any=false;
+ for(const m of S.mine.slice(-12).reverse()){
+  try{const id=BigInt(m.id),ih=pad(hx(id));const c=Number(u(words(await call(ADDR,'0xa0c7f71c'+ih+pad(acct)))[0]));const res=Number(u(words(await call(ADDR,'0x71bfabca'+ih))[0]));
+   if(c>0)any=true;rows.push(`<tr><td>${esc(m.A)} vs ${esc(m.B)} · ${new Date(m.start*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</td><td>${res===0?'racing':res===3?'refund':(res===1?m.A:m.B)+' won'}</td><td>${c>0?usd(c):'–'}</td></tr>`)}catch(e){}
+ }
+ $('#mine').innerHTML=rows.join('');$('#claim').hidden=!any;
+}
+
+$('#bet').onclick=async()=>{
+ const R=S.R;if(!R||!R.openBet)return;
+ if(DEMO){setW('This is the demo. Bets go live once the Marathon contract is deployed.','bad');return}
+ if(!acct&&!(await connect()))return;if(!(await toBase()))return;
+ const v=+$('#amt').value;if(!(v>=.1&&v<=10)){setW('Stake between $0.10 and $10.','bad');return}
+ const amt=BigInt(Math.round(v*1e6)),ih=pad(hx(R.big));
+ try{
+  const tok='0x'+words(await call(ADDR,'0xfc0c546a'))[0].slice(-40);
+  const al=u(words(await call(tok,'0xdd62ed3e'+pad(acct)+pad(ADDR)))[0]);
+  if(al<amt){setW('Approve USDC in your wallet…');if(!(await waitTx(await send(tok,'0x095ea7b3'+pad(ADDR)+pad(hx(amt)))))){setW('Approval failed.','bad');return}}
+  const q=words(await call(ADDR,'0x32fbd464'+ih+pad(hx(S.side))+pad(hx(amt))));
+  if(u(q[0])!==1n){setW('Betting just closed for this race.','bad');return}
+  const minT=u(q[1])*97n/100n;/* odds can drift a little before the bet lands; more than 3% and it reverts */
+  setW('Confirm the bet in your wallet…');
+  const tx=await send(ADDR,'0x613e396e'+pad(hx(R.track))+pad(hx(R.epoch))+pad(hx(S.side))+pad(hx(amt))+pad(hx(minT)));
+  const ok=await waitTx(tx);
+  if(ok&&!S.mine.some(m=>m.id===R.big.toString())){S.mine.push({id:R.big.toString(),A:R.tr.A,B:R.tr.B,start:R.start});saveMine()}
+  setW(`${ok?`Backed ${esc(S.side?R.tr.B:R.tr.A)} with $${v.toFixed(2)}.`:'Bet failed. The odds may have moved; try again.'} <a href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">View on Basescan</a>`,ok?'ok':'bad');refresh();
+ }catch(e){setW('Bet declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
+};
+$('#claim').onclick=async()=>{
+ if(!acct||!(await toBase()))return;
+ const ids=S.mine.map(m=>BigInt(m.id));
+ try{const data='0x'+'925489a8'+pad('20')+pad(hx(ids.length))+ids.map(i=>pad(hx(i))).join('');/* claimMany(uint256[]) */
+  const ok=await waitTx(await send(ADDR,data));setW(ok?'Claimed. Check your USDC.':'Claim failed.',ok?'ok':'bad');refresh()}
+ catch(e){setW('Claim declined or failed.','bad')}
+};
+
+/* ---------- the course ---------- */
+const cv=$('#cv'),cx=cv.getContext('2d');let VW=960,VH=420;
+function size(){const r=cv.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);cv.width=r.width*d;cv.height=r.height*d;VW=r.width;VH=r.height;cx.setTransform(d,0,0,d,0,0)}
+new ResizeObserver(size).observe(cv);size();
+const SKY=[[[255,196,140],[255,236,200]],[[40,140,255],[160,215,255]],[[255,120,60],[255,205,120]],[[20,24,70],[70,60,120]]];
+const mix=(p,q,t)=>p.map((v,i)=>Math.round(v+(q[i]-v)*t));
+const BLD=[];{let x=0,s=3;const r=()=>(s=s*16807%2147483647)/2147483647;while(x<1800){const w=40+r()*70;BLD.push({x,w,h:.2+r()*.35,c:r()});x+=w+6}}
+let scroll=0,lastF=performance.now(),pos={a:.5,b:.5};
+function runner(x,y,c,t,ph,s,label,lead){
+ cx.save();cx.translate(x,y);cx.scale(s,s);
+ const k=Math.sin(t/90+ph),k2=Math.sin(t/90+ph+Math.PI);
+ cx.strokeStyle='#00113d';cx.lineCap='round';cx.lineWidth=7;
+ cx.beginPath();cx.moveTo(0,-38);cx.lineTo(k*16,-8+Math.abs(k)*-4);cx.lineTo(k*22,0);cx.stroke();
+ cx.beginPath();cx.moveTo(0,-38);cx.lineTo(k2*16,-8+Math.abs(k2)*-4);cx.lineTo(k2*22,0);cx.stroke();
+ cx.fillStyle=c;cx.beginPath();cx.roundRect(-13,-78,26,44,8);cx.fill();cx.strokeStyle='#00113d';cx.lineWidth=3;cx.stroke();
+ cx.strokeStyle='#00113d';cx.lineWidth=6;cx.beginPath();cx.moveTo(0,-70);cx.lineTo(-k*18,-50);cx.stroke();
+ cx.fillStyle='#ffd9b0';cx.beginPath();cx.arc(0,-92,13,0,7);cx.fill();cx.stroke();
+ cx.fillStyle='#00113d';cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillText(label.slice(0,5),0,-52);
+ if(lead){cx.fillStyle='#ffd60a';cx.font='14px Bungee';cx.fillText('LEADER',0,-114)}
+ cx.restore();
+}
+function frame(now){
+ const dt=Math.min(64,now-lastF);lastF=now;const R=S.R,W=VW,H=VH;
+ const t=R?(DEMO?demoNow():nowS()):0;
+ const pr=R?Math.min(1,Math.max(0,(t-R.start)/(R.end-R.start))):0,racing=R&&t>=R.start&&t<R.end&&!R.result;
+ // sky: sunrise -> noon -> sunset -> dusk across the race
+ const seg=Math.min(2,Math.floor(pr*3)),tt=pr*3-seg;
+ const top=mix(SKY[seg][0],SKY[seg+1][0],tt),bot=mix(SKY[seg][1],SKY[seg+1][1],tt);
+ const g=cx.createLinearGradient(0,0,0,H*.7);g.addColorStop(0,`rgb(${top})`);g.addColorStop(1,`rgb(${bot})`);cx.fillStyle=g;cx.fillRect(0,0,W,H*.7);
+ const sx=60+(W-120)*pr,sy=H*.62-Math.sin(pr*Math.PI)*H*.45;cx.fillStyle='#fff7d6';cx.beginPath();cx.arc(sx,sy,26,0,7);cx.fill();
+ if(racing)scroll+=dt*.35;
+ const off=(scroll*.25)%1800,gy=H*.68;
+ for(const b of BLD)for(const k of [0,1800]){const x=b.x-off+k;if(x>W||x+b.w<0)continue;cx.fillStyle=b.c<.5?'#1b3aa8':'#2850c8';cx.fillRect(x,gy-b.h*H,b.w,b.h*H)}
+ // return lines in the sky
+ if(R&&R.pts&&R.pts.length>1){let mx=.002;for(const p of R.pts)mx=Math.max(mx,Math.abs(p[1]),Math.abs(p[2]));const x0=40,x1=W-40,yM=H*.3,sc=H*.16/mx;
+  for(const [j,c] of [[1,col(R.tr.A)],[2,col(R.tr.B)]]){cx.beginPath();R.pts.forEach((p,i)=>{const x=x0+(x1-x0)*Math.min(1,(p[0]-R.open)/(R.end-R.open)),y=yM-p[j]*sc;i?cx.lineTo(x,y):cx.moveTo(x,y)});cx.strokeStyle='#00113d55';cx.lineWidth=6;cx.stroke();cx.strokeStyle=c;cx.lineWidth=3;cx.stroke()}}
+ // track
+ cx.fillStyle='#2fb35a';cx.fillRect(0,gy,W,10);cx.fillStyle='#d0533a';cx.fillRect(0,gy+10,W,H-gy-10);
+ cx.fillStyle='#fff';const l1=gy+10,l2=gy+10+(H-gy-10)/2;cx.fillRect(0,l1,W,3);cx.fillRect(0,l2,W,3);cx.fillRect(0,H-4,W,3);
+ for(let x=-(scroll%80);x<W;x+=80){cx.fillStyle='#ffffff55';cx.fillRect(x,(l1+l2)/2,34,3);cx.fillRect(x+30,(l2+H)/2,34,3)}
+ // finish banner comes into view near the end
+ if(R&&pr>.85){const fx=W-40-(1-pr)/.15*(W*.6);cx.fillStyle='#fff';cx.fillRect(fx,gy-70,6,H-gy+70);cx.fillRect(fx+60,gy-70,6,H-gy+70);cx.fillStyle='#ffd60a';cx.fillRect(fx,gy-80,66,22);cx.fillStyle='#00113d';cx.font='11px Bungee';cx.textAlign='center';cx.fillText('FINISH',fx+33,gy-64)}
+ // runners: the lead (in units of the remaining-time swing) sets the gap
+ if(R){const lead=R.ok?R.retA-R.retB:0,sd=(R.tr.sigma||.001)*Math.sqrt(Math.max(1,(R.end-Math.min(t,R.end))/60))+1e-9;
+  const gap=Math.max(-1,Math.min(1,lead/(sd*1.5)));const ta=.48+gap*.3,tb=.48-gap*.3;
+  pos.a+=(ta-pos.a)*Math.min(1,dt/500);pos.b+=(tb-pos.b)*Math.min(1,dt/500);
+  const ph=racing?now:0;
+  const lane=(H-gy-10)/2;
+  runner(W*pos.a,l2-4,col(R.tr.A),ph,0,lane/100,R.tr.A,lead>0);
+  runner(W*pos.b,H-6,col(R.tr.B),ph,1.7,lane/92,R.tr.B,lead<0);
+  const fs=W<520?8:11;cx.fillStyle='#00113dcc';cx.fillRect(0,0,W,W<520?44:30);cx.fillStyle='#ffd60a';cx.font=fs+'px "Press Start 2P"';cx.textAlign='left';
+  cx.fillText(`${R.tr.A} ${R.ok?pct(R.retA):'—'}`,12,20);cx.textAlign='right';cx.fillText(`${R.tr.B} ${R.ok?pct(R.retB):'—'}`,W-12,20);
+  cx.textAlign='center';cx.fillStyle='#fff';cx.fillText(R.result?'FINAL':t<R.start?`START IN ${mmss(R.start-t)}`:t<R.end?`${Math.round(pr*100)}% RUN`:'FINISH',W/2,W<520?38:20);
+ }
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+refresh();setInterval(refresh,DEMO?1000:6000);
+</script>
+</body>
+</html>

@@ -99,6 +99,41 @@ cast send $ARENA "settle(uint256)" 1 ...                                        
 
 **Deploy:** `script/DeployRounds.s.sol` takes `STOCKS`, `POOLS` and `TICKS` (comma-separated, two per card) plus `BOS` (3 or 1 per card), checks every pool is stock/USDC, and detects each pool's type onchain. The step-by-step is in the Cursor prompt.
 
+## Marathon (real USDC, bet the whole race)
+
+`src/KombatMarathon.sol` runs two-stock races on a schedule (hourly by default, 24/7), with `web/marathon.html` as the race page. Open `/marathon.html?demo` to watch a simulated race at 40x speed before the contract is deployed.
+
+- **Timeline:** 30 minutes of pre-race betting, the start gun, 5 minutes with betting paused while the start price is measured, in-race betting until 15 minutes before the finish, then the finish price. Times are set per track (`period`, `phase`, `duration`, `preOpen`, `closeBefore`).
+- **Settlement:** each stock's return from its 5-minute start TWAP to its 5-minute finish TWAP, read from its Base pool (`observe` or `currentCumulativePrices`). The higher return wins. Only onchain pool prices are used.
+- **Odds:** a bet buys tickets. Pre-race, $1 buys 1 ticket. In-race, $1 buys 0.5 / P(runner wins) tickets, times a late discount that slides from 1.0 to 0.5 at the cutoff. P = Φ(lead / (σ·√minutes left)), where the lead is the return gap from the start TWAP to a TWAP over the last 1 to 2 minutes, and σ is the track's 1-minute volatility of the return gap (`node script/sigma.js A B`). P is clamped to 5%..95%. Winners split the pot pro rata to tickets, minus 3%. Bets pass `minTickets`, so a bet reverts if the odds moved more than the player accepted.
+- **Stakes:** $0.10 to $10 per wallet per race.
+- **Manipulation:** the live lead is a TWAP from a mark at least 60 seconds old up to the bet's own block, so a price pushed in the bet's block counts for nothing. If marks go stale (10 minutes), in-race betting pauses.
+- **Refunds:** one side empty at the finish, a dead heat, a pool read failing, or a snapshot more than 2 minutes late. A race nobody finishes becomes refundable by itself.
+- **Keeper:** `keeper/marathon.js` runs inside `server.js` when `MARATHON` and `KEEPER_PRIVATE_KEY` are set. It takes the start and finish snapshots and an odds mark every 2 minutes while betting is open (about 30 small transactions per race-hour per track). Bets also take marks themselves.
+- **Adjustable length:** `reschedule(track, period, phase, duration, preOpen, closeBefore)` moves a track to a new schedule for races that haven't opened yet; `addSchedule(...)` runs another length on the same pools side by side (e.g. hourly plus a daily market-session race). Owner only.
+
+Race length is adjustable after deploy, by the owner (the deployer wallet). Load the key into the shell without printing it, then run one `cast send`:
+```bash
+set -a; source .env; set +a      # loads PRIVATE_KEY and MARATHON, prints nothing
+# switch track 0 to the new schedule. Races that already opened finish on their old times.
+cast send $MARATHON "reschedule(uint256,uint32,uint32,uint32,uint32,uint32)" 0 <period> <phase> <duration> <preOpen> <closeBefore> --rpc-url base --private-key $PRIVATE_KEY
+# or run a second schedule on the same two stocks alongside the first
+cast send $MARATHON "addSchedule(uint256,uint32,uint32,uint32,uint32,uint32)" 0 <period> <phase> <duration> <preOpen> <closeBefore> --rpc-url base --private-key $PRIVATE_KEY
+cast call $MARATHON "trackCount()(uint256)" --rpc-url base   # the new schedule is track count - 1
+```
+All values are in seconds. Races start at `epoch x period + phase` (UTC):
+
+| Race length | period | phase | duration | preOpen | closeBefore |
+|---|---|---|---|---|---|
+| 1 hour, every hour | 3600 | 0 | 3600 | 1800 | 900 |
+| 6 hours, at 00/06/12/18 UTC | 21600 | 0 | 21600 | 3600 | 3600 |
+| 24 hours, from 00:00 UTC | 86400 | 0 | 86400 | 7200 | 7200 |
+| US market session, 9:30 to 4:00 ET in winter | 86400 | 52200 | 23400 | 3600 | 3600 |
+
+Rules: `duration` can't exceed `period`, `closeBefore` must be at least 300, and `duration` must be at least `closeBefore` + 600. During US daylight saving time, use phase 48600 for the market session. `reschedule` gives the track a new id. The race page picks it up by itself, and keeps showing the old schedule until its last open race finishes.
+
+- **Deploy:** `script/DeployMarathon.s.sol` with `M_STOCKS`, `M_POOLS`, `M_TICKS` and `M_SIGMAS`. The step-by-step is in the Cursor prompt.
+
 ## Roadmap to the Dec 12 submission
 
 - [x] Live mode: real market prices in market hours, real replay when closed
