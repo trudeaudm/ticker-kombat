@@ -365,9 +365,9 @@ const SFX={
  cheer(k=1){const n=performance.now();if(n-(SFX._ch||0)<700)return;SFX._ch=n;noise(1.1*k,{type:'lowpass',f0:520,f1:380,q:.5,vol:Math.min(.09,.05*k),a:.18});for(let i=0;i<Math.round(3*k);i++)tone(rv(900,.3),rv(1300,.3),.18,{type:'sine',vol:.012,at:.1+Math.random()*.5,a:.03})},
  coin(){tone(988,988,.07,{type:'square',vol:.08});tone(1319,1319,.25,{type:'square',vol:.08,at:.07})},
 };
-let lastSay=0;
+let lastSay=0,CATCHUP=false;
 function say(text,pitch=.9){if(MUTE)return;try{const n=performance.now();if(n-lastSay<1200||!window.speechSynthesis)return;lastSay=n;const u=new SpeechSynthesisUtterance(text);u.pitch=pitch*.6;u.rate=.95;u.volume=.9;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
-const play=(k,...a)=>{if(!AC||MUTE)return;try{SFX[k](...a)}catch(e){}};
+const play=(k,...a)=>{if(!AC||MUTE||CATCHUP)return;try{SFX[k](...a)}catch(e){}};
 function crowdBed(){}
 
 /* ---------- select UI ---------- */
@@ -760,9 +760,11 @@ function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';
 
 let last=performance.now(),acc_=0;
 function frame(now){
- let dt=Math.min(50,now-last);last=now;dt*=G.slow;
+ const raw=Math.max(0,now-last);let dt=Math.min(50,raw);last=now;dt*=G.slow;
  const TK=G.mar?MT:TICK;
- if(S.phase==='fight'){G.elapsed+=dt;acc_+=dt;while(acc_>=TK){acc_-=TK;tick();if(S.phase!=='fight')break}}
+ if(S.phase==='fight'){acc_+=G.mar?dt:raw;CATCHUP=acc_>TK*4;
+  while(acc_>=TK&&S.phase==='fight'){acc_-=TK;G.elapsed+=TK;tick()}
+  if(S.phase!=='fight')acc_=0;CATCHUP=false}
  if(G.mar){stepM(dt);if(S.phase==='fight'){G.stepT=(G.stepT||0)+dt;if(G.stepT>170){G.stepT=0;G.stepK=!G.stepK;play('step',G.stepK)}}}
  crowdBed();
  if(S.phase==='sel'){G.a.punch=G.b.punch=0}
