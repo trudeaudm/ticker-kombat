@@ -105,7 +105,7 @@ a{color:var(--y)}
 <script>
 const $=s=>document.querySelector(s);
 const Q=new URLSearchParams(location.search);
-const MARATHON_ADDR='';/* set after deploying KombatMarathon (or ?marathon=0x… for testing) */
+const MARATHON_ADDR='0x237dbd608d1647311e869244cbeb5d7f90cce53e';/* set after deploying KombatMarathon (or ?marathon=0x… for testing) */
 const ADDR=(Q.get('marathon')||MARATHON_ADDR).trim();
 const DEMO=Q.has('demo')||!/^0x[0-9a-fA-F]{40}$/.test(ADDR);
 const COL={NVDA:'#76d100',TSLA:'#ff2a3d',AAPL:'#d9e1ee',MSFT:'#19b6ff',META:'#9b7bff',GOOGL:'#ffc414',AMZN:'#ff9a1f',MSTR:'#ff6a2b'};
