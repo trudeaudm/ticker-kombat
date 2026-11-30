@@ -3,3 +3,4 @@ cache/
 broadcast/
 .env
 data/
+node_modules/

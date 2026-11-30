@@ -1,0 +1,89 @@
+/* Ticker Kombat wallet picker.
+   - Base Account: one-tap sign-up with a passkey (no app, extension or seed phrase), and the same
+     button signs in people who already have a Base or Coinbase wallet. Keys stay with the player;
+     Ticker Kombat never holds them.
+   - Any browser wallet the page can see (EIP-6963: MetaMask, Rabby, Coinbase Wallet extension, …).
+   When the server has gas sponsorship on (/api/wallet/config), Base Account players also get:
+   - free gas through /api/paymaster, so bets need no ETH;
+   - Quick bets: a Base Account sub account for this site. The first bet asks the player to approve a
+     spend limit from their main account; after that bets go through without a popup each time.
+   Exposes window.TKWallet. Pages keep their own `eth` variable and set it from pick(). */
+(()=>{
+ const SDK_SRC='/vendor/base-account-2.6.0.min.js';
+ const SDK_SRI='sha384-DNBwtXm4do92aT9ti14+PEDNkrikClcyGA7x7UolT2UoB0+wSKTqs6jBSH837C9H';
+ const BASE_ID=8453;
+ const found=new Map();
+ addEventListener('eip6963:announceProvider',e=>{const d=e.detail;if(d&&d.info&&d.provider)found.set(d.info.uuid||d.info.rdns,d)});
+ dispatchEvent(new Event('eip6963:requestProvider'));
+ let cfg={};const cfgP=fetch('/api/wallet/config').then(r=>r.ok?r.json():{}).catch(()=>({})).then(j=>cfg=j||{});
+ let sdkP=null;
+ function loadSdk(){
+  if(window.createBaseAccountSDK)return Promise.resolve();
+  return sdkP||(sdkP=new Promise((ok,no)=>{const s=document.createElement('script');s.src=SDK_SRC;s.integrity=SDK_SRI;s.crossOrigin='anonymous';s.async=true;
+   s.onload=()=>ok();s.onerror=()=>{sdkP=null;no(new Error('Could not load Base Account'))};document.head.appendChild(s)}));
+ }
+ let baseProv=null;
+ function baseProvider(){return baseProv||(baseProv=makeBase().catch(e=>{baseProv=null;throw e}))}
+ async function makeBase(){
+  await Promise.all([loadSdk(),cfgP]);
+  const pm=cfg.paymaster?location.origin+'/api/paymaster':null;
+  const sdk=window.createBaseAccountSDK({appName:'Ticker Kombat',appLogoUrl:location.origin+'/card.png',appChainIds:[BASE_ID],
+   ...(pm?{paymasterUrls:{[BASE_ID]:pm},subAccounts:{creation:'on-connect',defaultAccount:'sub',funding:'spend-permissions'}}:{})});
+  return sdk.getProvider();
+ }
+ /* Warm up the SDK as soon as the picker opens (and at idle for returning Base players), so the
+    passkey popup opens straight from the tap. Points-only visitors never download it. */
+ const warm=()=>{baseProvider().catch(()=>{})};
+ let used=false;try{used=localStorage.getItem('tk.base')==='1'}catch(e){}
+ if(used){if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:4000});else setTimeout(warm,2500)}
+
+ const T={kind:null,name:'',provider:null,main:null,
+  quick:()=>T.kind==='base'&&!!cfg.paymaster,
+  /* EIP-5792 capabilities for wallet_sendCalls: free gas for Base Account when sponsorship is on. */
+  caps:()=>T.kind==='base'&&cfg.paymaster?{paymasterService:{url:location.origin+'/api/paymaster'}}:undefined,
+  /* After eth_requestAccounts: with Quick bets the list is [site sub account, main Base Account]. */
+  setAccounts(a){T.main=T.kind==='base'&&a&&a[1]?a[1]:null},
+  pick, warm};
+ window.TKWallet=T;
+
+ let css=false;
+ function style(){if(css)return;css=true;const s=document.createElement('style');s.textContent=`
+.tkw-bg{position:fixed;inset:0;z-index:1000;background:rgba(0,10,40,.72);display:grid;place-items:center;padding:16px}
+.tkw{width:min(420px,100%);max-height:calc(100svh - 32px);overflow:auto;background:var(--panel,#001a5c);border:3px solid var(--edge,#2a5cff);border-radius:16px;padding:18px;color:#fff;font:15px/1.45 Inter,system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.tkw h3{margin:0 0 4px;font:400 20px/1.1 Bungee,Impact,sans-serif;letter-spacing:-.01em}
+.tkw p{margin:0 0 12px;color:var(--mute,#b9c6ff);font-size:13px}
+.tkw button.tkw-o{display:flex;align-items:center;gap:12px;width:100%;text-align:left;margin:0 0 10px;padding:10px 14px;min-height:56px}
+.tkw button.tkw-o img,.tkw .tkw-i{width:32px;height:32px;border-radius:8px;flex:none;object-fit:contain}
+.tkw .tkw-i{display:grid;place-items:center;background:#0000ff;color:#fff;font:800 18px/1 Inter,sans-serif}
+.tkw button.tkw-o small{display:block;font-weight:600;font-size:12px;opacity:.75;line-height:1.3}
+.tkw button.tkw-x{background:transparent;color:var(--mute,#b9c6ff);box-shadow:none;min-height:40px;width:100%}
+.tkw .tkw-h{margin:6px 0 8px;font:10px/1 'Press Start 2P',monospace;color:var(--mute,#b9c6ff)}`;document.head.appendChild(s)}
+ const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+ /* Opens the picker. Resolves to {provider,kind,name} or null if closed. */
+ function pick(){
+  style();warm();dispatchEvent(new Event('eip6963:requestProvider'));
+  return new Promise(done=>{
+   const list=[...found.values()];
+   if(!list.length&&window.ethereum)list.push({info:{name:window.ethereum.isCoinbaseWallet?'Coinbase Wallet':window.ethereum.isMetaMask?'MetaMask':'Browser wallet',icon:''},provider:window.ethereum});
+   const icon=i=>/^data:image\/(png|svg\+xml|webp|jpeg|gif);/.test(i||'')?`<img alt="" src="${esc(i)}">`:'<span class="tkw-i">◆</span>';
+   const quick=!!cfg.paymaster;
+   const bg=document.createElement('div');bg.className='tkw-bg';
+   bg.innerHTML=`<div class="tkw" role="dialog" aria-modal="true" aria-labelledby="tkw-t">
+    <h3 id="tkw-t">Connect to fight</h3>
+    <p>Bets are real USDC on Base. Your keys stay with you; Ticker Kombat never holds your funds.</p>
+    <button class="tkw-o" data-k="base"><span class="tkw-i" style="background:#0000ff">■</span><span>Sign in with Base<small>New here? Create an account with a passkey in one tap, no app or seed phrase. Already have Base or Coinbase Wallet? Same button.${quick?' Gas is on us, and Quick bets skip the popup after your first bet.':''}</small></span></button>
+    ${list.length?`<div class="tkw-h">BROWSER WALLETS</div>`+list.map((d,i)=>`<button class="tkw-o ghost" data-k="${i}">${icon(d.info.icon)}<span>${esc(d.info.name||'Wallet')}</span></button>`).join(''):'<p>Use MetaMask or another wallet? Open this page in its in-app browser, or install its extension.</p>'}
+    <button class="tkw-x" data-k="x">Not now</button></div>`;
+   const close=v=>{bg.remove();removeEventListener('keydown',key);done(v)};
+   const key=e=>{if(e.key==='Escape')close(null)};addEventListener('keydown',key);
+   bg.onclick=async e=>{
+    if(e.target===bg)return close(null);
+    const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k;
+    if(k==='x')return close(null);
+    if(k==='base'){b.disabled=true;try{const p=await baseProvider();Object.assign(T,{kind:'base',name:'Base Account',provider:p,main:null});try{localStorage.setItem('tk.base','1')}catch(e){}close(T)}catch(err){b.disabled=false;b.querySelector('small').textContent='Base Account could not load. Check your connection and try again.'}return}
+    const d=list[+k];if(!d)return;Object.assign(T,{kind:'injected',name:d.info.name||'Wallet',provider:d.provider,main:null});close(T);
+   };
+   document.body.appendChild(bg);bg.querySelector('[data-k="base"]').focus();
+  });
+ }
+})();

@@ -19,6 +19,8 @@ services:
         sync: false
       - key: HOUSE_PRIVATE_KEY
         sync: false
+      - key: PAYMASTER_URL # Base mainnet paymaster endpoint (CDP); turns on free gas + Quick bets for Base Account
+        sync: false
       - key: DATA_DIR
         value: /var/data
       - key: ADMIN_TOKEN

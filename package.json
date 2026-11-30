@@ -1,7 +1,14 @@
 {
   "name": "ticker-kombat",
   "private": true,
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" },
-  "dependencies": { "ethers": "6.13.4" }
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ethers": "6.13.4",
+    "viem": "2.57.20"
+  }
 }

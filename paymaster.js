@@ -1,0 +1,105 @@
+// Gas sponsorship for Base Account players (ERC-7677 paymaster proxy), so bets need no ETH.
+//
+// The real paymaster endpoint (e.g. Coinbase Developer Platform > Paymaster, Base mainnet) lives only in
+// the PAYMASTER_URL env var on Render. Browsers and the Base Account wallet call /api/paymaster here,
+// and this file forwards a request only when every call in the user operation goes to Ticker Kombat
+// contracts, USDC, or Base Account's own spend-permission plumbing. Per-wallet and daily caps bound
+// what anyone can spend from the gas budget. Without PAYMASTER_URL the feature is off and players
+// pay their own (tiny) Base gas as before.
+const { Interface } = require('ethers');
+
+const UPSTREAM = process.env.PAYMASTER_URL || '';
+const DAILY_CAP = +process.env.PAYMASTER_DAILY_CAP || 1000; // sponsored operations per UTC day, all players
+const WALLET_CAP = +process.env.PAYMASTER_WALLET_CAP || 40; // sponsored operations per wallet per UTC day
+const BASE = 8453;
+
+const lc = (a) => String(a || '').toLowerCase();
+const ALLOW = new Set([
+  '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e', // KombatArena
+  '0x06ffab216e0245d12665a8b7a32c706057c92a41', // KombatRounds
+  '0x237dbd608d1647311e869244cbeb5d7f90cce53e', // KombatMarathon
+  '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', // USDC on Base
+  '0xf85210b21cc50302f477ba56686d2019dc9b67ad', // Base Account SpendPermissionManager
+  '0xba5ed110efdba3d005bfc882d75358acbbb85842', // Base Account (Coinbase Smart Wallet) factory
+  process.env.ROUNDS, process.env.MARATHON, process.env.SWAPPER,
+  ...(process.env.PAYMASTER_ALLOW || '').split(','),
+].map(lc).filter((a) => /^0x[0-9a-f]{40}$/.test(a)));
+
+// Smart account entry points: Base Account / Coinbase Smart Wallet use execute and executeBatch.
+const ACCT = new Interface([
+  'function execute(address target, uint256 value, bytes data)',
+  'function executeBatch((address target, uint256 value, bytes data)[] calls)',
+]);
+
+/** Throws unless every call in a smart account's callData is one we sponsor. Sub accounts that are
+ *  funded through the player's main Base Account arrive nested one level deep, so recurse once. */
+function check(callData, depth = 0) {
+  let calls;
+  try {
+    const tx = ACCT.parseTransaction({ data: callData });
+    if (!tx) throw 0;
+    calls = tx.name === 'execute' ? [[tx.args[0], tx.args[1], tx.args[2]]] : tx.args[0].map((c) => [c[0], c[1], c[2]]);
+  } catch (e) {
+    throw new Error('unsupported call ' + String(callData).slice(0, 10));
+  }
+  if (!calls.length) throw new Error('empty batch');
+  for (const [to, value, data] of calls) {
+    if (value > 0n) throw new Error('ETH transfers are not sponsored');
+    if (ALLOW.has(lc(to))) continue;
+    if (depth < 1) { check(data, depth + 1); continue; } // a call into the player's own sub account
+    throw new Error('target not sponsored ' + lc(to));
+  }
+}
+
+const used = { day: '', total: 0, wallets: new Map() };
+function capped(sender, count) {
+  const d = new Date().toISOString().slice(0, 10);
+  if (used.day !== d) { used.day = d; used.total = 0; used.wallets.clear(); }
+  const n = used.wallets.get(sender) || 0;
+  if (used.total >= DAILY_CAP) return 'daily gas budget used up, try again tomorrow';
+  if (n >= WALLET_CAP) return 'free gas limit reached for this wallet today';
+  if (count) { used.total++; used.wallets.set(sender, n + 1); }
+  return '';
+}
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'content-type',
+};
+
+async function readBody(req) {
+  let s = '';
+  for await (const c of req) { s += c; if (s.length > 65536) throw new Error('too large'); }
+  return JSON.parse(s || '{}');
+}
+
+/** Handles /api/paymaster (POST JSON-RPC from the wallet) and its CORS preflight. */
+async function handle(req, res) {
+  const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS }); res.end(JSON.stringify(body)); };
+  if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+  if (!UPSTREAM) return reply(404, { error: 'gas sponsorship is off' });
+  if (req.method !== 'POST') return reply(405, { error: 'POST only' });
+  let msg;
+  try { msg = await readBody(req); } catch (e) { return reply(400, { error: 'bad request' }); }
+  const id = msg && msg.id != null ? msg.id : 1;
+  const fail = (m) => { console.log('[paymaster] refused:', m); reply(200, { jsonrpc: '2.0', id, error: { code: -32000, message: m } }); };
+  if (!msg || Array.isArray(msg)) return fail('batch requests not supported');
+  const method = msg.method;
+  if (method !== 'pm_getPaymasterStubData' && method !== 'pm_getPaymasterData') return fail('method not supported');
+  const [op, , chainId] = msg.params || [];
+  if (!op || Number(chainId) !== BASE) return fail('Base mainnet only');
+  try { check(op.callData); } catch (e) { return fail(e.message); }
+  const why = capped(lc(op.sender), method === 'pm_getPaymasterData');
+  if (why) return fail(why);
+  try {
+    const r = await fetch(UPSTREAM, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(msg), signal: AbortSignal.timeout(10000) });
+    const text = await r.text();
+    res.writeHead(r.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
+    res.end(text);
+  } catch (e) {
+    fail('paymaster unavailable');
+  }
+}
+
+module.exports = { handle, enabled: () => !!UPSTREAM, check };

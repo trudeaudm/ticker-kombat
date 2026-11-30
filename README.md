@@ -160,6 +160,21 @@ Winners can take their payout as **the stock that won** instead of USDC. Turn on
 - **USDC stays the default** so anyone can play. Set `STOCK_DEFAULT=true` in `web/index.html` to make stock payouts the default later.
 - Deploy with `forge script script/DeploySwapper.s.sol --rpc-url base --broadcast`, then set `SWAPPER_ADDR` in `web/index.html`.
 
+## Sign in with Base (wallets, free gas, Quick bets)
+
+The Connect wallet button opens a picker (`web/wallet.js`):
+
+- **Sign in with Base** uses Base Account. New players create an account with a passkey in one tap (no app, extension or seed phrase), and people who already have a Base or Coinbase wallet sign in with the same button. Keys stay with the player; the site never holds them. The SDK is served from `web/vendor/` (`@base-org/account` 2.6.0, Apache-2.0), loaded only when the picker opens.
+- **Browser wallets** (MetaMask, Rabby, the Coinbase Wallet extension, …) are found through EIP-6963 and work as before.
+
+Free gas and Quick bets are off until you set `PAYMASTER_URL` on Render:
+
+1. In the Coinbase Developer Platform, open Paymaster, pick **Base mainnet**, copy the endpoint URL and fund or enable the gas policy. In its contract allowlist add USDC `0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`, Arena, KombatRounds and KombatMarathon (and the StockSwapper once deployed), and set a per-user limit.
+2. Paste the URL into Render as `PAYMASTER_URL` (never in chat or in the repo). It stays on the server: browsers and the wallet only see `/api/paymaster`, which forwards a request only when every call goes to those contracts, USDC or Base Account's spend-permission manager.
+3. Optional caps: `PAYMASTER_WALLET_CAP` (sponsored operations per wallet per UTC day, default 40), `PAYMASTER_DAILY_CAP` (all players, default 1000), `PAYMASTER_ALLOW` (extra comma-separated contract addresses).
+
+With it on, Base Account players get free gas and **Quick bets**: the site gets its own Base Account sub account. The first bet asks the player to approve a spend limit from their main account; after that bets go through without a popup. Winnings are claimed into that sub account, which the player owns and sees in their Base Account. Tester sign-in accepts smart wallet signatures (ERC-1271/6492), checked on Base through `BASE_RPC`.
+
 ## Roadmap to the Dec 12 submission
 
 - [x] Live mode: real market prices in market hours, real replay when closed
