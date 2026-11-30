@@ -99,6 +99,8 @@ main{padding-block:16px 40px}
     <div class="ov" id="sel">
       <div class="card">
         <h2>Tonight's fight card</h2>
+        <div class="row" id="herotabs" role="tablist" style="margin:4px 0 10px"><button class="chip on" data-h="pts" role="tab">POINTS · FREE</button><button class="chip" data-h="usdc" role="tab">REAL USDC 💵</button></div>
+        <div id="heropts">
         <p>Pick a bout, back a fighter, set your stake. Whoever outperforms on each tick lands the hit. Open a big enough lead and it's a knockout.</p>
         <p class="mono" style="color:var(--y)" id="feedtag">CHECKING PRICE FEED…</p>
         <div class="row" id="modes" style="margin-bottom:10px"></div>
@@ -106,7 +108,19 @@ main{padding-block:16px 40px}
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
         <div class="row" style="margin-top:12px"><span id="odds" class="mono" style="color:var(--mute)"></span><button class="go" id="go">FIGHT</button></div>
-        <p class="note" style="margin:10px 0 0">These fights are for free points. <a href="#rounds" style="color:var(--y);font-weight:700">Wager real USDC on the live fights ↓</a></p>
+        </div>
+        <div id="heroreal" hidden>
+        <p style="margin:0 0 6px">Live onchain fights, 24/7. 5 minutes to back a stock, then the bell. Main card is best of three one-minute rounds with betting in the breaks at live odds; a big round lead is a KO. Winners split the pot. One-sided or level fights refund.</p>
+      <div class="mono" id="rclock" style="color:var(--y)">Loading rounds from Base…</div>
+      <div class="field" style="margin:8px 0"><input id="ramt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC"><span class="note" style="align-self:center;margin:0">USDC per bet, $0.10 to $10</span></div>
+      <div id="rcards"></div>
+      <label id="stockbox" style="display:flex;gap:10px;align-items:center;margin:10px 0;padding:10px 12px;border:2px solid var(--y);border-radius:12px;background:rgba(255,214,10,.08);cursor:pointer">
+        <input type="checkbox" id="stockmode" style="width:22px;height:22px;accent-color:var(--y)">
+        <span><b style="font:400 14px/1.2 Bungee,sans-serif;color:var(--y)">STOCK REWARDS</b><br><span class="note" style="margin:0" id="stocknote">Take your winnings as the stock that won, swapped onchain through its Base pool. Off = plain USDC.</span></span>
+      </label>
+      <div id="rmine" class="mono" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:6px"><button class="ghost" id="rclaim" hidden>Claim all</button></div>
+            </div>
       </div>
     </div>
     <div class="ov" id="resv" hidden><div class="card res" id="rescard"></div></div>
@@ -122,19 +136,6 @@ main{padding-block:16px 40px}
         <li>Winners split the pool. In the Main Event that pool is real USDC on Base.</li>
       </ol>
       <p class="note">Prices: every tick comes from onchain trades in each stock's deepest Base pool, 24/7. Marathon replays the pool's real 1-minute tape. A stock only fights while its pool has traded $1k+ in the last 5 minutes. Points fights are free. The Main Event is the real-money bout, settled onchain on Base by Chainlink price feeds. If no feed is reachable, ticks are simulated and labelled.</p>
-    </section>
-    <section class="panel" id="rounds">
-      <h3>Live fights · real USDC</h3>
-      <p class="note" style="margin:0 0 6px">Every pair fights on a loop, 24/7. You get 5 minutes to back a stock, then the bell rings. Each round lasts a minute and goes to whichever stock rises more on its Base pool (its 30-second average price against the next 30 seconds). Main-card pairs fight <b>best of three</b>, with a 1-minute break between rounds where you can still bet, at the odds of the moment. A big enough round lead is a <b>KO</b> and ends it on the spot. Wildcards are one round. Winners split the pot minus 3%. If nobody backs the other side, or the fight ends level, everyone is refunded.</p>
-      <div class="mono" id="rclock" style="color:var(--y)">Loading rounds from Base…</div>
-      <div class="field" style="margin:8px 0"><input id="ramt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC"><span class="note" style="align-self:center;margin:0">USDC per bet, $0.10 to $10</span></div>
-      <div id="rcards"></div>
-      <label id="stockbox" style="display:flex;gap:10px;align-items:center;margin:10px 0;padding:10px 12px;border:2px solid var(--y);border-radius:12px;background:rgba(255,214,10,.08);cursor:pointer">
-        <input type="checkbox" id="stockmode" style="width:22px;height:22px;accent-color:var(--y)">
-        <span><b style="font:400 14px/1.2 Bungee,sans-serif;color:var(--y)">STOCK REWARDS</b><br><span class="note" style="margin:0" id="stocknote">Take your winnings as the stock that won, swapped onchain through its Base pool. Off = plain USDC.</span></span>
-      </label>
-      <div id="rmine" class="mono" style="margin-top:8px"></div>
-      <div class="row" style="margin-top:6px"><button class="ghost" id="rclaim" hidden>Claim all</button></div>
     </section>
     <section class="panel" id="mainevent">
       <h3>Main event · real USDC</h3>
@@ -301,7 +302,7 @@ function pools(){const r=(S.bout*9301+49297)%233280/233280;const tot=9000+r*1400
 function renderSel(){
  if(!BOUTS.length){$('#bouts').innerHTML='<p class="mono" style="color:var(--mute)">No stocks are trading $1k+ in the last 5 minutes right now. The card refills as soon as volume picks up.</p>';$('#sides').innerHTML='';$('#go').disabled=true;return}
  $('#go').disabled=false;if(S.bout>=BOUTS.length)S.bout=0;
- const [A,B]=BOUTS[S.bout];
+ const [A,B]=curPair();
  $('#modes').innerHTML=[].map(([k,l])=>`<button class="chip${S.mode===k?' on':''}" data-m="${k}" style="font-size:10px">${l.toUpperCase()}</button>`).join('');
  $('#bouts').innerHTML=BOUTS.map((b,i)=>{const w=b.some(t=>POOL[t]?.tier==='wild');return `<button class="bout${i===S.bout?' on':''}" data-i="${i}"${w?' style="border-color:#ff3b5c"':''}>${esc(b[0])} <i>vs</i> ${esc(b[1])}${w?' <i style="color:#ff3b5c">WILDCARD</i>':''}</button>`}).join('');
  const pl=pools();
@@ -326,7 +327,7 @@ function size(){const r=cv.getBoundingClientRect();DPR=Math.min(2,devicePixelRat
 const ro=new ResizeObserver(size);ro.observe(cv);size();
 
 let G;function resetScene(){
- const [A,B]=BOUTS[S.bout];
+ const [A,B]=curPair();
  G={a:mk(A,1),b:mk(B,-1),t0:0,ticks:0,gap:0,hist:[[0,0]],fx:[],txt:[],shake:0,flash:0,banner:null,slow:1,over:null,elapsed:0,crowd:0,mar:S.mode==='marathon',scroll:0,obs:[],spawn:{a:500,b:900}};
  Object.assign(G.a,{rx:400,ry:408,sc:.74});Object.assign(G.b,{rx:400,ry:482,sc:.88});
 }
@@ -431,17 +432,23 @@ function drawCourse(t){
 }
 function burst(x,y,c,n){for(let i=0;i<n;i++){const an=rnd()*Math.PI*2,sp=2+rnd()*8;G.fx.push({x,y,vx:Math.cos(an)*sp,vy:Math.sin(an)*sp-2,l:1,c:rnd()<.4?'#fff':c,r:2+rnd()*4})}}
 
+function curPair(){return S.watch?[S.watch.A,S.watch.B]:BOUTS[S.bout]}
 function start(){
  audioInit();AC&&AC.resume&&AC.resume();
- if(S.pts<S.stake)return;
- S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);
+ if(!S.watch){if(S.pts<S.stake)return;
+ S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts)}
  resetScene();S.phase='intro';G.t0=performance.now();
- const [A,B]=BOUTS[S.bout],srcP=prepFeed(A,B),t0=G.t0;
+ const [A,B]=curPair(),srcP=prepFeed(A,B),t0=G.t0;
  $('#sel').hidden=true;$('#hud').hidden=false;
  [0,700,1400].forEach(t=>setTimeout(()=>play('beep'),t));
  setTimeout(async()=>{G.src=await srcP;if(G.t0!==t0)return;G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},2100);
 }
 $('#go').onclick=start;
+let HERO=store.hero||'pts';
+function setHero(h){HERO=h;store.hero=h;save();$('#heropts').hidden=h!=='pts';$('#heroreal').hidden=h!=='usdc';
+ [...$('#herotabs').children].forEach(b=>b.classList.toggle('on',b.dataset.h===h))}
+$('#herotabs').onclick=e=>{const b=e.target.closest('[data-h]');if(b){audioInit();play('select');setHero(b.dataset.h)}};
+setHero(HERO);
 $('#cheer').onclick=()=>{G.crowd=1;for(let i=0;i<20;i++)G.fx.push({x:rnd()*VW,y:VH-30,vx:(rnd()-.5)*3,vy:-6-rnd()*6,l:1,c:['#ffd60a','#fff','#00e58f','#ff3b5c'][i%4],r:3+rnd()*3,conf:1});audioInit();play('cheer',1.2)};
 
 function end(w,ko){
@@ -454,23 +461,25 @@ function result(w,ko){
  S.phase='res';$('#hud').hidden=true;
  const pl=pools(),mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
  let pay=0,msg;
- if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
+ const watching=!!S.watch;
+ if(watching){msg='LIVE PRICES · THE ONCHAIN ROUNDS DECIDE THE REAL PAYOUT'}
+ else if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
- setTimeout(()=>play(pay>S.stake?'win':pay?'coin':'lose'),150);
- S.pts+=pay;store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
+ if(!watching)setTimeout(()=>play(pay>S.stake?'win':pay?'coin':'lose'),150);
+ if(watching)pay=0;else S.pts+=pay;store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
  const W_=w?G[w]:null,L_=w?G[w==='a'?'b':'a']:null,secs=(G.elapsed/1000).toFixed(1);
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
  const sh=W_?(W_.p/W_.p0*100-100):0;
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
-  <div class="big">${W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
+  <div class="big">${watching?'PREVIEW':W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
-  <div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>
+  ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
   <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
   <p class="note" id="cmsg"></p>`;
  $('#resv').hidden=false;
- $('#again').onclick=()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene()};
+ $('#again').onclick=()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene()};
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(share);$('#cmsg').textContent='Copied. Go post it.'}catch(e){$('#cmsg').textContent=share}};
  renderLB();
 }
@@ -746,7 +755,7 @@ function renderRounds(){
   return `<div style="border-top:1px solid var(--edge);padding:8px 0">
    <div class="mono" style="color:#fff">${esc(c.A)} <i style="color:var(--mute)">vs</i> ${esc(c.B)} <small style="color:${c.bo===3?'var(--y)':'#ff3b5c'}">${c.bo===3?'BEST OF 3':'WILDCARD · 1 ROUND'}</small></div>
    <div class="mono" style="color:var(--mute);margin:2px 0 6px">${cardLine(c,s)} · pot ${usd(s.amtA)} / ${usd(s.amtB)}</div>
-   <div class="row" style="gap:8px"><button data-rc="${c.i}" data-rs="0" ${dis||!s.wA?'disabled':''}>Back ${esc(c.A)}${wl(s.wA)}</button><button data-rc="${c.i}" data-rs="1" ${dis||!s.wB?'disabled':''}>Back ${esc(c.B)}${wl(s.wB)}</button></div></div>`}).join('');
+   <div class="row" style="gap:8px"><button data-rc="${c.i}" data-rs="0" ${dis||!s.wA?'disabled':''}>Back ${esc(c.A)}${wl(s.wA)}</button><button data-rc="${c.i}" data-rs="1" ${dis||!s.wB?'disabled':''}>Back ${esc(c.B)}${wl(s.wB)}</button><button class="chip" data-watch="${c.i}" title="Animate this pair's live prices in the arena">WATCH ▶</button></div></div>`}).join('');
 }
 async function renderMine(){
  if(!myR.length||!RADDR){$('#rmine').innerHTML='';$('#rclaim').hidden=true;return}
@@ -838,7 +847,11 @@ async function claimRounds(){
   setW(m,'ok');if(got.length){play('ko');}renderMine();
  }catch(e){setW('Claim declined or failed.','bad')}
 }
-$('#rcards').onclick=e=>{const b=e.target.closest('button[data-rc]');if(b)backRound(Number(b.dataset.rc),Number(b.dataset.rs))};
+$('#rcards').onclick=e=>{const w=e.target.closest('button[data-watch]');if(w){watchCard(Number(w.dataset.watch));return}
+ const b=e.target.closest('button[data-rc]');if(b)backRound(Number(b.dataset.rc),Number(b.dataset.rs))};
+function watchCard(i){const c=RC.cards.find(x=>x.i===i);if(!c||S.phase!=='sel')return;
+ [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
+ S.watch={A:c.A,B:c.B};start()}
 $('#rclaim').onclick=claimRounds;
 (async()=>{
  if(!/^0x[0-9a-fA-F]{40}$/.test(RADDR)){$('#rclock').textContent='Live fights open as soon as the fights contract is deployed.';return}
