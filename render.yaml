@@ -2,10 +2,14 @@ services:
   - type: web
     name: ticker-kombat
     runtime: node
-    plan: free
+    plan: starter # persistent disks need a paid instance
     buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: ROUNDS
         sync: false
@@ -15,3 +19,7 @@ services:
         sync: false
       - key: HOUSE_PRIVATE_KEY
         sync: false
+      - key: DATA_DIR
+        value: /var/data
+      - key: ADMIN_TOKEN
+        generateValue: true
