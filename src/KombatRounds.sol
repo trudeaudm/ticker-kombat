@@ -41,8 +41,13 @@ interface IV2Pool {
 ///   Refunds: nobody on one side at the first bell, a fight that ends level, a pool read failing,
 ///   or a snapshot more than GRACE late. A fight nobody finishes becomes refundable on its own.
 ///   Fights with no bets never touch the chain.
+///
+///   Payouts: players collect with `claim`. Anyone (in practice the keeper) may also call `claimForMany`,
+///   which only ever pays the player's own wallet: refunds at once, winnings once they have sat
+///   unclaimed for SWEEP_DELAY (24h), so collecting a win stays the player's moment.
 contract KombatRounds {
     uint256 public constant LEG = 30;
+    uint256 public constant SWEEP_DELAY = 24 hours; // winnings unclaimed this long may be sent by claimForMany
     uint256 public constant WINDOW = 300; // pre-fight wager window
     uint256 public constant BREAK = 60; // between rounds
     uint256 public constant GRACE = 15;
@@ -108,6 +113,7 @@ contract KombatRounds {
     mapping(uint256 => mapping(address => uint256)) public shB;
     mapping(uint256 => mapping(address => bool)) public claimed;
     uint256 public feesOwed;
+    mapping(uint256 => uint64) public settledAt;
 
     event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
     event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount, uint256 shares);
@@ -115,6 +121,7 @@ contract KombatRounds {
     event RoundDone(uint256 indexed id, uint8 round, int256 scoreA, int256 scoreB, uint8 winsA, uint8 winsB);
     event Settled(uint256 indexed id, uint8 result, bool ko);
     event Claimed(uint256 indexed id, address indexed who, uint256 amount);
+    event DeliveryFailed(uint256 indexed id, address indexed who, uint256 amount);
 
     error NotOwner();
     error BadParams();
@@ -293,8 +300,8 @@ contract KombatRounds {
     function claim(uint256 id) public {
         uint256 amt = claimable(id, msg.sender);
         if (amt == 0) revert Nothing();
+        _settleAbandoned(id);
         claimed[id][msg.sender] = true;
-        if (fights[id].result == 0) _finish(id, 3, false); // abandoned fight
         if (!token.transfer(msg.sender, amt)) revert TransferFailed();
         emit Claimed(id, msg.sender, amt);
     }
@@ -303,6 +310,43 @@ contract KombatRounds {
         for (uint256 i; i < ids.length; i++) {
             if (claimable(ids[i], msg.sender) > 0) claim(ids[i]);
         }
+    }
+
+    /// @notice What `claimFor` would send `who` right now: a refund at once, winnings only after SWEEP_DELAY.
+    function sweepable(uint256 id, address who) public view returns (uint256) {
+        uint256 amt = claimable(id, who);
+        if (amt == 0 || resultOf(id) == 3) return amt;
+        return block.timestamp >= uint256(settledAt[id]) + SWEEP_DELAY ? amt : 0;
+    }
+
+    /// @notice Permissionless. Pays each `whos[i]` their refund, or winnings left unclaimed past SWEEP_DELAY,
+    ///         from fight `ids[i]`, always to that player's own wallet. Anything not payable yet is skipped, and so
+    ///         is a transfer that fails (left claimable), so one bad entry never blocks the rest. Returns how many were paid.
+    function claimForMany(uint256[] calldata ids, address[] calldata whos) external returns (uint256 paid) {
+        if (ids.length != whos.length) revert BadParams();
+        for (uint256 i; i < ids.length; i++) {
+            if (_deliver(ids[i], whos[i])) paid++;
+        }
+    }
+
+    function _deliver(uint256 id, address who) internal returns (bool) {
+        uint256 amt = sweepable(id, who);
+        if (amt == 0) return false;
+        _settleAbandoned(id);
+        claimed[id][who] = true;
+        try token.transfer(who, amt) returns (bool ok) {
+            if (ok) {
+                emit Claimed(id, who, amt);
+                return true;
+            }
+        } catch {}
+        claimed[id][who] = false;
+        emit DeliveryFailed(id, who, amt);
+        return false;
+    }
+
+    function _settleAbandoned(uint256 id) internal {
+        if (fights[id].result == 0) _finish(id, 3, false);
     }
 
     /// @notice 0 pending, 1 A won, 2 B won, 3 refund. A fight nobody finished becomes a refund.
@@ -457,6 +501,7 @@ contract KombatRounds {
         if ((res == 1 && f.shA == 0) || (res == 2 && f.shB == 0)) res = 3;
         f.result = res;
         f.ko = ko;
+        settledAt[id] = uint64(block.timestamp);
         if (res == 1 || res == 2) feesOwed += ((uint256(f.amtA) + f.amtB) * feeBps) / 10_000;
         Card storage k = cards[id >> 64];
         if ((id & type(uint64).max) == k.cur) {

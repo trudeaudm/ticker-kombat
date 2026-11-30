@@ -103,11 +103,15 @@ a{color:var(--y)}
 </main>
 
 <script src="/wallet.js"></script>
+<script src="collect.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const Q=new URLSearchParams(location.search);
 const MARATHON_ADDR='0x237dbd608d1647311e869244cbeb5d7f90cce53e';/* set after deploying KombatMarathon (or ?marathon=0x… for testing) */
 const ADDR=(Q.get('marathon')||MARATHON_ADDR).trim();
+/* Races saved before auto-payouts carry no contract address; they live on the first KombatMarathon. */
+const MARATHON_V1='0x237dbd608d1647311e869244cbeb5d7f90cce53e';
+const maddrOf=m=>(m.c||MARATHON_V1).toLowerCase();
 const DEMO=Q.has('demo')||!/^0x[0-9a-fA-F]{40}$/.test(ADDR);
 const COL={NVDA:'#76d100',TSLA:'#ff2a3d',AAPL:'#d9e1ee',MSFT:'#19b6ff',META:'#9b7bff',GOOGL:'#ffc414',AMZN:'#ff9a1f',MSTR:'#ff6a2b'};
 const col=t=>COL[t]||`hsl(${[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7)} 90% 60%)`;
@@ -285,12 +289,15 @@ function renderPanel(){
 }
 
 async function renderMine(){
- const rows=[];let any=false;
+ const rows=[];let won=0,back=0;
  for(const m of S.mine.slice(-12).reverse()){
-  try{const id=BigInt(m.id),ih=pad(hx(id));const c=Number(u(words(await call(ADDR,'0xa0c7f71c'+ih+pad(acct)))[0]));const res=Number(u(words(await call(ADDR,'0x71bfabca'+ih))[0]));
-   if(c>0)any=true;rows.push(`<tr><td>${esc(m.A)} vs ${esc(m.B)} · ${new Date(m.start*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</td><td>${res===0?'racing':res===3?'refund':(res===1?m.A:m.B)+' won'}</td><td>${c>0?usd(c):'–'}</td></tr>`)}catch(e){}
+  try{const id=BigInt(m.id),ih=pad(hx(id)),ca=maddrOf(m);const c=Number(u(words(await call(ca,'0xa0c7f71c'+ih+pad(acct)))[0]));const res=Number(u(words(await call(ca,'0x71bfabca'+ih))[0]));
+   if(res===3)back+=c;else if(res)won+=c;
+   const what=c>0?(res===3?usd(c)+(ca!==MARATHON_V1?' · on its way':''):`<b style="color:#00e58f">${usd(c)} · collect!</b>`):'–';
+   rows.push(`<tr><td>${esc(m.A)} vs ${esc(m.B)} · ${new Date(m.start*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</td><td>${res===0?'racing':res===3?'refund':(res===1?m.A:m.B)+' won'}</td><td>${what}</td></tr>`)}catch(e){}
  }
- $('#mine').innerHTML=rows.join('');$('#claim').hidden=!any;
+ $('#mine').innerHTML=rows.join('')+(won>0?'<tr><td colspan="3" style="color:var(--mute)">Collect your winnings any time. Anything left after 24 hours is sent to your wallet for you.</td></tr>':'');
+ const b=$('#claim');b.hidden=won+back===0;b.textContent=won>0?`🏆 Collect winnings ${usd(won+back)}`:`Claim refund ${usd(back)}`;
 }
 
 $('#bet').onclick=async()=>{
@@ -309,16 +316,31 @@ $('#bet').onclick=async()=>{
   setW('Confirm the bet in your wallet…');
   const tx=await send(ADDR,'0x613e396e'+pad(hx(R.track))+pad(hx(R.epoch))+pad(hx(S.side))+pad(hx(amt))+pad(hx(minT)));
   const ok=await waitTx(tx);
-  if(ok&&!S.mine.some(m=>m.id===R.big.toString())){S.mine.push({id:R.big.toString(),A:R.tr.A,B:R.tr.B,start:R.start});saveMine()}
+  if(ok&&!S.mine.some(m=>m.id===R.big.toString())){S.mine.push({id:R.big.toString(),c:ADDR.toLowerCase(),A:R.tr.A,B:R.tr.B,start:R.start});saveMine()}
   setW(`${ok?`Backed ${esc(S.side?R.tr.B:R.tr.A)} with $${v.toFixed(2)}.`:'Bet failed. The odds may have moved; try again.'} <a href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">View on Basescan</a>`,ok?'ok':'bad');refresh();
  }catch(e){setW('Bet declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
 };
 $('#claim').onclick=async()=>{
  if(!acct||!(await toBase()))return;
- const ids=S.mine.map(m=>BigInt(m.id));
- try{const data='0x'+'925489a8'+pad('20')+pad(hx(ids.length))+ids.map(i=>pad(hx(i))).join('');/* claimMany(uint256[]) */
-  const ok=await waitTx(await send(ADDR,data));setW(ok?'Claimed. Check your USDC.':'Claim failed.',ok?'ok':'bad');refresh()}
- catch(e){setW('Claim declined or failed.','bad')}
+ const by=new Map(),wins=[];
+ for(const m of S.mine){try{const id=BigInt(m.id),ca=maddrOf(m),ih=pad(hx(id));const c=u(words(await call(ca,'0xa0c7f71c'+ih+pad(acct)))[0]);if(c===0n)continue;
+  if(!by.has(ca))by.set(ca,[]);if(by.get(ca).includes(id))continue;by.get(ca).push(id);
+  const res=Number(u(words(await call(ca,'0x71bfabca'+ih))[0]));if(res===1||res===2)wins.push({ca,amt:c,w:res===1?m.A:m.B,l:res===1?m.B:m.A})}catch(e){}}
+ if(!by.size)return;
+ setW(wins.length?'Confirm in your wallet to collect your winnings…':'Confirm the refund claim in your wallet…');
+ let done=new Set();
+ try{
+  for(const [ca,ids] of by){const data='0x'+'925489a8'+pad('20')+pad(hx(ids.length))+ids.map(i=>pad(hx(i))).join('');/* claimMany(uint256[]) */
+   if(await waitTx(await send(ca,data)))done.add(ca)}
+ }catch(e){if(!done.size){setW('Claim declined or failed.','bad');return}}
+ if(!done.size){setW('Claim failed.','bad');return}
+ const paid=wins.filter(w=>done.has(w.ca));
+ setW((paid.length?'Winnings collected. Check your USDC.':'Refund claimed. Check your USDC.')+(done.size<by.size?' Some races could not be claimed; try again.':''),'ok');
+ if(paid.length&&window.celebrateWin){
+  const lines=paid.slice(0,3).map(w=>`${w.w} beat ${w.l}`);if(paid.length>3)lines.push(`+ ${paid.length-3} more`);
+  celebrateWin({usd:Number(paid.reduce((a,w)=>a+w.amt,0n))/1e6,title:paid.length>1?`${paid.length} WINS COLLECTED`:'WINNINGS COLLECTED',lines});
+ }
+ refresh();
 };
 
 /* ---------- the course ---------- */

@@ -1,11 +1,14 @@
 // Real Top Backers board, built from onchain events on the deployed contracts (no sample data).
 // Scans Backed and Claimed logs on Base, incrementally, and ranks wallets by USDC wagered.
 const RPC = process.env.BASE_RPC || 'https://mainnet.base.org';
-const CONTRACTS = [
-  process.env.ROUNDS || '0x06ffab216e0245d12665a8b7a32c706057c92a41',
-  process.env.MARATHON || '0x237dbd608d1647311e869244cbeb5d7f90cce53e',
+// The first rounds/marathon contracts stay on the board after the auto-payout redeploy.
+const CONTRACTS = [...new Set([
+  process.env.ROUNDS,
+  process.env.MARATHON,
   process.env.ARENA || '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e',
-].map((a) => a.toLowerCase());
+  '0x06ffab216e0245d12665a8b7a32c706057c92a41',
+  '0x237dbd608d1647311e869244cbeb5d7f90cce53e',
+].filter(Boolean).map((a) => a.toLowerCase()))];
 const T_BACKED5 = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256): rounds, marathon
 const T_BACKED4 = '0xb4927522049a4d0c858d4101e3fae8646754eda3c5cb9455905d84ef9c03ea6a'; // Backed(uint256,address,uint8,uint256): arena
 const T_CLAIMED = '0x4ec90e965519d92681267467f775ada5bd214aa92c0dc93d90a5e880ce9ed026'; // Claimed(uint256,address,uint256)

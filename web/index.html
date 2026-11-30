@@ -183,6 +183,7 @@ main{padding-block:16px 40px}
 </main>
 
 <script src="/wallet.js"></script>
+<script src="collect.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -921,6 +922,10 @@ async function readStocks(){
 /* ---------- live USDC fights (KombatRounds): 5-min wager window, then 1 or 3 one-minute rounds ---------- */
 const ROUNDS_ADDR='0x06ffab216e0245d12665a8b7a32c706057c92a41';/* set after deploying KombatRounds (or ?rounds=0x… for testing) */
 const RADDR=(new URLSearchParams(location.search).get('rounds')||ROUNDS_ADDR).trim();
+/* Fights saved before auto-payouts carry no contract address; they live on the first KombatRounds. */
+const ROUNDS_V1='0x06ffab216e0245d12665a8b7a32c706057c92a41';
+const raddrOf=r=>(r.c||ROUNDS_V1).toLowerCase();
+const autoPays=a=>a!==ROUNDS_V1;/* newer contracts send refunds by themselves and sweep wins after 24h */
 const RC={cards:[],st:{},at:0};
 const MASK=(1n<<64n)-1n;
 const nowS=()=>Date.now()/1000;
@@ -976,18 +981,22 @@ $('#rgo').onclick=()=>{audioInit();backRound(RS.card,RS.side)};
 $('#rwatch').onclick=()=>{audioInit();watchCard(RS.card)};
 async function renderMine(){
  if(!myR.length||!RADDR){$('#rmine').innerHTML='';$('#rclaim').hidden=true;return}
- const rows=[];let any=false;
+ const rows=[];let won=0n,back=0n;
  for(const r of myR.slice(-8).reverse()){
   let st='…';try{
-   const res=Number(u(words(await call(RADDR,'0x71bfabca'+pad(hx(r.id))))[0]));
-   const cl=acct?u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0]):0n;
-   if(cl>0n)any=true;
-   st=res===0?'<span style="color:var(--y)">in progress…</span>':res===3?(cl>0n?'refund '+usd(cl):'refunded'):(res-1===r.side?(cl>0n?`<span style="color:#00e58f">WON ${usd(cl)}</span>`:'<span style="color:#00e58f">won · claimed</span>'):'<span style="color:#ff3b5c">lost</span>');
+   const ca=raddrOf(r);
+   const res=Number(u(words(await call(ca,'0x71bfabca'+pad(hx(r.id))))[0]));
+   const cl=acct?u(words(await call(ca,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0]):0n;
+   if(res===3)back+=cl;else if(res)won+=cl;
+   st=res===0?'<span style="color:var(--y)">in progress…</span>'
+    :res===3?(cl>0n?'refund '+usd(cl)+(autoPays(ca)?' · on its way to your wallet':''):'refunded')
+    :(res-1===r.side?(cl>0n?`<span style="color:#00e58f">WON ${usd(cl)} · collect it!</span>`:'<span style="color:#00e58f">won · paid</span>'):'<span style="color:#ff3b5c">lost</span>');
   }catch(e){}
   rows.push(`${esc(r.A)} vs ${esc(r.B)} · ${esc(r.side?r.B:r.A)} $${r.amt.toFixed(2)}${r.w&&r.w!==1?' @'+r.w.toFixed(2)+'x':''} · ${st}`);
  }
- $('#rmine').innerHTML='<div style="color:var(--mute);margin-bottom:4px">YOUR FIGHTS</div>'+rows.join('<br>');
- $('#rclaim').hidden=!any;
+ $('#rmine').innerHTML='<div style="color:var(--mute);margin-bottom:4px">YOUR FIGHTS</div>'+rows.join('<br>')+(won>0n?'<div class="note" style="margin:4px 0 0">Collect your winnings any time. Anything left after 24 hours is sent to your wallet for you.</div>':'');
+ const b=$('#rclaim');b.hidden=won+back===0n;
+ b.textContent=won>0n?`🏆 COLLECT WINNINGS ${usd(won+back)}`:`CLAIM REFUND ${usd(back)}`;
 }
 async function backRound(ci,side){
  const c=RC.cards.find(x=>x.i===ci);if(!c||!(await onBase()))return;
@@ -1002,7 +1011,7 @@ async function backRound(ci,side){
   setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)}${w!==1?' at '+w.toFixed(2)+'x':''} in your wallet…`);
   const tx=await send(RADDR,'0xdfdf7ca7'+pad(hx(ci))+pad(hx(idx))+pad(hx(side))+pad(hx(amt)));
   const ok=await waitTx(tx);
-  if(ok){myR.push({id:s.id.toString(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select')}
+  if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select')}
   setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>`,ok?'ok':'bad');
   loadStatus().then(renderRounds);renderMine();
  }catch(e){setW('Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
@@ -1043,26 +1052,40 @@ async function sendBatch(calls){
 }
 async function claimRounds(){
  if(!(await onBase()))return;
- const wins=[];const ids=[];
- for(const r of myR){try{const id=BigInt(r.id);const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(id))+pad(acct)))[0]);if(cl===0n)continue;ids.push(id);
-  const res=Number(u(words(await call(RADDR,'0x71bfabca'+pad(hx(id))))[0]));if(res===1||res===2)wins.push({id,side:res-1,amt:cl})}catch(e){}}
- if(!ids.length)return;
- const calls=[{to:RADDR,data:'0x925489a8'+pad('20')+pad(hx(ids.length))+ids.map(x=>pad(hx(x))).join('')}];
+ const wins=[],by=new Map();/* contract -> fight ids with something to claim */
+ for(const r of myR){try{const id=BigInt(r.id),ca=raddrOf(r);const cl=u(words(await call(ca,'0xa0c7f71c'+pad(hx(id))+pad(acct)))[0]);if(cl===0n)continue;
+  if(!by.has(ca))by.set(ca,[]);if(by.get(ca).includes(id))continue;by.get(ca).push(id);
+  const res=Number(u(words(await call(ca,'0x71bfabca'+pad(hx(id))))[0]));if(res===1||res===2)wins.push({id,ca,side:res-1,amt:cl,A:r.A,B:r.B})}catch(e){}}
+ if(!by.size)return;
+ const cur=RADDR.toLowerCase(),order=[...by.keys()].sort((a,b)=>(b===cur)-(a===cur));/* the current contract's claim goes first: stock swaps depend on it */
+ const claimData=ids=>'0x925489a8'+pad('20')+pad(hx(ids.length))+ids.map(x=>pad(hx(x))).join('');
+ const calls=order.map(ca=>({to:ca,data:claimData(by.get(ca)),ca}));
  const legs=[],kept=[];
- if(stockOn()&&wins.length){
+ const swapWins=wins.filter(w=>w.ca===cur&&order[0]===cur);
+ if(stockOn()&&swapWins.length){
   setW('Pricing your stock payout…');
-  for(const w of wins){const card=RC.cards.find(c=>BigInt(c.i)===(w.id>>64n));if(!card){kept.push('one win');continue}
+  for(const w of swapWins){const card=RC.cards.find(c=>BigInt(c.i)===(w.id>>64n));if(!card){kept.push('one win');continue}
    try{legs.push(await stockLeg(card,w.side,w.amt))}catch(e){kept.push(esc(e.message))}}
-  if(legs.length){const tot=legs.reduce((a,l)=>a+l.amt,0n);calls.push({to:USDC_ADDR,data:'0x095ea7b3'+pad(SWAPPER)+pad(hx(tot)),need:1});
-   for(const l of legs)calls.push({to:SWAPPER,data:'0x24d1514f'+pad(l.pool)+pad(l.stock)+pad(hx(l.amt))+pad(hx(l.min))+pad(acct),need:2,leg:l})}
+  if(legs.length){const tot=legs.reduce((a,l)=>a+l.amt,0n);const ai=calls.length;calls.push({to:USDC_ADDR,data:'0x095ea7b3'+pad(SWAPPER)+pad(hx(tot)),need:1});
+   for(const l of legs)calls.push({to:SWAPPER,data:'0x24d1514f'+pad(l.pool)+pad(l.stock)+pad(hx(l.amt))+pad(hx(l.min))+pad(acct),need:ai+1,leg:l})}
  }
- setW(legs.length?`Confirm in your wallet: claim, then swap into ${legs.map(l=>l.tick).join(' + ')}…`:'Confirm the claim in your wallet…');
+ setW(legs.length?`Confirm in your wallet: collect, then swap into ${legs.map(l=>l.tick).join(' + ')}…`:wins.length?'Confirm in your wallet to collect your winnings…':'Confirm the refund claim in your wallet…');
  try{
   const ok=await sendBatch(calls);
-  if(!ok[0]){setW('Claim failed.','bad');return}
+  const okC=new Set(calls.filter((c,k)=>c.ca&&ok[k]).map(c=>c.ca));
+  if(!okC.size){setW('Claim failed.','bad');return}
   const got=calls.map((c,k)=>c.leg&&ok[k]?`~${c.leg.exp.toFixed(4)} ${c.leg.tick}c`:null).filter(Boolean),miss=calls.filter((c,k)=>c.leg&&!ok[k]).map(c=>c.leg.tick);
-  let m='Claimed.';if(got.length)m+=` 💎 You now hold ${got.join(' + ')}.`;if(miss.length)m+=` The ${miss.join(', ')} swap didn't go through, so that part stays in USDC.`;if(kept.length)m+=` Kept as USDC: ${kept.join('; ')}.`;if(!legs.length&&!kept.length)m+=' Check your USDC.';
-  setW(m,'ok');if(got.length){play('ko');}renderMine();
+  const paid=wins.filter(w=>okC.has(w.ca));
+  let m=paid.length?'Winnings collected.':'Refund claimed.';if(got.length)m+=` 💎 You now hold ${got.join(' + ')}.`;if(miss.length)m+=` The ${miss.join(', ')} swap didn't go through, so that part stays in USDC.`;if(kept.length)m+=` Kept as USDC: ${kept.join('; ')}.`;if(!legs.length&&!kept.length)m+=' Check your USDC.';
+  if(okC.size<calls.filter(c=>c.ca).length)m+=' Some fights could not be claimed; try again.';
+  setW(m,'ok');
+  if(paid.length&&window.celebrateWin){
+   const tot=paid.reduce((a,w)=>a+w.amt,0n);
+   const lines=paid.slice(0,3).map(w=>`${w.side?w.B:w.A} beat ${w.side?w.A:w.B}`);if(paid.length>3)lines.push(`+ ${paid.length-3} more win${paid.length>4?'s':''}`);
+   if(got.length)lines.push('💎 Now holding '+got.join(' + '));
+   celebrateWin({usd:Number(tot)/1e6,title:paid.length>1?`${paid.length} WINS COLLECTED`:'WINNINGS COLLECTED',lines,quiet:true});play('win');
+  }
+  renderMine();
  }catch(e){setW('Claim declined or failed.','bad')}
 }
 /* Watch a real fight: the arena follows the card's own onchain pools and the real round clock. */
