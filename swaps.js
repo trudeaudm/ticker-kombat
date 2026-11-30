@@ -59,16 +59,18 @@ const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, ev
 let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0;
 const health = { rpc: '', okAt: 0, errs: 0, lastErr: '', head: 0, logs: 0 };
 
+const STABLES = [USDC, '0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca']; // USDC, USDbC
 async function setup(id, P) {
-  // which token is the stock (DexScreener's base token), and what kind of pool is this?
+  // which token is the stock (given by the caller, else DexScreener's base token), and what kind of pool is this?
   const d = await (await fetch(`https://api.dexscreener.com/latest/dex/pairs/base/${id}`, { signal: AbortSignal.timeout(6000) })).json();
   const pair = (d.pairs || [d.pair]).filter(Boolean)[0];
   if (!pair) throw new Error('unknown pool');
-  const base = pair.baseToken.address.toLowerCase();
-  P.sym = pair.baseToken.symbol;
+  const b0 = pair.baseToken.address.toLowerCase(), q0 = String((pair.quoteToken || {}).address || '').toLowerCase();
+  const base = P.stock && q0 === P.stock ? q0 : b0;
+  P.sym = base === b0 ? pair.baseToken.symbol : (pair.quoteToken || {}).symbol;
   if (isV4(id)) {
     // v4 sorts currencies by address; native ETH is address(0)
-    let quote = pair.quoteToken.address.toLowerCase();
+    let quote = base === b0 ? q0 : b0;
     const q = quote === WETH ? '0x0000000000000000000000000000000000000000' : quote;
     P.kind = 'v4'; P.stock0 = BigInt(base) < BigInt(q); P.quote = quote; P.p = null;
     P.ready = true;
@@ -133,7 +135,7 @@ async function poll() {
         // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
         const stockAmt = P.stock0 ? a0 : a1, quoteAmt = P.stock0 ? a1 : a0;
         const stockIn = P.kind === 'v4' ? stockAmt < 0n : stockAmt > 0n; // stock went into the pool = someone sold it
-        push(P, { pool: a, k, p: P.p, buy: !stockIn, usd: P.quote === USDC ? Math.abs(Number(quoteAmt)) / 1e6 : null });
+        push(P, { pool: a, k, p: P.p, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
       } else if (l.topics[0] === T_SYNC || l.topics[0] === T_SYNC_AERO) {
         P.p = price2(BigInt('0x' + word(l.data, 0)), BigInt('0x' + word(l.data, 1)), P);
         pend.set(l.transactionHash + a, { pool: a, k, p: P.p });
@@ -144,7 +146,7 @@ async function poll() {
         const out0 = BigInt('0x' + word(l.data, 2)), out1 = BigInt('0x' + word(l.data, 3));
         const stockIn = P.stock0 ? in0 > 0n : in1 > 0n;
         const q = P.stock0 ? in1 + out1 : in0 + out0;
-        push(P, { ...e, buy: !stockIn, usd: P.quote === USDC ? Number(q) / 1e6 : null });
+        push(P, { ...e, buy: !stockIn, usd: STABLES.includes(P.quote) ? Number(q) / 1e6 : null, usdq: STABLES.includes(P.quote) });
       }
     }
     from = to + 1;
@@ -166,17 +168,19 @@ function push(P, e) {
 
 const cmp = (x, y) => { const [a, b] = x.split(':').map(Number), [c, d] = y.split(':').map(Number); return a - c || b - d; };
 
-function swaps(list, after) {
-  const now = Date.now();
-  for (const a of list) {
-    if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [] });
+function swaps(spec, after) {
+  const now = Date.now(), list = [];
+  for (const x of spec) {
+    const [a, stock] = x.split('~');
+    list.push(a);
+    if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [], stock: stock || null });
     pools.get(a).seen = now;
   }
   if (!timer) { timer = setInterval(poll, 2000); poll(); }
   const out = { head, cursor: after || '', pools: {}, events: [], error: lastErr || undefined };
   for (const a of list) {
     const P = pools.get(a);
-    out.pools[a] = P.ready ? { p: P.p, sym: P.sym, kind: P.kind, rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
+    out.pools[a] = P.ready ? { p: P.p, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
     for (const e of P.events) if (!after || cmp(e.k, after) > 0) out.events.push(e);
   }
   out.events.sort((x, y) => cmp(x.k, y.k));

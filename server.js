@@ -136,6 +136,31 @@ function tape(sym) {
   });
 }
 
+// Every active Base pool that trades this stock (any DEX, fee tier or v4 hook), busiest first. A stock's
+// trades are spread across many pools, so the arena watches all of them, not just the deepest.
+const STABLES = ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', '0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca']; // USDC, USDbC
+function stockPools(sym) {
+  return cached('sp' + sym, 60 * 1000, async () => {
+    const r = (await roster()).find((x) => x.t === sym);
+    if (!r || !r.addr) throw new Error('unknown stock');
+    const stock = String(r.addr).toLowerCase();
+    const pairs = await getJSON('https://api.dexscreener.com/token-pairs/v1/base/' + stock);
+    const pools = (Array.isArray(pairs) ? pairs : pairs.pairs || [])
+      .map((p) => {
+        const base = String((p.baseToken || {}).address || '').toLowerCase(), quote = String((p.quoteToken || {}).address || '').toLowerCase();
+        if (base !== stock && quote !== stock) return null;
+        const other = base === stock ? quote : base;
+        const m5 = (p.txns || {}).m5 || {}, h1 = (p.txns || {}).h1 || {};
+        return { id: String(p.pairAddress || '').toLowerCase(), dex: p.dexId, labels: p.labels || [], liq: Math.round((p.liquidity || {}).usd || 0),
+          tx5: (m5.buys || 0) + (m5.sells || 0), tx1h: (h1.buys || 0) + (h1.sells || 0), quote: other, quoteSym: base === stock ? (p.quoteToken || {}).symbol : (p.baseToken || {}).symbol, usdq: STABLES.includes(other) };
+      })
+      .filter((p) => p && /^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(p.id) && (p.tx1h > 0 || p.liq >= 5000))
+      .sort((a, b) => b.tx5 - a.tx5 || b.tx1h - a.tx1h || b.liq - a.liq)
+      .slice(0, 8);
+    return { sym, stock, pools, tx5: pools.reduce((s, p) => s + p.tx5, 0) };
+  });
+}
+
 function json(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -146,9 +171,10 @@ async function api(url, res) {
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
+    if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
     if (url.pathname === '/api/payouts/status') return json(res, 200, require('./keeper/payouts').status());
     if (url.pathname === '/api/swaps') {
-      const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(a)).slice(0, 4);
+      const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})(~0x[0-9a-f]{40})?$/.test(a)).slice(0, 16);
       if (!list.length) return json(res, 400, { error: 'pools=0x…,0x…' });
       const after = url.searchParams.get('after') || '';
       return json(res, 200, require('./swaps').swaps(list, /^\d+:\d+$/.test(after) ? after : ''));
