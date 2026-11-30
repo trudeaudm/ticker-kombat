@@ -172,6 +172,13 @@ async function api(url, res) {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
+    if (url.pathname === '/api/fights') return json(res, 200, { fights: require('./keeper/records').list() });
+    if (url.pathname.startsWith('/api/fights/')) {
+      const body = require('./keeper/records').read(url.pathname.slice('/api/fights/'.length));
+      if (!body) return json(res, 404, { error: 'no such fight record' });
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(body);
+    }
     if (url.pathname === '/api/payouts/status') return json(res, 200, require('./keeper/payouts').status());
     if (url.pathname === '/api/swaps') {
       const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})(~0x[0-9a-f]{40})?$/.test(a)).slice(0, 16);
@@ -226,6 +233,15 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY) {
     require('./keeper/rounds').startKeeper({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
   } catch (e) {
     console.log('[keeper] not started:', e.message);
+  }
+}
+
+// Fight records: a permanent log of every real-money fight's trades, moves, rounds and result (keeper/records.js).
+if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
+  try {
+    require('./keeper/records').startRecords({ rounds: process.env.ROUNDS, rpc: process.env.BASE_RPC || undefined, stockPools, roster });
+  } catch (e) {
+    console.log('[records] not started:', e.message);
   }
 }
 
