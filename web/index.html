@@ -55,6 +55,7 @@ main{padding-block:16px 40px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;min-width:64px;font:11px/1 'Press Start 2P',monospace}
 .tester{margin-top:12px;padding:10px 12px;border:1px dashed var(--edge);border-radius:10px;font-size:14px;color:var(--mute);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tester b{color:#fff}.tester #tjoin{margin-left:auto}
+#brk p.mono{font-size:11px;margin:10px 0}#brk{margin-bottom:10px}
 #feedtag,#rclock{font-size:11px!important;margin:0 0 12px!important}
 #stockbox>span{flex:1}
 #herotabs{display:flex;gap:8px}#herotabs .chip{flex:1;min-height:44px;font-size:11px}
@@ -231,7 +232,23 @@ const MT=200;
 function sig(m){const t=[...m.keys()].sort((a,b)=>a-b),r=[];for(let i=1;i<t.length;i++)if(t[i]-t[i-1]<=120)r.push(Math.log(m.get(t[i])/m.get(t[i-1])));if(r.length<30)return null;const mu=r.reduce((a,b)=>a+b,0)/r.length;return Math.sqrt(r.reduce((a,b)=>a+(b-mu)**2,0)/(r.length-1))}
 function volKO(ma,mb,minutes,fallback){const a=sig(ma),b=sig(mb);if(!a||!b)return fallback;return Math.min(.08,Math.max(.0008,1.25*Math.sqrt(a*a+b*b)*Math.sqrt(minutes)))}
 const histKO=async(A,B,minutes,fb)=>{try{const [ma,mb]=await Promise.all([hist(A),hist(B)]);return volKO(ma,mb,minutes,fb)}catch(e){return fb}};
+/* every swap in the two pools, from Base logs via /api/swaps; one trade per arena tick */
+async function swapSource(pairA,pairB,opt){
+ const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
+ const usd=await Promise.all([pq(pairA),pq(pairB)]),pools=[pairA.toLowerCase(),pairB.toLowerCase()];
+ const sw=async after=>{const r=await fetchT(`/api/swaps?pools=${pools.join(',')}${after?'&after='+after:''}`,6000);if(!r.ok)throw 0;return r.json()};
+ let j;for(let i=0;i<6;i++){j=await sw('');if(pools.every(a=>j.pools[a]?.p>0))break;await new Promise(r=>setTimeout(r,700))}
+ if(!pools.every(a=>j.pools[a]?.p>0))throw new Error('swap feed not ready');
+ const p0=pools.map(a=>j.pools[a].p),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
+ (async()=>{while(on){await new Promise(r=>setTimeout(r,1500));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e)}catch(e){}}})();
+ const src={mode:'live',swaps:true,label:opt.label,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
+  next(){let take=Q.length>12?3:Q.length>5?2:Q.length?1:0;while(take--){const e=Q.shift(),k=pools.indexOf(e.pool);if(k<0)continue;cur[k]=usd[k]*e.p/p0[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
+  close(){on=false}};
+ return src;
+}
 async function poolSource(A,B){
+ if(POOL[A]?.pair&&POOL[B]?.pair){const wild=POOL[A].tier==='wild'||POOL[B].tier==='wild';
+  try{return await swapSource(POOL[A].pair,POOL[B].pair,{label:(wild?'WILDCARD · ':'')+'EVERY SWAP · BASE POOLS',ko:await histKO(A,B,1,wild?.004:.002),len:LEN})}catch(e){console.warn('[swaps]',e)}}
  const pq=async t=>{const r=await fetchT('/api/pool?sym='+t,6000);if(!r.ok)throw 0;return r.json()};
  const l=await Promise.all([pq(A),pq(B)]);const cur=[l[0].p,l[1].p];let on=true;
  const poll=async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(A),pq(B)]);if(q[0].p>0&&q[1].p>0){cur[0]=q[0].p;cur[1]=q[1].p}}catch(e){}}};poll();
@@ -378,6 +395,11 @@ function tick(){
  const nx=G.src.next();if(nx&&nx[0]>0&&nx[1]>0){a.p=nx[0];b.p=nx[1]}
  if(G.mar)return tickM(pa,pb);
  const ra=a.p/a.p0-1,rb=b.p/b.p0-1,raw=ra-rb,d=Math.max(-KO*.35,Math.min(KO*.35,raw-(G.raw??0)));G.raw=raw;const ng=G.gap+d;G.gap=ng;G.ticks++;G.hist.push([ra,rb]);
+ const ev=G.src.ev;G.src.ev=null;
+ if(ev){G.lastHit=performance.now();const f=G[ev.side],sz=ev.usd!=null?(ev.usd>=1000?'$'+(ev.usd/1000).toFixed(1)+'k':'$'+Math.round(ev.usd)):'';
+  G.txt.push({x:ev.side==='a'?VW/2-150:VW/2+150,y:140,s:`${ev.buy?'BUY':'SELL'} ${f.t} ${sz}`.trim(),c:ev.buy?'#00e58f':'#ff3b5c',t:0})}
+ if(ev&&Math.abs(d)<=KO/130){const up=(ev.side==='a')===ev.buy,[atk,def]=up?[a,b]:[b,a];
+  atk.punch=.55;def.hit=.35;burst(VW/2+(def===a?-80:80),255,atk.f.c,6);play('jab',.3)}
  if(Math.abs(d)>KO/130){
   const [atk,def]=d>0?[a,b]:[b,a];
   atk.punch=1;def.hit=1;atk.combo++;def.combo=0;
@@ -513,10 +535,11 @@ function result(w,ko){
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
+  <div id="brk"></div>
   <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
   <p class="note" id="cmsg"></p>`;
  $('#resv').hidden=false;
- const wn=watching&&S.watch.bo===3&&S.watch.r<2?S.watch.card:null;if(wn!=null)$('#again').textContent='WATCH NEXT ROUND';
+ const wn=watching&&S.watch.bo===3&&S.watch.r<2?S.watch.card:null;if(wn!=null){$('#again').textContent='WATCH NEXT ROUND';breakPanel(wn,S.watch.id)}
  $('#again').onclick=async()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene();
   if(wn!=null){await loadStatus().catch(()=>{});renderRounds();watchCard(wn)}};
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(share);$('#cmsg').textContent='Copied. Go post it.'}catch(e){$('#cmsg').textContent=share}};
@@ -558,7 +581,8 @@ function drawFighter(f,t){
  const M=G.mar,dir=M?f.face:f.dir,base=M?f.rx:VW/2-dir*118+f.x,gy=M?f.ry:440;
  const p=f.punch,hh=f.hit,run=M&&!f.ko?Math.sin(t/75+(f===G.a?0:1.7)):0,bob=M?Math.abs(run)*7:Math.sin(t/180+(dir>0?0:2))*4;
  if(M){cx.fillStyle='#00000030';cx.beginPath();cx.ellipse(base,gy+2,58*f.sc*(1-Math.min(.5,f.jy/300)),10*f.sc,0,0,7);cx.fill()}
- cx.save();cx.translate(base-dir*hh*26,gy-(M?f.jy:0));if(M){cx.scale(f.sc,f.sc);if(f.st)cx.rotate(.45*f.st)}
+ const quiet=M||S.phase!=='fight'?0:Math.min(1,(performance.now()-(G.lastHit||G.start||0))/1800),shuffle=quiet*Math.sin(t/260+(dir>0?0:1.3))*14;
+ cx.save();cx.translate(base-dir*hh*26+shuffle,gy-(M?f.jy:0));if(M){cx.scale(f.sc,f.sc);if(f.st)cx.rotate(.45*f.st)}
  if(f.ko){cx.rotate(-dir*Math.min(1.45,f.ko*1.45));cx.translate(-dir*f.ko*30,0)}
  if(!M){cx.fillStyle='#00000040';cx.beginPath();cx.ellipse(0,2,64,12,0,0,7);cx.fill()}
  const c=f.f.c,d=f.f.d,y0=-bob,l1=Math.max(0,run)*22,l2=Math.max(0,-run)*22;
@@ -677,7 +701,7 @@ const eth=window.ethereum;let acct=null,chain=null;
 const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
 const short=a=>a.slice(0,6)+'…'+a.slice(-4);
 const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const setW=(m,cls='')=>{const h=`<span class="${cls}">${m}</span>`;$('#wstat').innerHTML=h;const hs=$('#hstat');if(hs)hs.innerHTML=h};
+const setW=(m,cls='')=>{const h=`<span class="${cls}">${m}</span>`;$('#wstat').innerHTML=h;for(const id of ['#hstat','#hstat2']){const hs=$(id);if(hs)hs.innerHTML=h}};
 const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
 const BASE_PARAMS={chainId:MAIN,chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[SCAN]};
 function showW(){if(acct)setW(`${short(acct)} on ${chain===MAIN?'Base':'chain '+parseInt(chain,16)+' (tap Back or Read to switch to Base)'}`,chain===MAIN?'ok':'bad')}
@@ -935,12 +959,31 @@ function nextRound(c,s){
 function watchCard(i){const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
  const nr=nextRound(c,s);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B,card:c.i,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start()}
+ S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start()}
 async function cardSource(W){
+ try{return await swapSource(W.poolA,W.poolB,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000})}catch(e){console.warn('[swaps]',e)}
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const cur=await Promise.all([pq(W.poolA),pq(W.poolB)]);let on=true;
  (async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(W.poolA),pq(W.poolB)]);cur[0]=q[0];cur[1]=q[1]}catch(e){}}})();
  return{mode:'live',label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · LIVE`,ko:W.ko,len:60000,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
+}
+/* After a watched best-of-3 round: the break, with live odds and Back buttons, right on the result card. */
+let BRK=null;
+function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
+ const c=RC.cards.find(x=>x.i===ci);let busy=false;
+ const draw=async()=>{if(!document.body.contains(el)||$('#resv').hidden){clearInterval(BRK);return}
+  if(!busy){busy=true;try{await loadStatus()}catch(e){}busy=false}
+  const s=RC.st[ci];if(!s)return;
+  if(fid!=null&&s.id!==fid){el.innerHTML='<p class="mono" style="color:var(--y)">FIGHT OVER · THE NEXT FIGHT ON THIS CARD IS TAKING WAGERS</p>';return}
+  const lead=s.winsA===s.winsB?`LEVEL ${s.winsA}-${s.winsB}`:(s.winsA>s.winsB?`${c.A} LEADS ${s.winsA}-${s.winsB}`:`${c.B} LEADS ${s.winsB}-${s.winsA}`);
+  if(!s.open){el.innerHTML=`<p class="mono" style="color:var(--y)">${s.round>(S.watch?.r??0)?'NEXT ROUND IS LIVE':'SCORING THE ROUND ONCHAIN…'} · ${lead}</p>`;return}
+  const left=(s.fbell||s.bell)+120*s.round-nowS();
+  const h=`<p class="mono" style="color:var(--y);margin:8px 0">BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}</p>
+   <div class="row" style="gap:8px;justify-content:center"><button data-bk="0" ${!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} $${RS.v<1?RS.v.toFixed(2):RS.v} · ${s.wA.toFixed(2)}x</button><button data-bk="1" ${!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} $${RS.v<1?RS.v.toFixed(2):RS.v} · ${s.wB.toFixed(2)}x</button></div>
+   <p class="note" id="hstat2"></p>`;
+  if(el.__h!==h.replace(/\d+:\d\d/,'')){el.__h=h.replace(/\d+:\d\d/,'');el.innerHTML=h}else el.querySelector('.mono').textContent=`BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}`};
+ el.onclick=e=>{const b=e.target.closest('[data-bk]');if(b){audioInit();backRound(ci,Number(b.dataset.bk))}};
+ draw();BRK=setInterval(draw,2000);
 }
 function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
 $('#rclaim').onclick=claimRounds;
