@@ -151,7 +151,7 @@ main{padding-block:16px 40px}
     <section class="panel">
       <h3>Top backers</h3>
       <table class="lb" id="lb"></table>
-      <p class="note">Sample leaderboard. Your row updates as you play.</p>
+      <p class="note" id="lbnote">Loading from Base…</p>
     </section>
   </div>
 </main>
@@ -608,9 +608,13 @@ function frame(now){
 }
 
 /* ---------- leaderboard ---------- */
-function renderLB(){
- const rows=[['basedchad.eth',48210],['nvda_or_nothing',31775],['0xpoorbrian',22440],['ludicrous.base',18902],['you',S.pts]].sort((a,b)=>b[1]-a[1]);
- $('#lb').innerHTML=rows.map((r,i)=>`<tr class="${r[0]==='you'?'me':''}"><td>${i+1}. ${r[0]}</td><td>${fmt(r[1])}</td></tr>`).join('');
+async function renderLB(){
+ let j=null;try{j=await (await fetch('/api/leaderboard',{cache:'no-store'})).json()}catch(e){}
+ const me=(typeof acct==='string'&&acct||'').toLowerCase();
+ if(!j||!j.rows){$('#lb').innerHTML='';$('#lbnote').textContent='Leaderboard is loading from Base…';return}
+ if(!j.rows.length){$('#lb').innerHTML='';$('#lbnote').textContent="No onchain bets yet. Back a fighter with USDC and you're #1.";return}
+ $('#lb').innerHTML='<tr><td class="mono" style="color:var(--mute)">BACKER</td><td class="mono" style="color:var(--mute)">WAGERED</td><td class="mono" style="color:var(--mute)">COLLECTED</td></tr>'+j.rows.map((r,i)=>`<tr class="${r.addr===me?'me':''}"><td>${i+1}. <a href="${SCAN}/address/${esc(r.addr)}" target="_blank" rel="noopener" style="color:inherit">${r.addr===me?'you':esc(short(r.addr))}</a></td><td>$${r.wagered.toFixed(2)}</td><td>$${r.collected.toFixed(2)}</td></tr>`).join('');
+ $('#lbnote').textContent='Real USDC wagered on Ticker Kombat contracts on Base. Collected includes winnings and refunds.';
 }
 
 /* ---------- wallet / Base mainnet ---------- */
@@ -852,7 +856,7 @@ $('#mainread').onclick=readStocks;
 $('#meA').onclick=()=>backMain(0);$('#meB').onclick=()=>backMain(1);$('#meclaim').onclick=claimMain;
 loadMain();setInterval(loadMain,60000);
 
-$('#pts').textContent=fmt(S.pts);renderSel();renderLB();requestAnimationFrame(frame);
+$('#pts').textContent=fmt(S.pts);renderSel();renderLB();setInterval(renderLB,60000);requestAnimationFrame(frame);
 setInterval(loadRoster,60000);loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
 }
 </script>
