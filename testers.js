@@ -50,8 +50,18 @@ function wallet(addr) {
   return (db.wallets[addr] ||= { fights: 0, wins: 0, kos: 0, xp: 0, first: Date.now(), last: 0, days: [], today: '', todayFights: 0 });
 }
 
-function verify(msg, sig) {
-  try { return require('ethers').verifyMessage(msg, sig).toLowerCase(); } catch (e) { return null; }
+// Plain wallets sign with their key (ecrecover). Smart wallets such as Base Account sign with
+// ERC-1271 or, before their first transaction, ERC-6492, which needs a read on Base to check.
+let client = null;
+async function verify(msg, sig, claimed) {
+  try { const a = require('ethers').verifyMessage(msg, sig).toLowerCase(); if (a === claimed) return a; } catch (e) { /* not a plain key signature */ }
+  if (!isAddr(claimed)) return null;
+  try {
+    const { createPublicClient, http } = require('viem');
+    const { base } = require('viem/chains');
+    client ||= createPublicClient({ chain: base, transport: http(process.env.BASE_RPC || 'https://mainnet.base.org', { timeout: 8000 }) });
+    return (await client.verifyMessage({ address: claimed, message: msg, signature: sig })) ? claimed : null;
+  } catch (e) { console.log('[testers] smart wallet check failed:', e.shortMessage || e.message); return null; }
 }
 
 async function body(req) {
@@ -106,7 +116,7 @@ async function handle(req, res, url, json) {
       const exp = nonces.get(b.nonce);
       if (!exp || exp < Date.now()) return json(res, 400, { error: 'nonce expired, try again' }), true;
       nonces.delete(b.nonce);
-      const addr = verify(message(b.nonce), String(b.sig || ''));
+      const addr = await verify(message(b.nonce), String(b.sig || ''), String(b.addr || '').toLowerCase());
       if (!addr || addr !== String(b.addr || '').toLowerCase()) return json(res, 401, { error: 'signature does not match' }), true;
       const token = crypto.randomBytes(24).toString('hex');
       db.sessions[token] = addr; wallet(addr); dirty = true;

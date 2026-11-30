@@ -182,6 +182,7 @@ main{padding-block:16px 40px}
   </div>
 </main>
 
+<script src="/wallet.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -801,14 +802,15 @@ async function renderLB(){
 /* ---------- wallet / Base mainnet ---------- */
 const ARENA_ADDR='0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e';/* set after `forge script script/Deploy.s.sol` (or ?arena=0x… for testing) */
 const ARENA=(new URLSearchParams(location.search).get('arena')||ARENA_ADDR).trim();
-const eth=window.ethereum;let acct=null,chain=null;
+let eth=null,acct=null,chain=null;/* set by connect() from the wallet picker (web/wallet.js) */
 const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
 const short=a=>a.slice(0,6)+'…'+a.slice(-4);
 const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const setW=(m,cls='')=>{const h=`<span class="${cls}">${m}</span>`;$('#wstat').innerHTML=h;for(const id of ['#hstat','#hstat2']){const hs=$(id);if(hs)hs.innerHTML=h}};
 const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
 const BASE_PARAMS={chainId:MAIN,chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[SCAN]};
-function showW(){if(acct)setW(`${short(acct)} on ${chain===MAIN?'Base':'chain '+parseInt(chain,16)+' (tap Back or Read to switch to Base)'}`,chain===MAIN?'ok':'bad')}
+const quick=()=>!!(window.TKWallet&&TKWallet.provider===eth&&TKWallet.quick());
+function showW(){if(acct)setW(`${short(acct)} on ${chain===MAIN?'Base'+(quick()?' · ⚡ Quick bets: gas is free, no popup after your first bet':''):'chain '+parseInt(chain,16)+' (tap Back or Read to switch to Base)'}`,chain===MAIN?'ok':'bad')}
 async function refreshChain(){try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}showW()}
 async function toBase(){
  await refreshChain();if(chain===MAIN)return true;
@@ -818,13 +820,21 @@ async function toBase(){
  }
  await refreshChain();return chain===MAIN;
 }
-let wired=false;
+const onChain=c=>{chain=normC(c);showW();loadMain()};
+const onAccts=a=>{acct=a&&a[0]||null;$('#wbtn').textContent=acct?short(acct):'Connect wallet';showW();loadMain()};
 async function connect(){
- if(!eth){setW('No wallet found. Open this page in a browser with a wallet (Coinbase Wallet, MetaMask), or keep playing in points mode.','bad');return}
- try{[acct]=await eth.request({method:'eth_requestAccounts'});$('#wbtn').textContent=short(acct);
-  if(!wired&&eth.on){wired=true;eth.on('chainChanged',c=>{chain=normC(c);showW();loadMain()});eth.on('accountsChanged',a=>{acct=a&&a[0]||null;$('#wbtn').textContent=acct?short(acct):'Connect wallet';showW();loadMain()})}
+ /* Wallet picker: Base Account (passkey sign-up or existing Base/Coinbase wallet) or any browser wallet. */
+ let p=null;
+ if(window.TKWallet){const w=await TKWallet.pick();if(!w)return;p=w.provider}
+ else if(window.ethereum)p=window.ethereum;
+ else{setW('No wallet found. Open this page in a browser with a wallet (Coinbase Wallet, MetaMask), or keep playing in points mode.','bad');return}
+ if(eth&&eth!==p&&eth.removeListener){try{eth.removeListener('chainChanged',onChain);eth.removeListener('accountsChanged',onAccts)}catch(e){}}
+ const fresh=eth!==p;eth=p;
+ try{const a=await eth.request({method:'eth_requestAccounts'});acct=a&&a[0]||null;if(!acct)throw 0;
+  if(window.TKWallet)TKWallet.setAccounts(a);$('#wbtn').textContent=short(acct);
+  if(fresh&&eth.on){eth.on('chainChanged',onChain);eth.on('accountsChanged',onAccts)}
   await toBase();loadMain();
- }catch(e){setW('Wallet connection was declined.','bad')}
+ }catch(e){acct=null;$('#wbtn').textContent='Connect wallet';setW('Wallet connection was declined.','bad')}
 }
 async function onBase(){
  if(!acct)await connect();if(!acct)return false;
@@ -903,7 +913,7 @@ async function readStocks(){
  $('#hold').textContent='Reading tokenized stock balances on Base…';
  const out=[];
  for(const [t,f] of Object.entries(F)){
-  try{let raw;try{raw=await call(f.addr,'0x437a9958'+pad(acct))}catch(e){raw=await call(f.addr,'0x70a08231'+pad(acct))}
+  try{const who=(window.TKWallet&&TKWallet.provider===eth&&TKWallet.main)||acct;let raw;try{raw=await call(f.addr,'0x437a9958'+pad(who))}catch(e){raw=await call(f.addr,'0x70a08231'+pad(who))}
    const dec=parseInt(await call(f.addr,'0x313ce567'),16)||18;const bal=Number(BigInt(raw))/10**dec;if(bal>0)out.push(`${t}c ${bal.toFixed(4)}`)}catch(e){}
  }
  $('#hold').textContent=out.length?'Home corner: '+out.join(' · '):'No Coinbase tokenized stocks in this wallet yet.';
@@ -1018,10 +1028,11 @@ async function stockLeg(card,side,amt){
  const exp=Number(amt)/1e6/q.p;const min=BigInt(Math.floor(exp*0.97*10**dec));
  return{tick,pool,stock,amt,min,exp};
 }
+const caps=()=>window.TKWallet&&TKWallet.provider===eth?TKWallet.caps():undefined;
 async function sendBatch(calls){
  /* One tap in smart wallets (EIP-5792); otherwise one transaction at a time. */
  try{
-  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'}))}]});
+  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(caps()?{capabilities:caps()}:{})}]});
   const id=typeof r==='string'?r:r&&r.id;
   for(let i=0;i<60;i++){await new Promise(x=>setTimeout(x,1500));let st;try{st=await eth.request({method:'wallet_getCallsStatus',params:[id]})}catch(e){continue}
    const s=st&&st.status;if(s==='CONFIRMED'||s===200)return calls.map((_,k)=>!st.receipts||!st.receipts[k]||st.receipts[k].status==='0x1'||st.receipts[k].status===1);if(s==='FAILED'||(typeof s==='number'&&s>=400))return calls.map(()=>false)}

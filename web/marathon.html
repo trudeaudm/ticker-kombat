@@ -102,6 +102,7 @@ a{color:var(--y)}
   </div>
 </main>
 
+<script src="/wallet.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const Q=new URLSearchParams(location.search);
@@ -118,7 +119,7 @@ const usd=x=>'$'+(Number(x)/1e6).toFixed(2);
 const W5=300,E6=1e6;
 
 /* ---------- chain plumbing (no libraries) ---------- */
-const eth=window.ethereum;let acct=null,chain=null;
+let eth=null,acct=null,chain=null;/* set by connect() from the wallet picker (web/wallet.js) */
 const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
 const pad=h=>String(h).replace(/^0x/,'').toLowerCase().padStart(64,'0');
 const hx=x=>BigInt(x).toString(16);
@@ -142,13 +143,22 @@ async function toBase(){
  try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
  return chain===MAIN;
 }
+const onAccts=a=>{acct=a&&a[0]||null;refresh()},onChain=c=>{chain=normC(c);refresh()};
 async function connect(){
- if(!eth){setW('No wallet found. Open this page in a browser with a wallet such as Coinbase Wallet or MetaMask.','bad');return false}
- try{[acct]=await eth.request({method:'eth_requestAccounts'});$('#wbtn').textContent=acct.slice(0,6)+'…'+acct.slice(-4);
-  if(eth.on&&!connect.w){connect.w=1;eth.on('accountsChanged',a=>{acct=a&&a[0]||null;refresh()});eth.on('chainChanged',c=>{chain=normC(c);refresh()})}
+ /* Wallet picker: Base Account (passkey sign-up or existing Base/Coinbase wallet) or any browser wallet. */
+ let p=null;
+ if(window.TKWallet){const w=await TKWallet.pick();if(!w)return false;p=w.provider}
+ else if(window.ethereum)p=window.ethereum;
+ else{setW('No wallet found. Open this page in a browser with a wallet such as Coinbase Wallet or MetaMask.','bad');return false}
+ if(eth&&eth!==p&&eth.removeListener){try{eth.removeListener('accountsChanged',onAccts);eth.removeListener('chainChanged',onChain)}catch(e){}}
+ const fresh=eth!==p;eth=p;
+ try{const a=await eth.request({method:'eth_requestAccounts'});acct=a&&a[0]||null;if(!acct)throw 0;
+  if(window.TKWallet)TKWallet.setAccounts(a);$('#wbtn').textContent=acct.slice(0,6)+'…'+acct.slice(-4);
+  if(fresh&&eth.on){eth.on('accountsChanged',onAccts);eth.on('chainChanged',onChain)}
   if(!(await toBase())){setW('Switch your wallet to Base to bet.','bad');return false}
+  if(window.TKWallet&&TKWallet.provider===eth&&TKWallet.quick())setW('⚡ Quick bets on: gas is free, and after your first bet there is no popup.','ok');
   refresh();return true}
- catch(e){setW('Wallet connection was declined.','bad');return false}
+ catch(e){acct=null;$('#wbtn').textContent='Connect wallet';setW('Wallet connection was declined.','bad');return false}
 }
 $('#wbtn').onclick=connect;
 

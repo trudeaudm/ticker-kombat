@@ -179,6 +179,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/api/tester/')) return require('./testers').handle(req, res, url, json);
+  if (url.pathname === '/api/paymaster') return require('./paymaster').handle(req, res);
+  if (url.pathname === '/api/wallet/config') return json(res, 200, { paymaster: require('./paymaster').enabled() });
   if (url.pathname.startsWith('/api/')) return api(url, res);
   let p = path.normalize(path.join(ROOT, decodeURIComponent(url.pathname)));
   if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
