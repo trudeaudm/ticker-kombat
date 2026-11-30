@@ -13,7 +13,6 @@
 const RPCS = [...new Set([process.env.BASE_RPC, 'https://base-rpc.publicnode.com', 'https://base.llamarpc.com',
   'https://base.drpc.org', 'https://1rpc.io/base', 'https://base.meowrpc.com', 'https://mainnet.base.org'].filter(Boolean))];
 const rest = new Map(); // url -> resting until (ms)
-let rpcAt = 0;
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const WETH = '0x4200000000000000000000000000000000000006';
 const POOL_MANAGER = '0x498581ff718922c3f8e6a244956af099b2652b2b'; // Uniswap v4 on Base
@@ -39,13 +38,13 @@ async function rpc1(url, method, params) {
 async function rpc(method, params) {
   let last;
   for (let n = 0; n < RPCS.length; n++) {
-    const url = RPCS[(rpcAt + n) % RPCS.length];
+    const url = RPCS[n]; // always the preferred endpoint first (BASE_RPC when set); public ones are fallback only
     if ((rest.get(url) || 0) > Date.now()) continue;
-    try { const r = await rpc1(url, method, params); rpcAt = (rpcAt + n) % RPCS.length; health.rpc = url; return r; } catch (e) {
+    try { const r = await rpc1(url, method, params); health.rpc = url; return r; } catch (e) {
       // a reverted eth_call is an answer, not an endpoint failure
       if (method === 'eth_call' && /revert|execution/i.test(String(e.message))) throw e;
       last = `${new URL(url).host}: ${e.message || e}`;
-      rest.set(url, Date.now() + 30000);
+      rest.set(url, Date.now() + (url === process.env.BASE_RPC ? 5000 : 30000));
     }
   }
   throw new Error(last || 'all Base RPC endpoints resting');
