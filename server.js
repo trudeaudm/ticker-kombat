@@ -52,6 +52,7 @@ function roster() {
         const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
         out.push({
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
+          logo: t.logo_url || t.image_url || t.icon_url || t.logo || t.image || (best && best.info && best.info.imageUrl) || null,
           pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5),
           p: best ? +best.priceUsd : t.nav_price ? +t.nav_price : null,
           tier: vol5 < MIN_VOL5 ? 'none' : liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
