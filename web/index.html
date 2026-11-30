@@ -1129,8 +1129,8 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
     if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK';big='NO CONTEST'}
     else if(res===1||res===2){const wn=res===1?c.A:c.B;m=`ONCHAIN RESULT · ${wn} WINS ${ko?'BY KO':Math.max(wa,wb)+'-'+Math.min(wa,wb)}`;big=`${wn} ${ko?'KO':'WINS'}`}}catch(e){}
-   const bg=$('#rescard .big');if(big&&bg)bg.textContent=big;const ag=$('#again');if(ag)ag.textContent='WATCH NEXT FIGHT';
-   el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p><p class="note">The next fight on this card opens with a 5-minute wager window.</p>`;return}
+   const bg=$('#rescard .big');if(big&&bg)bg.textContent=big;const ag=$('#again');if(ag){ag.textContent='BACK TO FIGHT CARDS';ag.onclick=async()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';S.watch=null;renderSel();resetScene();await loadStatus().catch(()=>{});renderRounds();($('#sel')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}}
+   el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p><p class="note">The next fight on this card is already taking wagers on the fight cards.</p>`;return}
   /* the contract has scored the round we watched: replace the arena's guess with the onchain call */
   const wr=S.watch?.r??null;if(wr!=null&&s.round>wr&&!el.__scored){el.__scored=1;const bg=$('#rescard .big');
    if(bg)bg.textContent=s.round===wr+1?(s.lastA>s.lastB?`${c.A} WINS ROUND ${wr+1}`:s.lastB>s.lastA?`${c.B} WINS ROUND ${wr+1}`:`ROUND ${wr+1} DRAWN`):bg.textContent.replace('?','')}
