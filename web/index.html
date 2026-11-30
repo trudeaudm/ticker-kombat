@@ -65,6 +65,15 @@ main{padding-block:16px 40px}
 .lg{width:20px;height:20px;border-radius:50%;object-fit:contain;background:#fff;vertical-align:-4px;margin-right:6px;flex:none;display:inline-block}
 .lgb{display:inline-grid;place-items:center;color:#00113d;font:400 11px/1 Bungee,sans-serif}
 .side .lg{width:24px;height:24px;vertical-align:-3px}
+/* make the picked card and the backed fighter unmistakable */
+.bout{position:relative;transition:transform .12s,box-shadow .12s}
+.bout.on{background:var(--y)!important;border-color:#fff!important;color:#00113d;box-shadow:0 0 0 3px var(--y),0 0 22px rgba(255,214,10,.65);transform:scale(1.03)}
+.bout.on i{color:#5a4600!important}.bout.on i[style*="ff3b5c"]{color:#c0002a!important}
+.bout.on::after{content:'✓';position:absolute;top:-10px;right:-8px;width:24px;height:24px;border-radius:50%;background:#00e58f;color:#00113d;font:400 14px/24px Bungee,sans-serif;text-align:center;box-shadow:0 0 0 2px #00113d}
+.sides .side{position:relative;transition:opacity .15s,filter .15s,transform .12s,box-shadow .12s}
+.sides:has(.side.on) .side:not(.on){opacity:.45;filter:saturate(.4)}
+.side.on{border-color:var(--y)!important;background:#0a2a8a;box-shadow:0 0 0 3px var(--y),0 0 26px rgba(255,214,10,.55);transform:scale(1.03)}
+.side.on::after{content:'YOU BACK';position:absolute;top:-12px;right:10px;background:var(--y);color:#00113d;font:400 11px/1 Bungee,sans-serif;padding:5px 8px;border-radius:6px;box-shadow:0 0 0 2px #00113d}
 .chip.on{border-color:var(--y);color:var(--y)}
 .go{margin-left:auto;font:400 20px/1 Bungee,sans-serif;padding:0 26px;min-height:54px}
 .chain{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
@@ -376,7 +385,7 @@ function renderSel(){
  $('#stakes').innerHTML='<span class="mono" style="color:var(--mute)">STAKE</span>'+st.map(v=>`<button class="chip${v===S.stake?' on':''}" data-v="${v}">${v}</button>`).join('');
  const mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
  $('#odds').textContent=`PAYS ~${(tot/(mine+S.stake)*.97).toFixed(2)}x`;
- $('#go').disabled=S.pts<S.stake;
+ $('#go').disabled=S.pts<S.stake;$('#go').textContent=`FIGHT · BACK ${S.side==='a'?A:B} · ${fmt(S.stake)}`;
 }
 $('#modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b){audioInit();play('select');S.mode=b.dataset.m;renderSel();resetScene()}};
 $('#bouts').onclick=e=>{const b=e.target.closest('[data-i]');if(b){audioInit();play('select');S.bout=+b.dataset.i;renderSel();resetScene()}};
