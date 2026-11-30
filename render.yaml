@@ -13,3 +13,5 @@ services:
         sync: false
       - key: MARATHON
         sync: false
+      - key: HOUSE_PRIVATE_KEY
+        sync: false

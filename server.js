@@ -162,3 +162,19 @@ if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
     console.log('[marathon] not started:', e.message);
   }
 }
+
+// House seed: back the empty side of one-sided fights and races with a small stake (see keeper/house.js).
+if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON)) {
+  try {
+    require('./keeper/house').startHouse({
+      key: process.env.HOUSE_PRIVATE_KEY,
+      rounds: process.env.ROUNDS,
+      marathon: process.env.MARATHON,
+      rpc: process.env.BASE_RPC || undefined,
+      seedUsd: +process.env.HOUSE_SEED || 0.5,
+      dailyCapUsd: +process.env.HOUSE_DAILY_CAP || 10,
+    });
+  } catch (e) {
+    console.log('[house] not started:', e.message);
+  }
+}
