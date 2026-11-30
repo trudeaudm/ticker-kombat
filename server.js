@@ -146,7 +146,7 @@ async function api(url, res) {
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
     if (url.pathname === '/api/swaps') {
-      const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x[0-9a-f]{40}$/.test(a)).slice(0, 4);
+      const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(a)).slice(0, 4);
       if (!list.length) return json(res, 400, { error: 'pools=0x…,0x…' });
       const after = url.searchParams.get('after') || '';
       return json(res, 200, require('./swaps').swaps(list, /^\d+:\d+$/.test(after) ? after : ''));
@@ -154,7 +154,7 @@ async function api(url, res) {
     if (url.pathname === '/api/pair') {
       // Live price of one specific Base pool (the exact pool a KombatRounds card reads onchain).
       const addr = (url.searchParams.get('addr') || '').toLowerCase();
-      if (!/^0x[0-9a-f]{40}$/.test(addr)) return json(res, 400, { error: 'bad pool address' });
+      if (!/^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(addr)) return json(res, 400, { error: 'bad pool address' });
       return json(res, 200, await cached('pair' + addr, 2000, async () => {
         const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/base/${addr}`, 5000);
         const p = (j.pairs || [j.pair]).filter(Boolean)[0];
