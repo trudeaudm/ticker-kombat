@@ -55,6 +55,11 @@ main{padding-block:16px 40px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;min-width:64px;font:11px/1 'Press Start 2P',monospace}
 .tester{margin-top:12px;padding:10px 12px;border:1px dashed var(--edge);border-radius:10px;font-size:14px;color:var(--mute);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tester b{color:#fff}.tester #tjoin{margin-left:auto}
+#feedtag{font-size:11px!important;margin:0 0 12px!important}
+#herotabs{display:flex;gap:8px}#herotabs .chip{flex:1;min-height:44px;font-size:11px}
+#herotabs .chip.on{background:#0a2a8a;box-shadow:inset 0 -3px 0 var(--y)}
+.card{scrollbar-width:thin;scrollbar-color:var(--y) transparent}
+#hstat{margin:8px 0 0;font-size:14px}#hstat:empty{display:none}
 .chip.on{border-color:var(--y);color:var(--y)}
 .go{margin-left:auto;font:400 20px/1 Bungee,sans-serif;padding:0 26px;min-height:54px}
 .chain{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
@@ -81,7 +86,7 @@ main{padding-block:16px 40px}
 .note{font-size:13px;color:var(--mute);margin-top:8px}
 .ok{color:var(--grn)}.bad{color:var(--red)}
 @media(max-width:900px){.grid{grid-template-columns:1fr 1fr}.grid .panel:first-child{grid-column:1/-1}}
-@media(max-width:600px){.screen{aspect-ratio:4/3}.hud button{min-height:38px;font-size:12px;padding:0 10px}.grid{grid-template-columns:1fr}.stage{border-radius:12px;overflow:visible;background:var(--deep)}.screen{border-radius:10px;overflow:hidden}.ov{position:static;background:none;padding:12px 0 0}.card{max-height:none}.tag{display:none}.go{margin-left:0;width:100%}.bouts{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.screen{aspect-ratio:4/3}.hud button{min-height:38px;font-size:12px;padding:0 10px}.grid{grid-template-columns:1fr}.stage{border-radius:12px;overflow:visible;background:var(--deep)}.screen{border-radius:10px;overflow:hidden}.ov{position:static;background:none;padding:12px 0 0}.card{max-height:none}.tag{display:none}.go{margin-left:0;width:100%}.bouts{grid-template-columns:1fr 1fr}.bout{flex-wrap:wrap;font-size:13px;row-gap:2px}#herotabs .chip{font-size:9px;padding:0 6px}.card h2{margin-bottom:8px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 </style>
 
@@ -122,6 +127,7 @@ main{padding-block:16px 40px}
       </label>
       <div id="rmine" class="mono" style="margin-top:8px"></div>
       <div class="row" style="margin-top:6px"><button class="ghost" id="rclaim" hidden>Claim all</button></div>
+      <p class="note" id="hstat"></p>
             </div>
       </div>
     </div>
@@ -132,12 +138,12 @@ main{padding-block:16px 40px}
     <section class="panel">
       <h3>How a punch lands</h3>
       <ol>
-        <li>Each fighter is a Coinbase tokenized stock on Base, priced by Chainlink.</li>
+        <li>Each fighter is a Coinbase tokenized stock on Base, priced live from its deepest Base DEX pool. Click a ticker mid-fight to see the pool.</li>
         <li>Every tick, whichever stock outperforms the other throws a hit. Bigger moves hit harder, and jumps fire the fighter's special.</li>
         <li>Health tracks the running return gap. A rally heals. Open the KO lead (0.2% live, 1% in replay) and it's over, otherwise the better return wins at the bell.</li>
-        <li>Winners split the pool. In the Main Event that pool is real USDC on Base.</li>
+        <li>Winners split the pool. Flip the hero to <b>Real USDC</b> and that pool is real money, settled onchain.</li>
       </ol>
-      <p class="note">Prices: every tick comes from onchain trades in each stock's deepest Base pool, 24/7. Marathon replays the pool's real 1-minute tape. A stock only fights while its pool has traded $1k+ in the last 5 minutes. Points fights are free. The Main Event is the real-money bout, settled onchain on Base by Chainlink price feeds. If no feed is reachable, ticks are simulated and labelled.</p>
+      <p class="note">Prices: every tick comes from onchain trades in each stock's deepest Base pool, 24/7. A stock only fights while its pool has traded $1k+ in the last 5 minutes. Points fights are free. Real USDC fights run nonstop and settle onchain from each pool's time-weighted price, so one trade can't swing a round. If no pool is reachable, ticks are simulated and labelled.</p>
     </section>
     <section class="panel" id="mainevent">
       <h3>Main event · real USDC</h3>
@@ -643,7 +649,7 @@ const eth=window.ethereum;let acct=null,chain=null;
 const MAIN='0x2105',RPC='https://mainnet.base.org',SCAN='https://basescan.org';
 const short=a=>a.slice(0,6)+'…'+a.slice(-4);
 const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const setW=(m,cls='')=>{$('#wstat').innerHTML=`<span class="${cls}">${m}</span>`};
+const setW=(m,cls='')=>{const h=`<span class="${cls}">${m}</span>`;$('#wstat').innerHTML=h;const hs=$('#hstat');if(hs)hs.innerHTML=h};
 const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
 const BASE_PARAMS={chainId:MAIN,chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:[RPC],blockExplorerUrls:[SCAN]};
 function showW(){if(acct)setW(`${short(acct)} on ${chain===MAIN?'Base':'chain '+parseInt(chain,16)+' (tap Back or Read to switch to Base)'}`,chain===MAIN?'ok':'bad')}
