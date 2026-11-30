@@ -991,17 +991,32 @@ $('#rsides').onclick=e=>{const b=e.target.closest('[data-rside]');if(b){RS.side=
 $('#rstakes').onclick=e=>{const b=e.target.closest('[data-rv]');if(b){RS.v=Number(b.dataset.rv);play('select');renderRounds()}};
 $('#rgo').onclick=()=>{audioInit();backRound(RS.card,RS.side)};
 $('#rwatch').onclick=()=>{audioInit();watchCard(RS.card)};
+/* Bets this browser never recorded (another device, or a confirmation that timed out) come from the
+   server's log index, so every refund and win can still be claimed by hand. */
+let syncAt=0;
+async function syncMine(){
+ if(!acct||Date.now()-syncAt<45000)return;syncAt=Date.now();
+ const who=[...new Set([acct,window.TKWallet&&TKWallet.main].filter(Boolean).map(a=>a.toLowerCase()))];
+ let add=false;
+ for(const a of who){try{const j=await (await fetchT('/api/mybets?addr='+a,6000)).json();
+  for(const b of (j.bets||[]))if(b.kind==='rounds'&&!myR.some(r=>r.id===b.id&&raddrOf(r)===b.c&&r.side===b.side)){
+   const card=b.c===RADDR.toLowerCase()&&RC.cards.find(c=>BigInt(c.i)===(BigInt(b.id)>>64n));
+   myR.push({id:b.id,c:b.c,A:card?card.A:'Fight',B:card?card.B:'#'+(BigInt(b.id)&MASK),side:b.side,amt:b.amt,w:1,at:b.at});add=true}
+ }catch(e){}}
+ if(add){myR.sort((x,y)=>(x.at||0)-(y.at||0));saveR()}
+}
 async function renderMine(){
+ await syncMine();
  if(!myR.length||!RADDR){$('#rmine').innerHTML='';$('#rclaim').hidden=true;return}
  const rows=[];let won=0n,back=0n;
- for(const r of myR.slice(-8).reverse()){
+ for(const r of myR.slice(-12).reverse()){
   let st='…';try{
    const ca=raddrOf(r);
    const res=Number(u(words(await call(ca,'0x71bfabca'+pad(hx(r.id))))[0]));
    const cl=acct?u(words(await call(ca,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0]):0n;
    if(res===3)back+=cl;else if(res)won+=cl;
    st=res===0?'<span style="color:var(--y)">in progress…</span>'
-    :res===3?(cl>0n?'refund '+usd(cl)+(autoPays(ca)?' · on its way to your wallet':''):'refunded')
+    :res===3?(cl>0n?`<span style="color:#00e58f">REFUND ${usd(cl)}${autoPays(ca)?' · on its way to your wallet':' · claim it below'}</span>`:'<span style="color:#00e58f">refunded</span>')
     :(res-1===r.side?(cl>0n?`<span style="color:#00e58f">WON ${usd(cl)} · collect it!</span>`:'<span style="color:#00e58f">won · paid</span>'):'<span style="color:#ff3b5c">lost</span>');
   }catch(e){}
   rows.push(`${esc(r.A)} vs ${esc(r.B)} · ${esc(r.side?r.B:r.A)} $${r.amt.toFixed(2)}${r.w&&r.w!==1?' @'+r.w.toFixed(2)+'x':''} · ${st}`);

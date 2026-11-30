@@ -3,27 +3,27 @@
    A full-screen moment: gold coins rain, the amount counts up, a fanfare plays. Tap or Esc to close. */
 (function () {
   const css = `
-.tkw{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;
- background:radial-gradient(ellipse at center,rgba(40,30,0,.92),rgba(0,0,0,.94));cursor:pointer;overflow:hidden;animation:tkwIn .25s ease-out}
-.tkw .card{position:relative;z-index:2;text-align:center;max-width:520px;width:100%;padding:22px 16px;border-radius:18px;box-sizing:border-box;
- background:rgba(8,6,0,.72);box-shadow:0 0 0 2px rgba(255,214,10,.35),0 0 60px rgba(255,214,10,.25);animation:tkwPop .55s cubic-bezier(.2,1.6,.4,1)}
-.tkw .t{font-family:Bungee,Impact,sans-serif;font-size:clamp(26px,7vw,46px);color:#ffd60a;letter-spacing:1px;
+.tkcw{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;
+ background:radial-gradient(ellipse at center,rgba(40,30,0,.92),rgba(0,0,0,.94));cursor:pointer;overflow:hidden;animation:tkcwIn .25s ease-out}
+.tkcw .card{position:relative;z-index:2;text-align:center;max-width:520px;width:100%;padding:22px 16px;border-radius:18px;box-sizing:border-box;
+ background:rgba(8,6,0,.72);box-shadow:0 0 0 2px rgba(255,214,10,.35),0 0 60px rgba(255,214,10,.25);animation:tkcwPop .55s cubic-bezier(.2,1.6,.4,1)}
+.tkcw .t{font-family:Bungee,Impact,sans-serif;font-size:clamp(26px,7vw,46px);color:#ffd60a;letter-spacing:1px;
  text-shadow:0 0 18px rgba(255,214,10,.65),0 4px 0 #a36b00;line-height:1.05}
-.tkw .amt{font-family:Bungee,Impact,sans-serif;font-size:clamp(54px,17vw,112px);color:#00e58f;margin:10px 0 6px;
+.tkcw .amt{font-family:Bungee,Impact,sans-serif;font-size:clamp(54px,17vw,112px);color:#00e58f;margin:10px 0 6px;
  text-shadow:0 0 28px rgba(0,229,143,.7),0 6px 0 #00663f;font-variant-numeric:tabular-nums}
-.tkw .l{font:600 15px/1.5 Inter,system-ui,sans-serif;color:#f4ecd0;margin:2px 0}
-.tkw .hint{font:400 12px Inter,system-ui,sans-serif;color:#b9ad86;margin-top:18px}
-.tkw .coin{position:absolute;top:-40px;z-index:1;width:26px;height:26px;border-radius:50%;
+.tkcw .l{font:600 15px/1.5 Inter,system-ui,sans-serif;color:#f4ecd0;margin:2px 0}
+.tkcw .hint{font:400 12px Inter,system-ui,sans-serif;color:#b9ad86;margin-top:18px}
+.tkcw .coin{position:absolute;top:-40px;z-index:1;width:26px;height:26px;border-radius:50%;
  background:radial-gradient(circle at 35% 30%,#fff6b0,#ffd60a 45%,#c98a00 100%);box-shadow:inset 0 -3px 0 rgba(0,0,0,.25),0 0 10px rgba(255,214,10,.5);
- animation:tkwFall linear forwards}
-.tkw .coin::after{content:'$';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:800 14px Inter,sans-serif;color:#8a5a00}
-.tkw .ray{position:absolute;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;z-index:0;opacity:.18;
- background:repeating-conic-gradient(#ffd60a 0 8deg,transparent 8deg 24deg);animation:tkwSpin 14s linear infinite}
-@keyframes tkwIn{from{opacity:0}to{opacity:1}}
-@keyframes tkwPop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
-@keyframes tkwFall{to{transform:translateY(115vh) rotate(720deg)}}
-@keyframes tkwSpin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.tkw .coin,.tkw .ray{display:none}.tkw .card{animation:none}}`;
+ animation:tkcwFall linear forwards}
+.tkcw .coin::after{content:'$';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:800 14px Inter,sans-serif;color:#8a5a00}
+.tkcw .ray{position:absolute;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;z-index:0;opacity:.18;
+ background:repeating-conic-gradient(#ffd60a 0 8deg,transparent 8deg 24deg);animation:tkcwSpin 14s linear infinite}
+@keyframes tkcwIn{from{opacity:0}to{opacity:1}}
+@keyframes tkcwPop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes tkcwFall{to{transform:translateY(115vh) rotate(720deg)}}
+@keyframes tkcwSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.tkcw .coin,.tkcw .ray{display:none}.tkcw .card{animation:none}}`;
   let styled = false;
 
   function fanfare() {
@@ -54,11 +54,11 @@
 
   window.celebrateWin = function ({ usd = 0, title = 'WINNINGS COLLECTED', lines = [], quiet = false } = {}) {
     if (!styled) { const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); styled = true; }
-    const old = document.querySelector('.tkw');
+    const old = document.querySelector('.tkcw');
     if (old) old.remove();
     const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const el = document.createElement('div');
-    el.className = 'tkw';
+    el.className = 'tkcw';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', title);
     el.innerHTML = `<div class="ray"></div><div class="card"><div class="t">${esc(title)}</div><div class="amt">+$0.00</div>${lines.map((l) => `<div class="l">${esc(l)}</div>`).join('')}<div class="hint">Sent to your wallet · tap to close</div></div>`;
