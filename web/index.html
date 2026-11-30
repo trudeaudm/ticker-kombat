@@ -247,11 +247,11 @@ async function swapSource(pairA,pairB,opt){
  const usd=await Promise.all([pq(pairA),pq(pairB)]),pools=[pairA.toLowerCase(),pairB.toLowerCase()];
  const sw=async after=>{const r=await fetchT(`/api/swaps?pools=${pools.join(',')}${after?'&after='+after:''}`,6000);if(!r.ok)throw 0;return r.json()};
  const ok=j=>pools.every(a=>j.pools[a]&&!j.pools[a].pending);
- let j;for(let i=0;i<8;i++){j=await sw('');if(ok(j))break;await new Promise(r=>setTimeout(r,700))}
+ let j;for(let i=0;i<14;i++){j=await sw('');if(ok(j))break;await new Promise(r=>setTimeout(r,700))}
  if(!ok(j))throw new Error('swap feed not ready: '+JSON.stringify(j.pools));
  const p0=pools.map(a=>j.pools[a].p||null),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
  const rate=n=>pools.reduce((s,a)=>s+(n.pools[a]?.rate||0),0);
- (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
+ (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
   next(){let take=Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift(),k=pools.indexOf(e.pool);if(k<0||!(e.p>0))continue;if(!p0[k]){p0[k]=e.p;continue}cur[k]=usd[k]*e.p/p0[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
   close(){on=false}};
@@ -264,7 +264,7 @@ async function poolSource(A,B){
  const l=await Promise.all([pq(A),pq(B)]);const cur=[l[0].p,l[1].p];let on=true;
  const poll=async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(A),pq(B)]);if(q[0].p>0&&q[1].p>0){cur[0]=q[0].p;cur[1]=q[1].p}}catch(e){}}};poll();
  const wild=l.some(x=>x.tier==='wild');
- return{mode:'live',label:(wild?'WILDCARD · ':'')+'LIVE BASE POOLS · '+(l[0].dex||'dex').toUpperCase(),ko:await histKO(A,B,1,wild?.004:.002),len:LEN,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
+ return{mode:'live',label:(wild?'WILDCARD · ':'')+'PRICE POLLING · TRADE FEED DOWN',ko:await histKO(A,B,1,wild?.004:.002),len:LEN,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
 }/* marathon: one real minute per 200ms */
 const hist=async t=>{const r=await fetchT('/api/history?sym='+t);if(!r.ok)throw 0;const j=await r.json();if(!j.t?.length)throw 0;return new Map(j.t.map((x,i)=>[x,j.c[i]]))};
 const etTime=t=>new Date(t*1000).toLocaleString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'}).replace(/ [AP]M/,'');

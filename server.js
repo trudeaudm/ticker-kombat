@@ -145,6 +145,7 @@ async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
+    if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/swaps') {
       const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(a)).slice(0, 4);
       if (!list.length) return json(res, 400, { error: 'pools=0x…,0x…' });

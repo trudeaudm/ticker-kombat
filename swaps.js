@@ -8,7 +8,12 @@
 // p is the stock's price in the pool's quote token (relative moves are what matter; null for a v4
 // pool until its first swap), usd is the trade size when the quote is USDC, buy = the trade bought
 // the stock, rate = swaps seen in the last minute.
-const RPC = process.env.BASE_RPC || 'https://mainnet.base.org';
+// mainnet.base.org is shared with the keepers and is rate limited, so the feed rotates across several
+// public Base endpoints (BASE_RPC first when set) and rests any endpoint that errors.
+const RPCS = [...new Set([process.env.BASE_RPC, 'https://base-rpc.publicnode.com', 'https://base.llamarpc.com',
+  'https://base.drpc.org', 'https://1rpc.io/base', 'https://base.meowrpc.com', 'https://mainnet.base.org'].filter(Boolean))];
+const rest = new Map(); // url -> resting until (ms)
+let rpcAt = 0;
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const WETH = '0x4200000000000000000000000000000000000006';
 const POOL_MANAGER = '0x498581ff718922c3f8e6a244956af099b2652b2b'; // Uniswap v4 on Base
@@ -20,15 +25,30 @@ const T_SYNC_AERO = '0xcf2aa50876cdfbb541206f89af0ee78d44a2abf8d328e37fa4917f982
 const T_SWAP_AERO = '0xb3e2773606abfd36b5bd91394b3a54d1398336c65005baf7bf7a05efeffaf75b'; // Aerodrome v2: Swap(address,address,uint256,uint256,uint256,uint256)
 
 let rid = 0;
-async function rpc(method, params) {
-  const r = await fetch(RPC, {
+async function rpc1(url, method, params) {
+  const r = await fetch(url, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method, params }), signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method, params }), signal: AbortSignal.timeout(6000),
   });
-  if (!r.ok) throw new Error('RPC HTTP ' + r.status);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json();
   if (j.error) throw new Error(j.error.message || 'rpc error');
+  if (j.result === undefined) throw new Error('empty result');
   return j.result;
+}
+async function rpc(method, params) {
+  let last;
+  for (let n = 0; n < RPCS.length; n++) {
+    const url = RPCS[(rpcAt + n) % RPCS.length];
+    if ((rest.get(url) || 0) > Date.now()) continue;
+    try { const r = await rpc1(url, method, params); rpcAt = (rpcAt + n) % RPCS.length; health.rpc = url; return r; } catch (e) {
+      // a reverted eth_call is an answer, not an endpoint failure
+      if (method === 'eth_call' && /revert|execution/i.test(String(e.message))) throw e;
+      last = `${new URL(url).host}: ${e.message || e}`;
+      rest.set(url, Date.now() + 30000);
+    }
+  }
+  throw new Error(last || 'all Base RPC endpoints resting');
 }
 const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
 const word = (hex, i) => hex.slice(2 + 64 * i, 2 + 64 * (i + 1));
@@ -38,6 +58,7 @@ const isV4 = (id) => id.length === 66;
 
 const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, events: [], times: [] }
 let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0;
+const health = { rpc: '', okAt: 0, errs: 0, lastErr: '', head: 0, logs: 0 };
 
 async function setup(id, P) {
   // which token is the stock (DexScreener's base token), and what kind of pool is this?
@@ -129,10 +150,12 @@ async function poll() {
     }
     from = to + 1;
     lastErr = '';
+    Object.assign(health, { okAt: Date.now(), head, logs: health.logs + logs.length });
   } catch (e) {
     lastErr = String(e.message || e);
     errs++;
-    if (Date.now() - lastLog > 60000) { lastLog = Date.now(); console.log(`[swaps] RPC error (${errs} so far; set BASE_RPC to a dedicated Base endpoint if this repeats): ${lastErr}`); }
+    Object.assign(health, { errs, lastErr });
+    if (Date.now() - lastLog > 60000) { lastLog = Date.now(); console.log(`[swaps] RPC error (${errs} so far; set BASE_RPC to a dedicated Base endpoint, e.g. a free Alchemy key, if this repeats): ${lastErr}`); }
   } finally {
     busy = false;
   }
@@ -150,7 +173,7 @@ function swaps(list, after) {
     if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [] });
     pools.get(a).seen = now;
   }
-  if (!timer) { timer = setInterval(poll, 1000); poll(); }
+  if (!timer) { timer = setInterval(poll, 2000); poll(); }
   const out = { head, cursor: after || '', pools: {}, events: [], error: lastErr || undefined };
   for (const a of list) {
     const P = pools.get(a);
@@ -163,4 +186,10 @@ function swaps(list, after) {
   return out;
 }
 
-module.exports = { swaps };
+function status() {
+  const now = Date.now();
+  return { ...health, rpc: health.rpc && new URL(health.rpc).host, okAgoS: health.okAt ? Math.round((now - health.okAt) / 1000) : null, endpoints: RPCS.map((u) => ({ host: new URL(u).host, resting: (rest.get(u) || 0) > now })),
+    pools: [...pools].map(([id, P]) => ({ id, sym: P.sym, kind: P.kind, ready: !!P.ready, err: P.err, rate: P.times.filter((t) => now - t < 60000).length })) };
+}
+
+module.exports = { swaps, status };
