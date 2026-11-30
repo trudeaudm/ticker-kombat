@@ -94,4 +94,6 @@ function startLeaderboard() {
   setInterval(scan, 60 * 1000);
 }
 
-module.exports = { startLeaderboard, board };
+function statsMap() { return new Map([...stats].filter(([a]) => !exclude.has(a))); }
+
+module.exports = { startLeaderboard, board, stats: statsMap };

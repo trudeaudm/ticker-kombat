@@ -54,6 +54,7 @@ main{padding-block:16px 40px}
 .side em{font:10px/1.4 'Press Start 2P',monospace;font-style:normal;color:var(--y)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;min-width:64px;font:11px/1 'Press Start 2P',monospace}
+.tester{margin-top:12px;padding:10px 12px;border:1px dashed var(--edge);border-radius:10px;font-size:14px;color:var(--mute);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tester b{color:#fff}.tester #tjoin{margin-left:auto}
 .chip.on{border-color:var(--y);color:var(--y)}
 .go{margin-left:auto;font:400 20px/1 Bungee,sans-serif;padding:0 26px;min-height:54px}
 .chain{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
@@ -108,6 +109,7 @@ main{padding-block:16px 40px}
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
         <div class="row" style="margin-top:12px"><span id="odds" class="mono" style="color:var(--mute)"></span><button class="go" id="go">FIGHT</button></div>
+        <div class="tester" id="tester"><span id="tmsg">🎁 <b>Tester rewards.</b> Join with your wallet and every points fight you play is logged. Early testers will be rewarded later.</span> <button class="chip" id="tjoin">JOIN</button></div>
         </div>
         <div id="heroreal" hidden>
         <p style="margin:0 0 6px">Live onchain fights, 24/7. 5 minutes to back a stock, then the bell. Main card is best of three one-minute rounds with betting in the breaks at live odds; a big round lead is a KO. Winners split the pot. One-sided or level fights refund.</p>
@@ -442,7 +444,7 @@ function curPair(){return S.watch?[S.watch.A,S.watch.B]:BOUTS[S.bout]}
 function start(){
  audioInit();AC&&AC.resume&&AC.resume();
  if(!S.watch){if(S.pts<S.stake)return;
- S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts)}
+ S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart()}
  resetScene();S.phase='intro';G.t0=performance.now();
  const [A,B]=curPair(),srcP=prepFeed(A,B),t0=G.t0;
  $('#sel').hidden=true;$('#hud').hidden=false;
@@ -473,7 +475,7 @@ function result(w,ko){
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
  if(!watching)setTimeout(()=>play(pay>S.stake?'win':pay?'coin':'lose'),150);
- if(watching)pay=0;else S.pts+=pay;store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
+ if(watching)pay=0;else{S.pts+=pay;testerEnd(!w?'draw':w===S.side?'win':'loss',ko)}store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
  const W_=w?G[w]:null,L_=w?G[w==='a'?'b':'a']:null,secs=(G.elapsed/1000).toFixed(1);
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
  const sh=W_?(W_.p/W_.p0*100-100):0;
@@ -679,6 +681,24 @@ const b8=w=>{let t='';for(let i=0;i<16;i+=2){const c=parseInt(w.slice(i,i+2),16)
 const usd=x=>'$'+(Number(x)/1e6).toFixed(2);
 const send=(to,data)=>eth.request({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
 async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
+/* ---------- tester rewards (free points fights logged per wallet) ---------- */
+let TT=store.tt||null,TFID=null;
+const tpost=async(op,b)=>{const r=await fetch('/api/tester/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json().then(j=>({ok:r.ok,status:r.status,...j}))};
+function tshow(j){if(!TT)return;$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.xp||0)} XP · ${j?.fights||0} fight${j?.fights===1?"":"s"} logged. Early testers will be rewarded later.`;$('#tjoin').hidden=true}
+async function tjoin(){
+ if(!acct)await connect();if(!acct)return;
+ try{const n=await (await fetch('/api/tester/nonce')).json();
+  const hex='0x'+[...new TextEncoder().encode(n.message)].map(b=>b.toString(16).padStart(2,'0')).join('');
+  const sig=await eth.request({method:'personal_sign',params:[hex,acct]});
+  const j=await tpost('session',{nonce:n.nonce,sig,addr:acct});
+  if(!j.ok){$('#tmsg').textContent='Could not join: '+(j.error||'try again');return}
+  TT={addr:acct.toLowerCase(),token:j.token};store.tt=TT;save();tshow(j);
+ }catch(e){$('#tmsg').textContent='Signature declined. Points still work without joining.'}
+}
+async function testerStart(){TFID=null;if(!TT)return;try{const j=await tpost('start',{token:TT.token});if(j.status===401){TT=null;delete store.tt;save();$('#tjoin').hidden=false}else TFID=j.fid}catch(e){}}
+async function testerEnd(outcome,ko){if(!TT||!TFID)return;const fid=TFID;TFID=null;try{const j=await tpost('end',{token:TT.token,fid,outcome,ko:!!ko});if(j.xp!=null)tshow(j)}catch(e){}}
+$('#tjoin').onclick=tjoin;
+if(TT)fetch('/api/tester/me?addr='+TT.addr).then(r=>r.json()).then(tshow).catch(()=>{});
 let ME=null;
 async function loadMain(){
  const box=$('#me');
