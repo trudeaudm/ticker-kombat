@@ -146,6 +146,7 @@ async function api(url, res) {
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
+    if (url.pathname === '/api/payouts/status') return json(res, 200, require('./keeper/payouts').status());
     if (url.pathname === '/api/swaps') {
       const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(a)).slice(0, 4);
       if (!list.length) return json(res, 400, { error: 'pools=0x…,0x…' });
@@ -206,6 +207,16 @@ if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
     require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
   } catch (e) {
     console.log('[marathon] not started:', e.message);
+  }
+}
+
+// Auto-payouts: refunds go straight back to players; winnings left unclaimed for 24h are sent to the
+// winner's wallet (see keeper/payouts.js). Players still collect wins themselves first.
+if (process.env.KEEPER_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON) && process.env.PAYOUTS !== 'off') {
+  try {
+    require('./keeper/payouts').startPayouts({ key: process.env.KEEPER_PRIVATE_KEY, rounds: process.env.ROUNDS, marathon: process.env.MARATHON, rpc: process.env.BASE_RPC || undefined });
+  } catch (e) {
+    console.log('[payouts] not started:', e.message);
   }
 }
 

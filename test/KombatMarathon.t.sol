@@ -63,6 +63,11 @@ contract KombatMarathonTest {
         km.back(tr, E, side, amt, 0);
     }
 
+    function _who(address w) internal pure returns (address[] memory a) {
+        a = new address[](1);
+        a[0] = w;
+    }
+
     function _ids(uint256 id) internal pure returns (uint256[] memory a) {
         a = new uint256[](1);
         a[0] = id;
@@ -262,6 +267,43 @@ contract KombatMarathonTest {
         vm.prank(carol);
         km.claim(id);
         _eq(usdc.balanceOf(carol), 100e6, "carol whole");
+    }
+
+    function test_claimForRefundsNowWinningsAfterADay() public {
+        vm.warp(START - 600);
+        uint256 id = km.raceId(track, E);
+        _bet(alice, track, 0, 2e6);
+        _bet(bob, track, 1, 2e6);
+        _start(id);
+        nvdaPool.setTick(1060);
+        _marks(id, START + 420, END - 960);
+        _finishRace(id);
+        _eq(_result(id), 1, "NVDA wins");
+        uint256 win = km.claimable(id, alice);
+        _eq(km.sweepable(id, alice), 0, "winner collects first");
+        vm.warp(block.timestamp + 24 hours);
+        uint256[] memory ids = new uint256[](2);
+        address[] memory whos = new address[](2);
+        ids[0] = id;
+        ids[1] = id;
+        whos[0] = alice;
+        whos[1] = bob;
+        vm.prank(carol);
+        _eq(km.claimForMany(ids, whos), 1, "alice paid, bob lost");
+        _eq(usdc.balanceOf(alice), 98e6 + win, "paid to alice");
+        _eq(usdc.balanceOf(carol), 100e6, "caller gets nothing");
+    }
+
+    function test_claimForSendsRefundAtOnce() public {
+        vm.warp(START - 600);
+        uint256 id = km.raceId(track, E);
+        _bet(alice, track, 0, 1e6);
+        _bet(bob, track, 1, 1e6);
+        vm.warp(END + 300 + 241); // abandoned
+        km.claimForMany(_ids(id), _who(bob));
+        _eq(usdc.balanceOf(bob), 100e6, "bob refunded");
+        _eq(km.resultOf(id), 3, "refund recorded");
+        _eq(km.claimForMany(_ids(id), _who(bob)), 0, "nothing payable");
     }
 
     function test_tieRefunds() public {

@@ -9,6 +9,11 @@ contract MockUSDC {
     uint256 public totalSupply;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
+    mapping(address => bool) public blocked; // like USDC's blacklist: transfers to it revert
+
+    function setBlocked(address who, bool b) external {
+        blocked[who] = b;
+    }
 
     function mint(address to, uint256 amt) external {
         balanceOf[to] += amt;
@@ -21,6 +26,7 @@ contract MockUSDC {
     }
 
     function transfer(address to, uint256 amt) external returns (bool) {
+        require(!blocked[to], "blocked");
         balanceOf[msg.sender] -= amt;
         balanceOf[to] += amt;
         return true;
