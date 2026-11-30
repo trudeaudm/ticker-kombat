@@ -74,11 +74,30 @@ function pool(sym) {
 
 // 1-minute candles of the stock's deepest Base pool (GeckoTerminal, keyless).
 // Minutes without a trade are forward-filled so the series has no holes.
+// GeckoTerminal's free API allows ~30 requests a minute per IP. Queue calls ~2.2s apart, and after
+// a 429 back off (1 min, doubling to 10) while cached history keeps being served.
+let geckoQ = Promise.resolve(), geckoCoolUntil = 0, geckoCool = 60 * 1000;
+function gecko(url) {
+  const run = geckoQ.then(async () => {
+    if (Date.now() < geckoCoolUntil) throw new Error('geckoterminal cooling down');
+    try {
+      const j = await getJSON(url, 8000);
+      geckoCool = 60 * 1000;
+      return j;
+    } catch (e) {
+      if (/HTTP 429/.test(e.message)) { geckoCoolUntil = Date.now() + geckoCool; geckoCool = Math.min(geckoCool * 2, 10 * 60 * 1000); }
+      throw e;
+    }
+  });
+  geckoQ = run.catch(() => {}).then(() => new Promise((r) => setTimeout(r, 2200)));
+  return run;
+}
+
 function poolHistory(sym) {
-  return cached('ph' + sym, 5 * 60 * 1000, async () => {
+  return cached('ph' + sym, 10 * 60 * 1000, async () => {
     const r = (await roster()).find((x) => x.t === sym);
     if (!r || !r.pair || r.tier === 'none') throw new Error('no eligible pool');
-    const j = await getJSON(`https://api.geckoterminal.com/api/v2/networks/base/pools/${r.pair}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&token=${r.addr}`, 8000);
+    const j = await gecko(`https://api.geckoterminal.com/api/v2/networks/base/pools/${r.pair}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&token=${r.addr}`);
     const rows = (((j.data || {}).attributes || {}).ohlcv_list || []).map((x) => [+x[0], +x[4]]).filter((x) => x[1] > 0).sort((a, b) => a[0] - b[0]);
     if (!rows.length) throw new Error('no pool candles');
     const t = [], c = [];
