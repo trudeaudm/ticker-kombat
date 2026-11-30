@@ -55,11 +55,15 @@ main{padding-block:16px 40px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;min-width:64px;font:11px/1 'Press Start 2P',monospace}
 .tester{margin-top:12px;padding:10px 12px;border:1px dashed var(--edge);border-radius:10px;font-size:14px;color:var(--mute);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tester b{color:#fff}.tester #tjoin{margin-left:auto}
-#feedtag{font-size:11px!important;margin:0 0 12px!important}
+#feedtag,#rclock{font-size:11px!important;margin:0 0 12px!important}
+#stockbox>span{flex:1}
 #herotabs{display:flex;gap:8px}#herotabs .chip{flex:1;min-height:44px;font-size:11px}
 #herotabs .chip.on{background:#0a2a8a;box-shadow:inset 0 -3px 0 var(--y)}
 .card{scrollbar-width:thin;scrollbar-color:var(--y) transparent}
 #hstat{margin:8px 0 0;font-size:14px}#hstat:empty{display:none}
+.lg{width:20px;height:20px;border-radius:50%;object-fit:contain;background:#fff;vertical-align:-4px;margin-right:6px;flex:none;display:inline-block}
+.lgb{display:inline-grid;place-items:center;color:#00113d;font:400 11px/1 Bungee,sans-serif}
+.side .lg{width:24px;height:24px;vertical-align:-3px}
 .chip.on{border-color:var(--y);color:var(--y)}
 .go{margin-left:auto;font:400 20px/1 Bungee,sans-serif;padding:0 26px;min-height:54px}
 .chain{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
@@ -117,17 +121,20 @@ main{padding-block:16px 40px}
         <div class="tester" id="tester"><span id="tmsg">🎁 <b>Tester rewards.</b> Join with your wallet and every points fight you play is logged. Early testers will be rewarded later.</span> <button class="chip" id="tjoin">JOIN</button></div>
         </div>
         <div id="heroreal" hidden>
-        <p style="margin:0 0 6px">Live onchain fights, 24/7. 5 minutes to back a stock, then the bell. Main card is best of three one-minute rounds with betting in the breaks at live odds; a big round lead is a KO. Winners split the pot. One-sided or level fights refund.</p>
-      <div class="mono" id="rclock" style="color:var(--y)">Loading rounds from Base…</div>
-      <div class="field" style="margin:8px 0"><input id="ramt" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" aria-label="Stake in USDC"><span class="note" style="align-self:center;margin:0">USDC per bet, $0.10 to $10</span></div>
-      <div id="rcards"></div>
-      <label id="stockbox" style="display:flex;gap:10px;align-items:center;margin:10px 0;padding:10px 12px;border:2px solid var(--y);border-radius:12px;background:rgba(255,214,10,.08);cursor:pointer">
+        <p>Real fights on Base, 24/7. Pick a live fight, back a stock with USDC before the bell. Winners split the pot. Main card is best of three with betting in the breaks.</p>
+        <p class="mono" style="color:var(--y)" id="rclock">LOADING FIGHTS FROM BASE…</p>
+        <div class="bouts" id="rbouts"></div>
+        <div class="sides" id="rsides"></div>
+        <div class="row" id="rstakes"></div>
+        <input id="ramt" type="hidden" value="1">
+        <div class="row" style="margin-top:12px"><span id="rodds" class="mono" style="color:var(--mute)"></span><button class="ghost" id="rwatch" style="margin-left:auto">WATCH ▶</button><button class="go" id="rgo" style="margin-left:0">BACK</button></div>
+        <p class="note" id="hstat"></p>
+      <label id="stockbox" class="tester" style="cursor:pointer">
         <input type="checkbox" id="stockmode" style="width:22px;height:22px;accent-color:var(--y)">
-        <span><b style="font:400 14px/1.2 Bungee,sans-serif;color:var(--y)">STOCK REWARDS</b><br><span class="note" style="margin:0" id="stocknote">Take your winnings as the stock that won, swapped onchain through its Base pool. Off = plain USDC.</span></span>
+        <span>📈 <b>Stock rewards.</b> <span id="stocknote">Take your winnings as the stock that won, swapped onchain through its Base pool. Off = plain USDC.</span></span>
       </label>
       <div id="rmine" class="mono" style="margin-top:8px"></div>
-      <div class="row" style="margin-top:6px"><button class="ghost" id="rclaim" hidden>Claim all</button></div>
-      <p class="note" id="hstat"></p>
+      <div class="row" style="margin-top:6px"><button class="go" id="rclaim" hidden style="margin-left:0">CLAIM ALL</button></div>
             </div>
       </div>
     </div>
@@ -181,9 +188,22 @@ const F={
 const CARD=[['NVDA','TSLA'],['AAPL','AMZN'],['META','GOOGL'],['MSTR','AMZN']];let BOUTS=[...CARD];
 const POOL={};/* ticker -> {tier, liq, dex} from /api/roster */
 const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
+/* stock logos: the token's own icon (Coinbase / DexScreener) first, then a public logo by ticker, then a colored initial */
+const logoUrls=t=>[F[t]?.logo,`https://financialmodelingprep.com/image-stock/${encodeURIComponent(t)}.png`].filter(Boolean);
+const LOGO_IMG={};
+const LOGO_K={};
+const badge=t=>`<span class="lg lgb" style="background:${F[t]?.c||'#ffd60a'}">${esc(t[0])}</span>`;
+function logo(t){const u=logoUrls(t),k=LOGO_K[t]||0;if(k<0||k>=u.length)return badge(t);
+ return `<img class="lg" alt="" src="${esc(u[k])}" data-t="${esc(t)}" data-k="${k}" onerror="__lgNext(this)">`}
+window.__lgNext=el=>{const t=el.dataset.t,k=+el.dataset.k+1,u=logoUrls(t);
+ if(k<u.length){LOGO_K[t]=k;el.dataset.k=k;el.src=u[k]}else{LOGO_K[t]=-1;el.outerHTML=badge(t)}};
+function logoImg(t){let L=LOGO_IMG[t];if(L)return L.ok?L.img:null;
+ L=LOGO_IMG[t]={k:0,ok:false,img:new Image()};const u=logoUrls(t);L.img.crossOrigin='anonymous';
+ L.img.onload=()=>{L.ok=true};L.img.onerror=()=>{if(++L.k<u.length)L.img.src=u[L.k]};L.img.src=u[0];return null}
 function addFighter(x){
  if(!F[x.t]){const h=hue(x.t);F[x.t]={n:x.name||x.t,nick:(x.name||x.t).replace(/,? (Inc|Corp|Corporation|Holdings|Ltd|plc|Co)\.?$/i,'').slice(0,18),c:`hsl(${h} 85% 58%)`,d:`hsl(${h} 70% 26%)`,p:x.p||100,mv:x.t+' BREAKOUT',acc:['pins','bolt','leaf','pane','loop','dots','smile','horn'][h%8],addr:x.addr}}
  else if(x.p)F[x.t].p=x.p;
+ if(x.logo&&!F[x.t].logo){F[x.t].logo=x.logo;delete LOGO_IMG[x.t];delete LOGO_K[x.t]}
  POOL[x.t]={tier:x.tier,liq:x.liq,dex:x.dex,pair:x.pair};
 }
 async function loadRoster(){
@@ -312,9 +332,9 @@ function renderSel(){
  $('#go').disabled=false;if(S.bout>=BOUTS.length)S.bout=0;
  const [A,B]=curPair();
  $('#modes').innerHTML=[].map(([k,l])=>`<button class="chip${S.mode===k?' on':''}" data-m="${k}" style="font-size:10px">${l.toUpperCase()}</button>`).join('');
- $('#bouts').innerHTML=BOUTS.map((b,i)=>{const w=b.some(t=>POOL[t]?.tier==='wild');return `<button class="bout${i===S.bout?' on':''}" data-i="${i}"${w?' style="border-color:#ff3b5c"':''}>${esc(b[0])} <i>vs</i> ${esc(b[1])}${w?' <i style="color:#ff3b5c">WILDCARD</i>':''}</button>`}).join('');
+ $('#bouts').innerHTML=BOUTS.map((b,i)=>{const w=b.some(t=>POOL[t]?.tier==='wild');return `<button class="bout${i===S.bout?' on':''}" data-i="${i}"${w?' style="border-color:#ff3b5c"':''}>${logo(b[0])}${esc(b[0])} <i>vs</i> ${logo(b[1])}${esc(b[1])}${w?' <i style="color:#ff3b5c">WILDCARD</i>':''}</button>`}).join('');
  const pl=pools();
- $('#sides').innerHTML=[['a',A,pl.a],['b',B,pl.b]].map(([k,t,p])=>`<button class="side${S.side===k?' on':''}" data-s="${k}" style="border-left:10px solid ${F[t].c}"><b>${t}</b><small>${F[t].nick}</small><em>POOL ${fmt(p)}</em></button>`).join('');
+ $('#sides').innerHTML=[['a',A,pl.a],['b',B,pl.b]].map(([k,t,p])=>`<button class="side${S.side===k?' on':''}" data-s="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${t}</b><small>${F[t].nick}</small><em>POOL ${fmt(p)}</em></button>`).join('');
  const st=[25,100,250,500].filter(v=>v<=Math.max(25,S.pts));
  if(!st.includes(S.stake))S.stake=st[st.length-1];
  $('#stakes').innerHTML='<span class="mono" style="color:var(--mute)">STAKE</span>'+st.map(v=>`<button class="chip${v===S.stake?' on':''}" data-v="${v}">${v}</button>`).join('');
@@ -554,6 +574,7 @@ function drawFighter(f,t){
  cx.fillStyle=tg;rr(-48,-200+y0,96,124,24);cx.fill();
  cx.fillStyle='#00113d';rr(-36,-170+y0,72,34,8);cx.fill();
  cx.fillStyle=c;cx.font='15px Bungee';cx.textAlign='center';cx.fillText(f.t,0,-147+y0);
+ {const im=logoImg(f.t);if(im){cx.save();cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.fillStyle='#fff';cx.fill();cx.clip();cx.drawImage(im,-16,-122+y0,32,32);cx.restore();cx.lineWidth=3;cx.strokeStyle='#00113d';cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.stroke()}}
  // head
  const hy=-250+y0;
  cx.fillStyle=c;rr(-36,hy,72,62,f.f.acc==='leaf'?31:16);cx.fill();
@@ -787,17 +808,34 @@ function cardLine(c,s){
  const r=s.round;if(t>=rs(r)&&t<rs(r)+75)return `<span style="color:#ff3b5c">ROUND ${r+1} LIVE</span>${c.bo===3?' · '+lead:''} · ${mmss(rs(r)+60-t)}`;
  return 'Scoring the round…';
 }
+const RS={card:null,side:0,v:1};
+const setHTML=(el,h)=>{if(el.__h!==h){el.__h=h;el.innerHTML=h}};
+function chipState(c,s){const t=nowS(),bell=s.fbell||s.bell;
+ if(s.open)return s.round?`<i style="color:var(--y)">BREAK ${mmss(bell+120*s.round-t)}</i>`:`<i>${mmss(s.bell-t)}</i>`;
+ return '<i style="color:#ff3b5c">● LIVE</i>'}
 function renderRounds(){
  if(!RC.cards.length)return;
- $('#rclock').textContent='';
- $('#rcards').innerHTML=RC.cards.map(c=>{const s=RC.st[c.i];if(!s)return '';
-  const closing=s.open&&((s.round===0?s.bell:(s.fbell+120*s.round))-nowS())<=5,dis=!s.open||closing;
-  const wl=(w)=>c.bo===3&&s.round>0?` <small>${w.toFixed(2)}x</small>`:'';
-  return `<div style="border-top:1px solid var(--edge);padding:8px 0">
-   <div class="mono" style="color:#fff">${esc(c.A)} <i style="color:var(--mute)">vs</i> ${esc(c.B)} <small style="color:${c.bo===3?'var(--y)':'#ff3b5c'}">${c.bo===3?'BEST OF 3':'WILDCARD · 1 ROUND'}</small></div>
-   <div class="mono" style="color:var(--mute);margin:2px 0 6px">${cardLine(c,s)} · pot ${usd(s.amtA)} / ${usd(s.amtB)}</div>
-   <div class="row" style="gap:8px"><button data-rc="${c.i}" data-rs="0" ${dis||!s.wA?'disabled':''}>Back ${esc(c.A)}${wl(s.wA)}</button><button data-rc="${c.i}" data-rs="1" ${dis||!s.wB?'disabled':''}>Back ${esc(c.B)}${wl(s.wB)}</button><button class="chip" data-watch="${c.i}" title="Animate this pair's live prices in the arena">WATCH ▶</button></div></div>`}).join('');
+ const cards=RC.cards.filter(c=>RC.st[c.i]);if(!cards.length)return;
+ if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;
+ const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
+ setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
+ $('#rclock').innerHTML=`${c.bo===3?'BEST OF 3':'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
+ [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
+ const late=c.bo===3&&s.round>0;
+ setHTML($('#rsides'),[[0,c.A,s.amtA,s.wA],[1,c.B,s.amtB,s.wB]].map(([k,t,amt,w])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}${late?` · ${w.toFixed(2)}x`:''}</em></button>`).join(''));
+ const opts=[0.1,1,5,10];
+ setHTML($('#rstakes'),'<span class="mono" style="color:var(--mute)">USDC</span>'+opts.map(v=>`<button class="chip${v===RS.v?' on':''}" data-rv="${v}">${v<1?Math.round(v*100)+'¢':'$'+v}</button>`).join(''));
+ $('#ramt').value=RS.v;
+ const closing=s.open&&((s.round===0?s.bell:(s.fbell+120*s.round))-nowS())<=5,dis=!s.open||closing;
+ const w=RS.side?s.wB:s.wA,mine=Number(RS.side?s.amtB:s.amtA)/1e6,other=Number(RS.side?s.amtA:s.amtB)/1e6;
+ $('#rodds').textContent=dis?'':other>0?`PAYS ~${(((mine+other+RS.v)*.97*(RS.v*(w||1))/(mine+RS.v*(w||1)))/RS.v).toFixed(2)}x`:'PAYS ~1.94x IF MATCHED';
+ const g=$('#rgo');g.disabled=dis||!w;g.textContent=dis?(s.open?'CLOSING…':'WAGERS CLOSED'):`BACK ${c[RS.side?'B':'A']} · $${RS.v<1?RS.v.toFixed(2):RS.v}`;
 }
+$('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(b){RS.card=Number(b.dataset.rb);play('select');renderRounds()}};
+$('#rsides').onclick=e=>{const b=e.target.closest('[data-rside]');if(b){RS.side=Number(b.dataset.rside);play('select');renderRounds()}};
+$('#rstakes').onclick=e=>{const b=e.target.closest('[data-rv]');if(b){RS.v=Number(b.dataset.rv);play('select');renderRounds()}};
+$('#rgo').onclick=()=>{audioInit();backRound(RS.card,RS.side)};
+$('#rwatch').onclick=()=>{audioInit();watchCard(RS.card)};
 async function renderMine(){
  if(!myR.length||!RADDR){$('#rmine').innerHTML='';$('#rclaim').hidden=true;return}
  const rows=[];let any=false;
@@ -888,8 +926,6 @@ async function claimRounds(){
   setW(m,'ok');if(got.length){play('ko');}renderMine();
  }catch(e){setW('Claim declined or failed.','bad')}
 }
-$('#rcards').onclick=e=>{const w=e.target.closest('button[data-watch]');if(w){watchCard(Number(w.dataset.watch));return}
- const b=e.target.closest('button[data-rc]');if(b)backRound(Number(b.dataset.rc),Number(b.dataset.rs))};
 /* Watch a real fight: the arena follows the card's own onchain pools and the real round clock. */
 function nextRound(c,s){
  const t=nowS(),bell=s.fbell||s.bell;if(s.winsA*2>c.bo||s.winsB*2>c.bo)return null;
@@ -904,7 +940,7 @@ async function cardSource(W){
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const cur=await Promise.all([pq(W.poolA),pq(W.poolB)]);let on=true;
  (async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(W.poolA),pq(W.poolB)]);cur[0]=q[0];cur[1]=q[1]}catch(e){}}})();
- return{mode:'live',label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · ONCHAIN POOLS`,ko:W.ko,len:60000,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
+ return{mode:'live',label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · LIVE`,ko:W.ko,len:60000,first:[...cur],next:()=>[...cur],close:()=>{on=false}};
 }
 function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
 $('#rclaim').onclick=claimRounds;
