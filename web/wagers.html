@@ -175,13 +175,17 @@ async function load(fresh=false){
  render();
 }
 
+/* a live countdown to the first bell (rounds) or the start (marathon), ticking every second like the fight cards */
+const mmss=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const bellTxt=b=>{if(!b)return 'BELL SOON';const d=b-Date.now()/1000;return d>0?'BELL '+mmss(d):'● LIVE'};
+setInterval(()=>{for(const e of document.querySelectorAll('[data-bell]'))e.textContent=bellTxt(+e.dataset.bell)},1000);
 const KIND={rounds:w=>w.bo===3?'BEST OF 3':'WILDCARD',marathon:()=>'MARATHON',arena:()=>'MAIN EVENT'};
 const OUT={
  won:w=>`<span class="res ok">WON ${signed(w.net)}</span>`,
  lost:w=>`<span class="res bad">LOST ${money(w.staked)}</span>`,
  refund:w=>`<span class="res" style="color:#8ea4ff">REFUND ${money(w.staked)}</span>`,
  live:()=>`<span class="res" style="color:var(--y)">● LIVE</span>`,
- open:()=>`<span class="res" style="color:var(--y)">BELL SOON</span>`,
+ open:w=>{const b=w.kind==='rounds'?w.bell:w.start;return `<span class="res" style="color:var(--y)" data-bell="${+b||0}">${bellTxt(+b||0)}</span>`},
  unknown:()=>`<span class="res" style="color:var(--mute)">…</span>`,
 };
 const canClaim=w=>acct&&w.who===acct&&w.claimable>0;
