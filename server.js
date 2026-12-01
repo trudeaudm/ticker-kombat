@@ -33,12 +33,41 @@ function cached(key, ttlMs, fn) {
   return pending;
 }
 
+// Stocks on the live fight cards, read from the contract itself: ticker -> token address (the non-USDC side of
+// each card's pool). Keeps a card stock on the site even when Coinbase's list drops it (as happened to AAPL).
+function cardStocks() {
+  return cached('cardStocks', 10 * 60 * 1000, async () => {
+    if (!process.env.ROUNDS) return [];
+    const { ethers } = require('ethers');
+    const prov = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true });
+    const c = new ethers.Contract(process.env.ROUNDS, ['function cardCount() view returns (uint256)', 'function getCard(uint256) view returns (address,address,bytes8,bytes8,bool,uint8,uint64)'], prov);
+    const tok = (a) => new ethers.Contract(a, ['function token0() view returns (address)', 'function token1() view returns (address)'], prov);
+    const b8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
+    const out = [];
+    const n = Number(await c.cardCount());
+    for (let i = 0; i < n; i++) {
+      const k = await c.getCard(i);
+      for (const [pool, tick] of [[k[0], k[2]], [k[1], k[3]]]) {
+        const [t0, t1] = await Promise.all([tok(pool).token0(), tok(pool).token1()]);
+        const stock = STABLES.includes(t0.toLowerCase()) ? t1 : t0;
+        out.push({ symbol: b8(tick), contract_address: stock, name: b8(tick) });
+      }
+    }
+    return out;
+  });
+}
+
 // Coinbase tokenized stocks on Base, each with its deepest DEX pool (via DexScreener), tiered by liquidity.
+// Card stocks missing from Coinbase's list are added from the contract (cardStocks).
 function roster() {
   return cached('roster', 60 * 1000, async () => {
     const list = await getJSON('https://api.coinbase.com/v1/tokenized-stocks');
     const toks = (Array.isArray(list) ? list : Object.values(list).find(Array.isArray) || [])
       .filter((t) => t && t.contract_address && t.symbol);
+    try {
+      const have = new Set(toks.map((t) => t.symbol.replace(/c$/, '')));
+      for (const t of await cardStocks()) if (t.symbol && !have.has(t.symbol)) { toks.push(t); have.add(t.symbol); }
+    } catch (e) { console.log('[roster] card stocks unavailable:', e.shortMessage || e.message); }
     const out = [];
     for (let i = 0; i < toks.length; i += 30) {
       const chunk = toks.slice(i, i + 30);
