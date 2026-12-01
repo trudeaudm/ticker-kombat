@@ -237,7 +237,12 @@ async function loadRoster(){
   const wb=[];for(let i=0;i+1<wild.length&&wb.length<4;i+=2)wb.push([wild[i],wild[i+1]]);
   if(wild.length%2&&main.length&&wb.length<4)wb.push([wild[wild.length-1],main[0]]);
   const ok=x=>POOL[x]&&POOL[x].tier!=='none';
-  const cur=BOUTS[S.bout]+'';BOUTS=[...CARD.filter(([a,b])=>ok(a)&&ok(b)),...wb];const i=BOUTS.findIndex(b=>b+''===cur);S.bout=i<0?0:i;if(S.phase==='sel')renderSel();
+  /* main bouts: the real-USDC card pairs first, then the classic pairings, then any other main-tier stocks
+     paired up by liquidity, so every tradeable stock gets a points fight (not just the one classic pair that's live) */
+  const seen=new Set(),mb=[],add=([a,b])=>{if(!a||!b||a===b||!ok(a)||!ok(b))return;const k=[a,b].sort()+'';if(seen.has(k))return;seen.add(k);mb.push([a,b])};
+  (typeof RC!=='undefined'&&RC.cards||[]).forEach(c=>add([c.A,c.B]));CARD.forEach(add);
+  const used=new Set(mb.flat()),rest=main.filter(t=>!used.has(t));for(let i=0;i+1<rest.length;i+=2)add([rest[i],rest[i+1]]);
+  const cur=BOUTS[S.bout]+'';BOUTS=[...mb,...wb.filter(([a,b])=>!seen.has([a,b].sort()+''))];const i=BOUTS.findIndex(b=>b+''===cur);S.bout=i<0?0:i;if(S.phase==='sel')renderSel();
  }catch(e){}
 }
 const TICK=420,LEN=60000;
@@ -1189,7 +1194,7 @@ const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}
 async function loadCards(){
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
  for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),ko:Number(u(w[6]))/1e12,poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
- RC.cards=out;
+ RC.cards=out;loadRoster(); /* points mode offers the same pairs */
 }
 async function loadStatus(){
  await Promise.all(RC.cards.map(async c=>{try{const w=words(await call(RADDR,'0x42d21ef7'+pad(hx(c.i))));const f=words(await call(RADDR,'0x46d8090e'+w[0]));
