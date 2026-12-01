@@ -234,7 +234,7 @@ function card(w){
   <div class="top"><div class="vs"><span class="dot" style="background:${col(w.A)}"></span>${esc(w.A||'?')} <i>VS</i> <span class="dot" style="background:${col(w.B)}"></span>${esc(w.B||'?')}</div>
    <span class="tag${wild?' wild':''}">${KIND[w.kind]?KIND[w.kind](w):esc(w.kind)}</span>${w.liveContract?'':'<span class="tag old" title="A contract from before the latest upgrade">OLDER CONTRACT</span>'}
    <span class="when">${esc(when(w.t))}</span></div>
-  <div class="mid">${OUT[w.outcome]?OUT[w.outcome](w):''}<span>${pickLine(w)}</span>${score(w)}${win?`<span>${esc(win)} won${w.ko?' <span class="ko">BY KO</span>':''}</span>`:''}</div>
+  <div class="mid">${OUT[w.outcome]?OUT[w.outcome](w):''}<span>${pickLine(w)}</span>${score(w)}${win?`<span>${esc(win)} won${w.ko?' <span class="ko">BY KO</span>':w.kind==='rounds'&&w.bo===3&&w.winsA===w.winsB?' on total margin':''}</span>`:''}</div>
   ${rounds(w)}
   ${w.error?`<span class="note bad">Couldn't read this fight from Base just now.</span>`:''}
   <div class="acts">${links(w)}${payLine(w)}</div>
@@ -295,7 +295,7 @@ function drawLog(box,r){
  const cnt=(who,m)=>T.filter(t=>t.by===who&&t.move===m).length;
  const big=T.reduce((b,t)=>Math.abs(t.damage||0)>Math.abs((b&&b.damage)||0)?t:b,null);
  const rows=side.map(s=>`<tr><td><span class="dot" style="background:${col(s)}"></span> ${esc(s)}</td><td>${cnt(s,'jab')}</td><td>${cnt(s,'punch')}</td><td>${cnt(s,'special')}</td></tr>`).join('');
- const ev=(r.chain||[]).filter(e=>e.event==='RoundDone'||e.event==='Settled').map(e=>`<a href="${SCAN}/tx/${esc(e.tx)}" target="_blank" rel="noopener">${e.event==='Settled'?'Settled':'Round '+(+e.args.round+1)}</a>`).join(' · ');
+ const ev=(r.chain||[]).filter(e=>e.event==='RoundDone'||e.event==='Settled').map(e=>`<a href="${SCAN}/tx/${esc(e.tx)}" target="_blank" rel="noopener">${e.event==='Settled'?'Settled':'Round '+(+e.args.round) /* RoundDone carries the round count after scoring, so it is already 1-based */}</a>`).join(' · ');
  box.innerHTML=`<div class="log"><h4>Fight log</h4>
   <div>${T.length} swaps on Base moved this fight${big?`. Biggest hit: <b>${esc(big.by)}</b> ${pct(Math.abs(big.damage))} in round ${big.round}`:''}.</div>
   ${T.length>1?'<canvas aria-label="Return gap through the fight"></canvas><div class="note" style="font-size:12px;color:var(--mute)">The return gap trade by trade. Above the line, '+esc(r.A)+' was ahead in the round; below it, '+esc(r.B)+'.</div>':''}
