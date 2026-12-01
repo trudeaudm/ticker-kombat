@@ -363,9 +363,9 @@ $('#list').onclick=e=>{
 
 /* ---------- start: show the last wallet's wagers at once; reconnect silently where the wallet allows ---------- */
 showWallet();load();
-(async()=>{if(VIEW||!window.ethereum)return;try{const a=await window.ethereum.request({method:'eth_accounts'});if(a&&a[0]){eth=window.ethereum;acct=a[0].toLowerCase();
+(async()=>{if(VIEW||!window.TKWallet)return;const r=await TKWallet.restore();if(!r||acct)return;eth=r.provider;acct=r.accounts[0].toLowerCase();
  try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
- if(eth.on)eth.on('accountsChanged',onAccts);try{localStorage.setItem('tk.addr',acct)}catch(e){}showWallet();load()}}catch(e){}})();
+ if(eth.on)eth.on('accountsChanged',onAccts);try{localStorage.setItem('tk.addr',acct)}catch(e){}showWallet();load()})();
 setInterval(()=>{if(!document.hidden)load()},20000);
 </script>
 </body>

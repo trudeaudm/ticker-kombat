@@ -166,6 +166,11 @@ async function connect(){
  catch(e){acct=null;$('#wbtn').textContent='Connect wallet';setW('Wallet connection was declined.','bad');return false}
 }
 $('#wbtn').onclick=connect;
+/* stay connected across pages and reloads: ask the wallet picked last time for its accounts, no popup */
+(async()=>{if(!window.TKWallet)return;const r=await TKWallet.restore();if(!r||acct)return;
+ eth=r.provider;acct=r.accounts[0];$('#wbtn').textContent=acct.slice(0,6)+'…'+acct.slice(-4);
+ if(eth.on){eth.on('accountsChanged',onAccts);eth.on('chainChanged',onChain)}
+ try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}refresh()})();
 
 /* ---------- odds model (mirrors KombatMarathon._odds so the demo and the estimates match) ---------- */
 const PHI=[500000,539828,579260,617911,655422,691462,725747,758036,788145,815940,841345,864334,884930,903200,919243,933193,945201,955435];

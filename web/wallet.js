@@ -43,8 +43,32 @@
   caps:()=>T.kind==='base'&&cfg.paymaster?{paymasterService:{url:location.origin+'/api/paymaster'}}:undefined,
   /* After eth_requestAccounts: with Quick bets the list is [site sub account, main Base Account]. */
   setAccounts(a){T.main=T.kind==='base'&&a&&a[1]?a[1]:null},
-  pick, warm};
+  pick, warm, restore, remember};
  window.TKWallet=T;
+
+ /* Stay connected across pages and reloads: remember which wallet the player picked, and on each page load ask it
+    for its accounts without a popup (eth_accounts). Pages call restore() at start and treat a result like pick()
+    followed by a successful eth_requestAccounts. disconnect: remember(null). */
+ function remember(w){try{if(w)localStorage.setItem('tk.w',w);else localStorage.removeItem('tk.w')}catch(e){}}
+ async function restore(){
+  let w=null;try{w=localStorage.getItem('tk.w')}catch(e){}
+  if(!w&&window.ethereum)w='injected:'; // a wallet's in-app browser (Base app, Coinbase Wallet, MetaMask) injects one
+  if(!w)return null;
+  try{
+   let p=null,kind='injected',name='Wallet';
+   if(w==='base'){p=await baseProvider();kind='base';name='Base Account'}
+   else{
+    const id=w.slice(9);dispatchEvent(new Event('eip6963:requestProvider'));await new Promise(r=>setTimeout(r,150));
+    const d=[...found.values()].find(x=>id&&(x.info.rdns===id||x.info.name===id));
+    p=d?d.provider:window.ethereum;if(d)name=d.info.name||name;
+   }
+   if(!p)return null;
+   const a=await Promise.race([p.request({method:'eth_accounts'}),new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),6000))]);
+   if(!a||!a[0])return null;
+   Object.assign(T,{kind,name,provider:p,main:null});T.setAccounts(a);
+   return {provider:p,accounts:a};
+  }catch(e){return null}
+ }
 
  let css=false;
  function style(){if(css)return;css=true;const s=document.createElement('style');s.textContent=`
@@ -80,8 +104,8 @@
     if(e.target===bg)return close(null);
     const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k;
     if(k==='x')return close(null);
-    if(k==='base'){b.disabled=true;try{const p=await baseProvider();Object.assign(T,{kind:'base',name:'Base Account',provider:p,main:null});try{localStorage.setItem('tk.base','1')}catch(e){}close(T)}catch(err){b.disabled=false;b.querySelector('small').textContent='Base Account could not load. Check your connection and try again.'}return}
-    const d=list[+k];if(!d)return;Object.assign(T,{kind:'injected',name:d.info.name||'Wallet',provider:d.provider,main:null});close(T);
+    if(k==='base'){b.disabled=true;try{const p=await baseProvider();Object.assign(T,{kind:'base',name:'Base Account',provider:p,main:null});try{localStorage.setItem('tk.base','1')}catch(e){}remember('base');close(T)}catch(err){b.disabled=false;b.querySelector('small').textContent='Base Account could not load. Check your connection and try again.'}return}
+    const d=list[+k];if(!d)return;Object.assign(T,{kind:'injected',name:d.info.name||'Wallet',provider:d.provider,main:null});remember('injected:'+(d.info.rdns||d.info.name||''));close(T);
    };
    document.body.appendChild(bg);bg.querySelector('[data-k="base"]').focus();
   });

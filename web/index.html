@@ -1510,6 +1510,11 @@ $('#rclaim').onclick=claimRounds;
  setInterval(renderMine,15000);
 })();
 $('#wbtn').onclick=connect;
+/* stay connected across pages and reloads: ask the wallet picked last time for its accounts, no popup */
+(async()=>{if(!window.TKWallet)return;const r=await TKWallet.restore();if(!r||acct)return;
+ eth=r.provider;acct=r.accounts[0];$('#wbtn').textContent=short(acct);
+ if(eth.on){eth.on('chainChanged',onChain);eth.on('accountsChanged',onAccts)}
+ await refreshChain();loadMain()})();
 const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'🔊';if(OUT)OUT.gain.value=m?0:.9;if(m&&window.speechSynthesis)speechSynthesis.cancel()};
 setMute(MUTE);$('#mute').onclick=()=>{audioInit();setMute(!MUTE);if(!MUTE)play('select')};
 $('#mainread').onclick=readStocks;
