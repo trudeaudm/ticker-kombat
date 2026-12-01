@@ -742,7 +742,7 @@ function endWatched(w,ko){
  const id=W_.id,ask=async()=>{if(G.t0!==t0||S.watch!==W_)return;
   try{if(RADDR){const f=words(await call(RADDR,'0x46d8090e'+id.toString(16).padStart(64,'0'))),n=Number(u(f[4])),res=Number(u(f[8]));
    if(res===1||res===2||(res===3&&n>W_.r)){const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
-    return done(ow,kk,ow?`${G[ow].t} WINS THE FIGHT${kk?' BY KO':''}`:'NO CONTEST',true)}
+    const lvl=!kk&&u(f[6])===u(f[7]);return done(ow,kk,ow?`${G[ow].t} WINS ${kk?'BY KO':lvl?'ON TOTAL MARGIN':'THE FIGHT'}`:'NO CONTEST',true)}
    if(res===3)return done(null,false,'NO CONTEST',true);
    if(n>W_.r){const rw=rwin(sgn(u(f[11])),sgn(u(f[12]))),ow=rw==='A'?'a':rw==='B'?'b':null;
     return done(ow,false,ow?`${G[ow].t} WINS ROUND ${W_.r+1}`:`ROUND ${W_.r+1} DRAWN`,false)}}}catch(e){}
@@ -1431,7 +1431,8 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
     {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))))}
     if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN FIGHT · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS, SO EVERY STAKE GOES BACK`:'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK');big='NO CONTEST'}
-    else if(res===1||res===2){const wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}`:'';m=`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}`:''}`;big=`${wn} WINS${ko?' BY KO':sc}`}
+    else if(res===1||res===2){const wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}`:'',tb=c.bo===3&&!ko&&wa===wb;
+     m=tb?`ONCHAIN RESULT · LEVEL ${wa}–${wb} ON ROUNDS, SO THE TIE-BREAK DECIDED IT: ${wn} HAD THE BIGGER TOTAL PRICE LEAD ACROSS ALL ROUNDS`:`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}`:''}`;big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`}
     const mine=myR.filter(r=>BigInt(r.id)===fid&&raddrOf(r)===RADDR.toLowerCase());
     if(mine.length&&acct){const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(fid))+pad(acct)))[0]);
      you=res===3?`YOUR STAKE COMES BACK${cl>0n?' · '+usd(cl):''}`:cl>0n?`YOU WON ${usd(cl)} · COLLECT IT ON THE FIGHT CARDS`:mine.some(r=>r.side===res-1)?'YOU WON · PAID':'YOUR SIDE LOST THIS ONE'}}catch(e){}
