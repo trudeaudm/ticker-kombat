@@ -22,6 +22,10 @@ const RETIRED = {
 // Contracts without claimForMany: refunds and wins there are only paid when the player claims.
 const MANUAL_ONLY = ['0x06ffab216e0245d12665a8b7a32c706057c92a41', '0x237dbd608d1647311e869244cbeb5d7f90cce53e', ARENA_DEFAULT];
 
+// Marathon is built but not public yet: its nav link and "Watch the race" stay hidden until this is true
+// (or MARATHON_VISIBLE=1 on Render). Wallets that already hold Marathon bets still see them on My wagers.
+const MARATHON_VISIBLE = process.env.MARATHON_VISIBLE ? process.env.MARATHON_VISIBLE === '1' : false;
+
 const lc = (a) => String(a || '').trim().toLowerCase();
 const ok = (a) => /^0x[0-9a-f]{40}$/.test(lc(a));
 const uniq = (xs) => [...new Set(xs.filter(ok).map(lc))];
@@ -35,6 +39,7 @@ function contracts() {
     marathon: { live: marathon, all: uniq([marathon, MARATHON_DEFAULT, ...RETIRED.marathon]) },
     arena: { live: arena, all: uniq([arena, ARENA_DEFAULT]) },
     manualOnly: uniq(MANUAL_ONLY),
+    marathonVisible: MARATHON_VISIBLE,
   };
 }
 

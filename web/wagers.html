@@ -83,7 +83,7 @@ a{color:var(--y)}
 <body>
 <header><div class="wrap">
   <a class="logo" href="/">TICKER <b>KOMBAT</b></a>
-  <nav><a href="/">Fights</a><a href="/marathon.html">Marathon</a><a href="/wagers.html" class="on" aria-current="page">My wagers</a></nav>
+  <nav><a href="/">Fights</a><a href="/marathon.html" id="navmar" hidden>Marathon</a><a href="/wagers.html" class="on" aria-current="page">My wagers</a></nav>
   <button class="ghost" id="wbtn">Connect wallet</button>
 </div></header>
 
@@ -154,6 +154,10 @@ function showWallet(){
   :'Every USDC bet your wallet placed, read straight from Base: fights still running, how each one went round by round, and what you won, lost or got back.';
 }
 
+/* Marathon stays hidden until the server's marathonVisible flag (contracts.js) is on. */
+let MARATHON_ON=false;
+fetch('/api/contracts').then(r=>r.json()).then(c=>{MARATHON_ON=!!c.marathonVisible;$('#navmar').hidden=!MARATHON_ON;if(DATA)render()}).catch(()=>{});
+
 /* ---------- data ---------- */
 let DATA=null,FILTER='all',SHOW=20,busy=false;
 async function load(fresh=false){
@@ -217,7 +221,7 @@ function links(w){
  if(canClaim(w))out.push(`<button data-claim="${esc(w.contract+':'+w.id)}">${w.outcome==='won'?'🏆 Collect '+money(w.claimable):'Claim refund '+money(w.claimable)}</button>`);
  if((w.outcome==='live'||w.outcome==='open')&&w.liveContract){
   if(w.kind==='rounds')out.push(`<a class="btn" href="/?watch=${w.card}">Watch ▶</a>`);
-  if(w.kind==='marathon')out.push(`<a class="btn" href="/marathon.html">Watch the race ▶</a>`);
+  if(w.kind==='marathon'&&MARATHON_ON)out.push(`<a class="btn" href="/marathon.html">Watch the race ▶</a>`);
  }
  if(w.record)out.push(`<button class="line" data-log="${esc(w.record)}" aria-expanded="false">Fight log</button>`);
  if(w.tx)out.push(`<a class="btn line" href="${SCAN}/tx/${esc(w.tx)}" target="_blank" rel="noopener">Bet on Basescan ↗</a>`);
