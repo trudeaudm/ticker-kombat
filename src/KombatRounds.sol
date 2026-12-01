@@ -50,7 +50,7 @@ contract KombatRounds {
     uint256 public constant SWEEP_DELAY = 24 hours; // winnings unclaimed this long may be sent by claimForMany
     uint256 public constant WINDOW = 300; // pre-fight wager window
     uint256 public constant BREAK = 60; // between rounds
-    uint256 public constant GRACE = 15;
+    uint256 public constant GRACE = 180; // a keeper outage (e.g. a server redeploy) shorter than this never voids a fight
     uint256 public constant W1 = 10_000; // weight 1.0x in bps
     uint256 constant ONE = 1e12; // scores are returns in units of 1e-12
 

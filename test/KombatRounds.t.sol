@@ -251,16 +251,25 @@ contract KombatRoundsTest {
     function test_lateKeeperRefunds() public {
         uint256 id = _bet(alice, single, 0, 1e6);
         _bet(bob, single, 1, 1e6);
-        vm.warp(kr.roundStart(id, 0) + 16);
+        vm.warp(kr.roundStart(id, 0) + kr.GRACE() + 1);
         _cp(id);
         (,,, uint8 res,) = _f(id);
         _eq(res, 3, "void");
     }
 
+    function test_keeperTwoMinutesLateStillScores() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 1e6);
+        vm.warp(kr.roundStart(id, 0) + 120); // server was redeploying
+        _cp(id);
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 0, "still live after a late first snapshot");
+    }
+
     function test_abandonedFightRefundsAndCardMovesOn() public {
         uint256 id = _bet(alice, bo3, 0, 1e6);
         _bet(bob, bo3, 1, 1e6);
-        vm.warp(T + 300 + 240 + 106);
+        vm.warp(T + 300 + 240 + 60 + 3 * kr.GRACE() + 1);
         _eq(kr.resultOf(id), 3, "abandoned");
         (uint256 cur, uint256 bell) = kr.current(bo3);
         _eq(cur, 1, "next fight");
@@ -309,7 +318,7 @@ contract KombatRoundsTest {
     function test_claimForAbandonedFight() public {
         uint256 id = _bet(alice, bo3, 0, 1e6);
         _bet(bob, bo3, 1, 1e6);
-        vm.warp(T + 300 + 240 + 106);
+        vm.warp(T + 300 + 240 + 60 + 3 * kr.GRACE() + 1);
         (uint256[] memory ids, address[] memory whos) = _two(id, alice, bob);
         _eq(kr.claimForMany(ids, whos), 2, "both refunded");
         _eq(usdc.balanceOf(alice), 100e6, "alice");
