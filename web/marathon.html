@@ -107,7 +107,7 @@ a{color:var(--y)}
 <script>
 const $=s=>document.querySelector(s);
 const Q=new URLSearchParams(location.search);
-const MARATHON_ADDR='0x237dbd608d1647311e869244cbeb5d7f90cce53e';/* set after deploying KombatMarathon (or ?marathon=0x… for testing) */
+const MARATHON_ADDR='0xa6f810a42b577e76ffb2f0e9542c2223b18232b7';/* set after deploying KombatMarathon (or ?marathon=0x… for testing) */
 const ADDR=(Q.get('marathon')||MARATHON_ADDR).trim();
 /* Races saved before auto-payouts carry no contract address; they live on the first KombatMarathon. */
 const MARATHON_V1='0x237dbd608d1647311e869244cbeb5d7f90cce53e';
