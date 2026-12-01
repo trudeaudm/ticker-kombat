@@ -974,12 +974,15 @@ function drawHUD(t){
   const hg=cx.createLinearGradient(0,22,0,48);hg.addColorStop(0,'#fff36b');hg.addColorStop(1,'#ffb800');cx.fillStyle=f.hp<30?'#ff3b5c':hg;
   cx.fillRect(al>0?x:x+bw-hw,22,hw,26);
   cx.fillStyle='#00113d';cx.font='12px "Press Start 2P"';cx.textAlign=al>0?'left':'right';
-  const tq=S.watch&&S.phase==='fight'&&G.src&&G.src.ticks?G.src.ticks(S.watch.start):null;
-  const r=tq?(1.0001**(f===G.a?tq.a:tq.b)-1)*100:(f.p/f.p0-1)*100;
+  /* a watched round shows the contract's numbers: once it is scored, the onchain result; until then the same
+     start-to-end tick math on the same pools, frozen at the round's end (not the price move since the page loaded) */
+  const oc=S.watch&&G.onc&&G.onc.r===S.watch.r?G.onc:null;
+  const tq=!oc&&S.watch&&S.phase!=='intro'&&G.src&&G.src.ticks?G.src.ticks(S.watch.start):null;
+  const r=oc?(f===G.a?oc.a:oc.b)*100:tq?(1.0001**(f===G.a?tq.a:tq.b)-1)*100:(f.p/f.p0-1)*100;
   cx.fillStyle='#fff';cx.font='20px Bungee';cx.fillText(f.t,al>0?x:x+bw,80);
   if(POOL[f.t]?.pair){const tw=cx.measureText(f.t).width;cx.font='9px "Press Start 2P"';cx.fillStyle=HOVER===f?'#ffd60a':'#7f8fd6';cx.fillText('↗',al>0?x+tw+3:x+bw-tw-3,66);HIT.push({f,x0:al>0?x:x+bw-tw-14,x1:al>0?x+tw+14:x+bw})}
   cx.font='10px "Press Start 2P"';cx.fillStyle=r>=0?'#00e58f':'#ff3b5c';
-  cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(tq?3:2)}%`,al>0?x:x+bw,98);
+  cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(tq||oc?3:2)}%${oc?' ✓':''}`,al>0?x:x+bw,98);
   if(tq&&f===G.a){const d=Math.round((tq.a-tq.b)*100)/100;cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillStyle=d?'#ffd60a':'#c9d3ff';
    cx.fillText(d?`ONCHAIN SCORE SO FAR · ${d>0?G.a.t:G.b.t} BY ${Math.abs(d).toFixed(2)} TICKS`:'ONCHAIN SCORE SO FAR · LEVEL (UNDER 1 TICK)',VW/2,154);cx.textAlign=al>0?'left':'right'}
   {cx.font='20px Bungee';const tw=cx.measureText(f.t).width+18;cx.font='10px "Press Start 2P"';let nk=f.f.nick.toUpperCase();const room=bw-tw-4;
