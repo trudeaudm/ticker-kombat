@@ -21,7 +21,7 @@ services:
         sync: false
       - key: PAYMASTER_URL # Base mainnet paymaster endpoint (CDP); turns on free gas + Quick bets for Base Account
         sync: false
-      - key: FIGHTERS # optional: the stocks that may fight, e.g. META,GOOGL,NVDA or NVDA:0xpool to pin a pool; unset = all that qualify
+      - key: FIGHTERS # optional: the stocks that may fight, by token address (or ticker), e.g. 0xtoken,0xtoken:0xpool to pin a pool; unset = all that qualify
         sync: false
       - key: PAIRS # optional: the only pairs the keeper may rotate onto USDC cards, e.g. META/GOOGL,NVDA/SNDK
         sync: false
