@@ -17,6 +17,23 @@ const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; ke
 // needs trades at both ends of its minute to move), and a main card needs MAIN_TX1H as well as MAIN_LIQ.
 const MIN_TX1H = +process.env.MIN_TX1H || 120; // about two a minute
 const MAIN_TX1H = +process.env.MAIN_TX1H || 300; // about five a minute: main cards should look busy
+// David's picks. FIGHTERS limits the roster (points fights, the arena and USDC card rotation) to these stocks, each
+// optionally pinned to one pool: "META,GOOGL,NVDA:0xpool,...". Unset = every Coinbase stock that qualifies. Stocks on
+// a live card always stay. The activity minimums still apply. PAIRS (optional, "META/GOOGL,NVDA/SNDK") limits which
+// pairs the keeper may rotate onto USDC cards. Both are read from Render's environment, so editing them only restarts
+// the service: no contract change.
+const FIGHTERS = (() => {
+  const m = new Map();
+  for (const x of String(process.env.FIGHTERS || '').split(',')) {
+    const [t, pool] = x.trim().split(':').map((y) => (y || '').trim());
+    if (/^[A-Za-z.]{1,8}$/.test(t)) m.set(t.toUpperCase(), /^0x[0-9a-fA-F]{40}$/.test(pool || '') ? pool.toLowerCase() : null);
+  }
+  return m.size ? m : null;
+})();
+const PAIRS = (() => {
+  const L = String(process.env.PAIRS || '').split(',').map((x) => x.trim().toUpperCase().split('/')).filter((x) => x.length === 2 && x[0] && x[1]);
+  return L.length ? new Set(L.map((x) => [...x].sort().join('/'))) : null;
+})();
 const UA = 'ticker-kombat/1.0';
 const cache = new Map();
 
@@ -134,15 +151,19 @@ function roster() {
         };
         // scoreable pools: the stock against USDC, or against a bridge token that has a deep USDC pool
         const cands = (pairs || []).filter((p) => { const q = quoteOf(p); return q && isCL(p) && (q === USDC || (bridges[q] && bridges[q].pair)); });
-        const want = cardPool[sym];
-        const best = (want && cands.find((p) => String(p.pairAddress).toLowerCase() === want)) ||
-          cands.sort((x, y) => (+((y.volume || {}).h1) || 0) - (+((x.volume || {}).h1) || 0) || tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0]; // most dollar volume in the last hour
+        const pin = FIGHTERS && FIGHTERS.get(sym); // a pool David chose for this stock
+        const picked = !FIGHTERS || FIGHTERS.has(sym) || !!cardPool[sym];
+        const want = cardPool[sym] || pin;
+        const found = want && cands.find((p) => String(p.pairAddress).toLowerCase() === want);
+        if (pin && !found && !cardPool[sym]) console.log(`[roster] ${sym}: picked pool ${pin} is not a v3/Slipstream pool quoted in USDC, WETH or cbBTC; ${sym} sits out`);
+        const best = found || (pin && !cardPool[sym] ? null : // a picked pool that can't be scored: no silent swap to another pool
+          cands.sort((x, y) => (+((y.volume || {}).h1) || 0) - (+((x.volume || {}).h1) || 0) || tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0]); // most dollar volume in the last hour
         const quote = best ? quoteOf(best) : null;
-        const bridge = !best ? null : want && String(best.pairAddress).toLowerCase() === want ? cardBridge[sym] : quote === USDC ? null : bridges[quote].pair;
+        const onCard = !!cardPool[sym] && !!best && String(best.pairAddress).toLowerCase() === cardPool[sym];
+        const bridge = !best ? null : onCard ? cardBridge[sym] : quote === USDC ? null : bridges[quote].pair;
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
         const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
         const tx5 = best ? tx(best, 'm5') : 0, tx1h = best ? tx(best, 'h1') : 0;
-        const onCard = !!want && !!best && String(best.pairAddress).toLowerCase() === want;
         out.push({
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
           logo: t.logo_url || t.image_url || t.icon_url || t.logo || t.image || (best && best.info && best.info.imageUrl) || null,
@@ -151,7 +172,8 @@ function roster() {
           bridge, // the quote token's USDC pool when the stock's pool isn't stock/USDC (dollars = price in quote x quote's dollar price)
           p: best ? stockUsd(best, a) : t.nav_price ? +t.nav_price : null,
           // a card stock is always fightable on its card pool; others need some trading in the last hour
-          tier: !best ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+          picked, // in David's FIGHTERS list (always true when the list is unset)
+          tier: !best || !picked ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
       }
     }
@@ -314,7 +336,8 @@ async function api(url, res) {
         return { addr, p: stockUsd(p, which), sym: which === base ? p.baseToken && p.baseToken.symbol : p.quoteToken && p.quoteToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
       }));
     }
-    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H, stocks: await roster() });
+    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
+      fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any', stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));
@@ -366,7 +389,7 @@ if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
 // Card rotation: at most 4 live USDC cards; a card with no wagers for a window rotates out for the best unused pair.
 if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !== 'off') {
   try {
-    require('./keeper/rotate').startRotation({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, roster, rpc: process.env.BASE_RPC || undefined,
+    require('./keeper/rotate').startRotation({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, roster, rpc: process.env.BASE_RPC || undefined, pairs: PAIRS,
       idleWindows: +process.env.ROTATE_IDLE_WINDOWS || 1 });
   } catch (e) {
     console.log('[rotate] not started:', e.message);
