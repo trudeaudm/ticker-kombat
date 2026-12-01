@@ -684,7 +684,8 @@ function result(w,ko){
  const pl=pools(),mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
  let pay=0,msg;
  const watching=!!S.watch;
- if(watching){msg=`ROUND ${S.watch.r+1} OVER · THE ARENA'S CALL. THE CONTRACT SCORES IT FROM EACH POOL'S TIME-WEIGHTED PRICE`}
+ const last=watching&&S.watch.r>=S.watch.bo-1;
+ if(watching){msg=last?`FINAL ROUND OVER · THE ARENA HAD ${w?G[w].t+' AHEAD':'IT LEVEL'}. THE CONTRACT DECIDES THE FIGHT FROM EACH POOL'S TIME-WEIGHTED PRICE`:`ROUND ${S.watch.r+1} OVER · THE ARENA'S CALL. THE CONTRACT SCORES IT FROM EACH POOL'S TIME-WEIGHTED PRICE`}
  else if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
@@ -694,7 +695,7 @@ function result(w,ko){
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
  const sh=W_?(W_.p/W_.p0*100-100):0;
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
-  <div class="big">${watching?(W_?`${W_.t} ${ko?'KO':'AHEAD'}`:'LEVEL'):W_?(ko?(G.mar?'LAPPED':'K.O.'):(G.mar?'CLOSING BELL':'DECISION')):'DRAW'}</div>
+  <div class="big">${watching?(last?'SCORING…':W_?`${W_.t} ${ko?'KO?':'AHEAD'}`:'LEVEL'):W_?(G.mar?(ko?'LAPPED':'CLOSING BELL'):`${W_.t} WINS${ko?' BY KO':''}`):'DRAW'}</div>
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
@@ -702,8 +703,9 @@ function result(w,ko){
   <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
   <p class="note" id="cmsg"></p>`;
  $('#resv').hidden=false;
- const wn=watching&&S.watch.bo===3&&S.watch.r<2?S.watch.card:null;if(wn!=null){$('#again').textContent='WATCH NEXT ROUND';breakPanel(wn,S.watch.id)}
- $('#again').onclick=async()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene();
+ const wn=watching&&!last?S.watch.card:null;if(wn!=null)$('#again').textContent='WATCH NEXT ROUND';
+ if(watching){if(last)$('#again').textContent='BACK TO FIGHT CARDS';breakPanel(S.watch.card,S.watch.id)}
+ $('#again').onclick=async()=>{if(last){leaveWatch();return}$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene();
   if(wn!=null){await loadStatus().catch(()=>{});renderRounds();watchCard(wn)}};
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(share);$('#cmsg').textContent='Copied. Go post it.'}catch(e){$('#cmsg').textContent=share}};
  renderLB();
@@ -741,6 +743,22 @@ function drawBG(t){
  for(const x of [70,VW-70]){cx.fillStyle='#ffd60a';rr(x-7,250,14,165,4);cx.fill()}
  for(let i=0;i<3;i++){cx.strokeStyle=['#ff3b5c','#fff','#00e58f'][i];cx.lineWidth=4;cx.beginPath();cx.moveTo(70,272+i*40);cx.quadraticCurveTo(VW/2,280+i*40+Math.sin(t/300)*G.crowd*4,VW-70,272+i*40);cx.stroke()}
 }
+/* ---------- spring-loaded robot physics (cosmetic): a real hit kicks the springs, they wobble back ----------
+   bx: body knockback (px)   hd: head snap-back (px)   wr: torso wobble (rad)   lu: attacker's lunge (px)
+   Each is a damped spring, x'' = -k x - c x', so impacts overshoot and settle like a toy on a coil. */
+const SPR={bx:[.0009,.035],hd:[.0016,.03],wr:[.0011,.028],lu:[.0022,.05]};
+function stepSprings(f,dt){const S_=f.spr||(f.spr={bx:0,vbx:0,hd:0,vhd:0,wr:0,vwr:0,lu:0,vlu:0,ph:0,pp:0});
+ const dir=G.mar?(f.face||1):f.dir;
+ if(f.hit>S_.ph+.2){const k=f.hit*(f.ko?1.6:1);S_.vbx-=dir*.55*k;S_.vhd-=dir*1.1*k;S_.vwr-=dir*.005*k;if(!G.mar)G.shake=Math.max(G.shake||0,6*k)}
+ if(f.punch>S_.pp+.4&&!(f.ia&&f.ia.k==='feint'))S_.vlu+=dir*.45*f.punch;
+ S_.ph=f.hit;S_.pp=f.punch;
+ const n=Math.max(1,Math.ceil(dt/8)),h=dt/n;
+ for(let i=0;i<n;i++)for(const k of ['bx','hd','wr','lu']){const [kk,c]=SPR[k],v='v'+k;S_[v]+=(-kk*S_[k]-c*S_[v]*(1/8))*h;S_[k]+=S_[v]*h}
+ S_.bx=Math.max(-60,Math.min(60,S_.bx));S_.hd=Math.max(-40,Math.min(40,S_.hd));S_.wr=Math.max(-.45,Math.min(.45,S_.wr))}
+/* punch reach: the fist shoots out on a spring and snaps back with a little overshoot */
+function springReach(p){if(p<=0)return 0;const u=1-p;
+ if(u<.18)return Math.sqrt(u/.18);
+ const v=u-.18;return Math.exp(-v*5.5)*Math.cos(v*13)}
 function drawFighter(f,t){
  const M=G.mar,dir=M?f.face:f.dir,base=M?f.rx:VW/2-dir*118+f.x,gy=M?f.ry:440;
  const p=f.punch,hh=f.hit,run=M&&!f.ko?Math.sin(t/75+(f===G.a?0:1.7)):0,bob=M?Math.abs(run)*7:Math.sin(t/180+(dir>0?0:2))*4;
@@ -750,7 +768,9 @@ function drawFighter(f,t){
  const CP={dx:CP0.dx+IP.dx,dy:CP0.dy+IP.dy,rot:CP0.rot+IP.rot,arm:CP0.arm};
  if(CP.arm)f.punch=Math.max(f.punch,CP.arm*.9);
  const fake=IP.arm*.9; // taunts and feints: shadow punches at half reach, so they never look like they land
- cx.save();cx.globalAlpha=SP.a;cx.translate(base-dir*hh*26+shuffle+SP.dx+CP.dx,gy-(M?f.jy:0)+SP.dy+CP.dy);if(SP.rot||CP.rot){cx.translate(0,-130);cx.rotate(SP.rot+CP.rot);cx.translate(0,130)}if(SP.flip)cx.scale(-1,1);if(M){cx.scale(f.sc,f.sc);if(f.st)cx.rotate(.45*f.st)}
+ const Z=(!M&&f.spr)||{bx:0,hd:0,wr:0,lu:0},sq=Math.min(.08,Math.abs(Z.vbx||0)*.06); // squash on a hard knock
+ cx.save();cx.globalAlpha=SP.a;cx.translate(base-dir*hh*10+Z.bx+Z.lu+shuffle+SP.dx+CP.dx,gy-(M?f.jy:0)+SP.dy+CP.dy);if(SP.rot||CP.rot){cx.translate(0,-130);cx.rotate(SP.rot+CP.rot);cx.translate(0,130)}
+ if(!M&&(Z.wr||sq)){cx.rotate(Z.wr);cx.scale(1+sq,1-sq)}if(SP.flip)cx.scale(-1,1);if(M){cx.scale(f.sc,f.sc);if(f.st)cx.rotate(.45*f.st)}
  if(f.ko){cx.rotate(-dir*Math.min(1.45,f.ko*1.45));cx.translate(-dir*f.ko*30,0)}
  if(!M){cx.fillStyle='#00000040';cx.beginPath();cx.ellipse(0,2,64,12,0,0,7);cx.fill()}
  const c=f.f.c,d=f.f.d,y0=-bob,l1=Math.max(0,run)*22,l2=Math.max(0,-run)*22;
@@ -768,14 +788,16 @@ function drawFighter(f,t){
  cx.fillStyle=c;cx.font='15px Bungee';cx.textAlign='center';cx.fillText(f.t,0,-147+y0);
  {const im=logoImg(f.t);if(im){cx.save();cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.fillStyle='#fff';cx.fill();cx.clip();cx.drawImage(im,-16,-122+y0,32,32);cx.restore();cx.lineWidth=3;cx.strokeStyle='#00113d';cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.stroke()}}
  // head
- const hy=-250+y0;
+ const hy=-250+y0,hdx=M?0:Z.hd;
+ cx.save();if(hdx){cx.translate(hdx,Math.abs(hdx)*.25);cx.translate(0,hy+60);cx.rotate(hdx*.012);cx.translate(0,-(hy+60))
+  cx.strokeStyle='#8a94b8';cx.lineWidth=5;cx.beginPath();for(let i=0;i<5;i++){const yy=hy+58+i*3;cx.moveTo(-10-hdx*(1-i/5)*.3,yy);cx.lineTo(10-hdx*(1-i/5)*.3,yy)}cx.stroke()}
  cx.fillStyle=c;rr(-36,hy,72,62,f.f.acc==='leaf'?31:16);cx.fill();
  cx.fillStyle='#00113d';rr(-30,hy+18,60,20,8);cx.fill();
  if(hh>.3||f.ko){cx.strokeStyle='#ff3b5c';cx.lineWidth=4;for(const ex of [-14,12]){cx.beginPath();cx.moveTo(dir*ex-5,hy+22);cx.lineTo(dir*ex+5,hy+34);cx.moveTo(dir*ex+5,hy+22);cx.lineTo(dir*ex-5,hy+34);cx.stroke()}}
  else{cx.fillStyle='#fff';rr(dir*4,hy+22,12,12,3);cx.fill();rr(dir*20-6,hy+22,12,12,3);cx.fill()}
- acc(f,hy,c,d);
- // front arm (punch)
- const reach=Math.max(p>0?Math.sin(p*Math.PI)*105:0,fake>0?Math.sin(fake*Math.PI)*52:0);
+ acc(f,hy,c,d);cx.restore();
+ // front arm (punch): spring-loaded, shoots out and snaps back past rest
+ const pr=p>0?springReach(p)*105:0,fk=fake>0?Math.sin(fake*Math.PI)*52:0,reach=fk>0?Math.max(pr,fk):Math.max(pr,-14);
  const fist=[dir*(50+reach),-185+y0+(f.combo%3===2?-30*p:0)];
  cx.strokeStyle=c;cx.lineWidth=22;cx.beginPath();cx.moveTo(dir*24,-182+y0);cx.lineTo(fist[0]-dir*10,fist[1]);cx.stroke();
  cx.fillStyle='#ffd60a';cx.beginPath();cx.arc(fist[0],fist[1],21,0,7);cx.fill();
@@ -834,7 +856,7 @@ function frame(now){
  if(G.mar){stepM(dt);if(S.phase==='fight'){G.stepT=(G.stepT||0)+dt;if(G.stepT>170){G.stepT=0;G.stepK=!G.stepK;play('step',G.stepK)}}}
  crowdBed();
  if(S.phase==='sel'){G.a.punch=G.b.punch=0}
- for(const f of [G.a,G.b]){f.punch=Math.max(0,f.punch-dt/260);f.hit=Math.max(0,f.hit-dt/300);if(f.ghost>f.hp)f.ghost=Math.max(f.hp,f.ghost-dt*.03);if(f.ko)f.ko=Math.min(1,f.ko+dt/700)}
+ for(const f of [G.a,G.b]){stepSprings(f,dt);f.punch=Math.max(0,f.punch-dt/260);f.hit=Math.max(0,f.hit-dt/300);if(f.ghost>f.hp)f.ghost=Math.max(f.hp,f.ghost-dt*.03);if(f.ko)f.ko=Math.min(1,f.ko+dt/700)}
  G.crowd=Math.max(0,G.crowd-dt/2500);stepIdle(dt);
  if(G.sp){const S_=G.sp,was=S_.t/S_.dur;S_.t+=dt;const u=S_.t/S_.dur;
   if(!S_.hit&&u>=SP_HIT[S_.k]){S_.hit=true;S_.ring=0;S_.def.hit=1;G.shake=22;burst(VW/2-S_.def.dir*118+S_.def.x,280,S_.atk.f.c,46);play('heavy')}
@@ -1017,20 +1039,50 @@ async function loadCards(){
 async function loadStatus(){
  await Promise.all(RC.cards.map(async c=>{try{const w=words(await call(RADDR,'0x42d21ef7'+pad(hx(c.i))));const f=words(await call(RADDR,'0x46d8090e'+w[0]));
   RC.st[c.i]={id:u(w[0]),bell:Number(u(w[1])),open:u(w[2])===1n,wA:Number(u(w[3]))/1e4,wB:Number(u(w[4]))/1e4,amtA:u(f[0]),amtB:u(f[1]),round:Number(u(f[4])),stage:Number(u(f[5])),winsA:Number(u(f[6])),winsB:Number(u(f[7])),fbell:Number(u(f[10])),lastA:sgn(u(f[11])),lastB:sgn(u(f[12]))}}catch(x){}}));
- RC.at=nowS();
+ RC.at=nowS();for(const c of RC.cards)if(RC.st[c.i])noteRounds(c,RC.st[c.i]);
 }
-function cardLine(c,s){
- const t=nowS(),bell=s.fbell||s.bell,rs=r=>bell+120*r,lead=s.winsA===s.winsB?`${s.winsA}-${s.winsB}`:(s.winsA>s.winsB?`${c.A} leads ${s.winsA}-${s.winsB}`:`${c.B} leads ${s.winsB}-${s.winsA}`);
- if(s.open&&s.round===0)return `Wagers close in ${mmss(s.bell-t)}`;
- if(s.open)return `BREAK · ${lead} · wagers close in ${mmss(rs(s.round)-t)}`;
- const r=s.round;if(t>=rs(r)&&t<rs(r)+75)return `<span style="color:#ff3b5c">ROUND ${r+1} LIVE</span>${c.bo===3?' · '+lead:''} · ${mmss(rs(r)+60-t)}`;
- return 'Scoring the round…';
+/* Who won each round so far, per fight id: 'A' | 'B' | 'D' (drawn) | '?' (not seen yet). Built from the onchain
+   status as rounds are scored; rounds scored before this page opened come from the server's fight record. */
+const RH={};
+const rwin=(a,b)=>a>b?'A':b>a?'B':'D';
+function noteRounds(c,s,f){const k=s.id.toString();let h=RH[k];const n=s.round;
+ if(!h){h=RH[k]=[];if(n>0&&s.winsA===n)h.push(...Array(n).fill('A'));else if(n>0&&s.winsB===n)h.push(...Array(n).fill('B'))}
+ while(h.length<n-1)h.push('?');
+ if(h.length<n)h.push(rwin(s.lastA,s.lastB));
+ if(h.includes('?')&&!h.fetching){h.fetching=1;const idx=s.id&MASK;
+  fetchT(`/api/fights/${c.i}-${idx}.json`,6000).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.states)return;let pa=0,pb=0,pr=0;
+   for(const x of j.states){if(x.round===pr+1){h[pr]=x.winsA>pa?'A':x.winsB>pb?'B':'D'}if(x.round>pr){pr=x.round;pa=x.winsA;pb=x.winsB}}}).catch(()=>{})}
+ return h}
+function roundsLine(c,id,upto){const h=RH[id.toString()]||[];if(c.bo!==3&&!h.length)return '';
+ const out=[];for(let r=0;r<Math.max(h.length,upto||0)&&r<c.bo;r++){const w=h[r];
+  out.push(`R${r+1} `+(w==='A'?esc(c.A)+' ✓':w==='B'?esc(c.B)+' ✓':w==='D'?'DRAWN':w==='?'?'?':'…'))}
+ return out.join(' · ')}
+/* Where a fight is, by the clock (the contract scores each round on its own minute and takes bets only
+   before the bell and in the one-minute breaks): pre | live (round r scoring now) | break (before round r) | end */
+function phaseOf(c,s){const t=nowS(),bell=s.fbell||s.bell;
+ if(t<bell)return{k:'pre',left:bell-t};
+ const dt=t-bell,r=Math.floor(dt/120),x=dt%120;
+ if(r>=c.bo||s.winsA*2>c.bo||s.winsB*2>c.bo)return{k:'end'};
+ if(x<60)return{k:'live',r,left:60-x};
+ if(r+1>=c.bo)return{k:'end'};
+ return{k:'break',r:r+1,left:120-x};
+}
+const leadOf=(c,s)=>s.winsA===s.winsB?`LEVEL ${s.winsA}-${s.winsB}`:(s.winsA>s.winsB?`${c.A} leads ${s.winsA}-${s.winsB}`:`${c.B} leads ${s.winsB}-${s.winsA}`);
+const inFight=(c,s)=>{const k=phaseOf(c,s).k;return(k==='live'||k==='break')&&s.amtA>0n&&s.amtB>0n};
+function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
+ if(P.k==='pre')return `Wagers close in ${mmss(P.left)}`;
+ const RL=c.bo===3&&s.round?'<br><span style="color:var(--mute)">'+roundsLine(c,s.id)+'</span>':'';
+ if(P.k==='live')return `<span style="color:#ff3b5c">● ROUND ${P.r+1} LIVE</span>${lead} · break in ${mmss(P.left)} · tap WATCH${RL}`;
+ if(P.k==='break')return `<span style="color:var(--y)">BREAK</span>${s.round<P.r?` · scoring round ${P.r}…`:lead} · round ${P.r+1} in ${mmss(P.left)} · wagers open${RL}`;
+ return 'Scoring the last round…';
 }
 const RS={card:null,side:0,v:1};
 const setHTML=(el,h)=>{if(el.__h!==h){el.__h=h;el.innerHTML=h}};
-function chipState(c,s){const t=nowS(),bell=s.fbell||s.bell;
- if(s.open)return s.round?`<i style="color:var(--y)">BREAK ${mmss(bell+120*s.round-t)}</i>`:`<i>${mmss(s.bell-t)}</i>`;
- return '<i style="color:#ff3b5c">● LIVE</i>'}
+function chipState(c,s){const P=phaseOf(c,s),sc=c.bo===3&&P.k!=='pre'?` ${s.winsA}-${s.winsB}`:'';
+ if(P.k==='pre')return `<i>${mmss(P.left)}</i>`;
+ if(P.k==='break')return `<i style="color:var(--y)">BREAK${sc} · ${mmss(P.left)}</i>`;
+ if(P.k==='live')return `<i style="color:#ff3b5c">● R${P.r+1} LIVE${sc} · ${mmss(P.left)}</i>`;
+ return '<i style="color:#ff3b5c">● SCORING</i>'}
 function renderRounds(){
  if(!RC.cards.length)return;
  const cards=RC.cards.filter(c=>RC.st[c.i]);if(!cards.length)return;
@@ -1039,17 +1091,19 @@ function renderRounds(){
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
  $('#rclock').innerHTML=`${c.bo===3?'BEST OF 3':'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- const late=c.bo===3&&s.round>0;
+ const late=c.bo===3&&s.round>0&&!(phaseOf(c,s).k==='break'&&s.round<phaseOf(c,s).r);
  setHTML($('#rsides'),[[0,c.A,s.amtA,s.wA],[1,c.B,s.amtB,s.wB]].map(([k,t,amt,w])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}${late?` · ${w.toFixed(2)}x`:''}</em></button>`).join(''));
  const opts=[0.1,1,5,10];
  setHTML($('#rstakes'),'<span class="mono" style="color:var(--mute)">USDC</span>'+opts.map(v=>`<button class="chip${v===RS.v?' on':''}" data-rv="${v}">${v<1?Math.round(v*100)+'¢':'$'+v}</button>`).join(''));
  $('#ramt').value=RS.v;
- const closing=s.open&&((s.round===0?s.bell:(s.fbell+120*s.round))-nowS())<=5,dis=!s.open||closing;
+ const P=phaseOf(c,s),closing=s.open&&(P.left||0)<=5,dis=!s.open||closing;
+ $('#rwatch').textContent=inFight(c,s)?'● WATCH LIVE ▶':'WATCH ▶';
  const w=RS.side?s.wB:s.wA,mine=Number(RS.side?s.amtB:s.amtA)/1e6,other=Number(RS.side?s.amtA:s.amtB)/1e6;
  $('#rodds').textContent=dis?'':other>0?`PAYS ~${(((mine+other+RS.v)*.97*(RS.v*(w||1))/(mine+RS.v*(w||1)))/RS.v).toFixed(2)}x`:'PAYS ~1.94x IF MATCHED';
  const g=$('#rgo');g.disabled=dis||!w;g.textContent=dis?(s.open?'CLOSING…':'WAGERS CLOSED'):`BACK ${c[RS.side?'B':'A']} · $${RS.v<1?RS.v.toFixed(2):RS.v}`;
 }
-$('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(b){RS.card=Number(b.dataset.rb);play('select');renderRounds()}};
+$('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(!b)return;RS.card=Number(b.dataset.rb);play('select');renderRounds();
+ const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[RS.card];if(c&&s&&inFight(c,s)){audioInit();watchCard(RS.card)}};
 $('#rsides').onclick=e=>{const b=e.target.closest('[data-rside]');if(b){RS.side=Number(b.dataset.rside);play('select');renderRounds()}};
 $('#rstakes').onclick=e=>{const b=e.target.closest('[data-rv]');if(b){RS.v=Number(b.dataset.rv);play('select');renderRounds()}};
 $('#rgo').onclick=()=>{audioInit();backRound(RS.card,RS.side)};
@@ -1194,11 +1248,13 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
   if(!busy){busy=true;try{await loadStatus()}catch(e){}busy=false}
   const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
   if(!c||!s||s.id!==W_.id||!s.open){el.hidden=true;return}
-  const left=(s.round===0?s.bell:(s.fbell||s.bell)+120*s.round)-nowS();if(left<=5){el.hidden=true;return}
-  const lead=s.round===0?'BEFORE THE BELL':s.winsA===s.winsB?`BREAK · LEVEL ${s.winsA}-${s.winsB}`:`BREAK · ${s.winsA>s.winsB?c.A:c.B} LEADS ${Math.max(s.winsA,s.winsB)}-${Math.min(s.winsA,s.winsB)}`;
-  const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>c.bo===3&&s.round>0?' · '+(k?s.wB:s.wA).toFixed(2)+'x':'';
-  const h=`<p class="mono">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>
-   <div class="row"><button data-wb="0" ${c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>
+  const P=phaseOf(c,s),left=P.left||0;if(!(P.k==='pre'||P.k==='break')||left<=5){el.hidden=true;return}
+  const scored=P.k==='pre'||s.round>=P.r;
+  const lead=P.k==='pre'?'BEFORE THE BELL':!scored?`BREAK · SCORING ROUND ${P.r}…`:'BREAK · '+leadOf(c,s).toUpperCase();
+  const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>c.bo===3&&P.k==='break'&&scored?' · '+(k?s.wB:s.wA).toFixed(2)+'x':'';
+  const RL=P.k==='break'?roundsLine(c,s.id):'';
+  const h=`<p class="mono">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>${RL?`<p class="mono" style="color:#fff">${RL}</p>`:''}
+   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>
    <div class="row" style="margin-top:6px">${[0.1,1,5,10].map(v=>`<button class="chip${v===RS.v?' on':''}" data-wv="${v}">${amt(v)}</button>`).join('')}</div>`;
   el.hidden=false;
   const key=h.replace(/<span id="wbt">[^<]*<\/span>/,'');if(el.__h!==key){el.__h=key;el.innerHTML=h}else{const t=$('#wbt');if(t)t.textContent=mmss(left)}};
@@ -1224,19 +1280,25 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
  const draw=async()=>{if(!document.body.contains(el)||$('#resv').hidden){clearInterval(BRK);return}
   if(!busy){busy=true;try{await loadStatus()}catch(e){}busy=false}
   const s=RC.st[ci];if(!s)return;
-  if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='FIGHT OVER',big=null;
+  if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='FIGHT OVER',big=null,you='';
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
+    {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))))}
     if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK';big='NO CONTEST'}
-    else if(res===1||res===2){const wn=res===1?c.A:c.B;m=`ONCHAIN RESULT · ${wn} WINS ${ko?'BY KO':Math.max(wa,wb)+'-'+Math.min(wa,wb)}`;big=`${wn} ${ko?'KO':'WINS'}`}}catch(e){}
+    else if(res===1||res===2){const wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}`:'';m=`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}`:''}`;big=`${wn} WINS${ko?' BY KO':sc}`}
+    const mine=myR.filter(r=>BigInt(r.id)===fid&&raddrOf(r)===RADDR.toLowerCase());
+    if(mine.length&&acct){const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(fid))+pad(acct)))[0]);
+     you=res===3?`YOUR STAKE COMES BACK${cl>0n?' · '+usd(cl):''}`:cl>0n?`YOU WON ${usd(cl)} · COLLECT IT ON THE FIGHT CARDS`:mine.some(r=>r.side===res-1)?'YOU WON · PAID':'YOUR SIDE LOST THIS ONE'}}catch(e){}
    const bg=$('#rescard .big');if(big&&bg)bg.textContent=big;const ag=$('#again');if(ag){ag.textContent='BACK TO FIGHT CARDS';ag.onclick=async()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';S.watch=null;renderSel();resetScene();await loadStatus().catch(()=>{});renderRounds();($('#sel')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}}
-   el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p><p class="note">The next fight on this card is already taking wagers on the fight cards.</p>`;return}
+   const RLf=c.bo===3?roundsLine(c,fid):'';
+   el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p>${RLf?`<p class="mono" style="color:#fff">${RLf}</p>`:''}${you?`<p class="mono" style="color:var(--grn)">${you}</p>`:''}<p class="note">The next fight on this card is already taking wagers on the fight cards.</p>`;return}
   /* the contract has scored the round we watched: replace the arena's guess with the onchain call */
   const wr=S.watch?.r??null;if(wr!=null&&s.round>wr&&!el.__scored){el.__scored=1;const bg=$('#rescard .big');
    if(bg)bg.textContent=s.round===wr+1?(s.lastA>s.lastB?`${c.A} WINS ROUND ${wr+1}`:s.lastB>s.lastA?`${c.B} WINS ROUND ${wr+1}`:`ROUND ${wr+1} DRAWN`):bg.textContent.replace('?','')}
   const lead=s.winsA===s.winsB?`LEVEL ${s.winsA}-${s.winsB}`:(s.winsA>s.winsB?`${c.A} LEADS ${s.winsA}-${s.winsB}`:`${c.B} LEADS ${s.winsB}-${s.winsA}`);
-  if(!s.open){el.innerHTML=`<p class="mono" style="color:var(--y)">${s.round>(S.watch?.r??0)?'NEXT ROUND IS LIVE':'SCORING THE ROUND ONCHAIN…'} · ${lead}</p>`;return}
+  const RL=c.bo===3?`<p class="mono" style="color:#fff">${roundsLine(c,s.id,(S.watch?.r??0)+1)}</p>`:'';
+  if(!s.open){el.innerHTML=`<p class="mono" style="color:var(--y)">${s.round>(S.watch?.r??0)?'NEXT ROUND IS LIVE':'SCORING THE ROUND ONCHAIN…'} · ${lead}</p>${RL}`;return}
   const left=(s.fbell||s.bell)+120*s.round-nowS();
-  const h=`<p class="mono" style="color:var(--y);margin:8px 0">BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}</p>
+  const h=`<p class="mono" style="color:var(--y);margin:8px 0">BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}</p>${RL}
    <div class="row" style="gap:8px;justify-content:center"><button data-bk="0" ${!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} $${RS.v<1?RS.v.toFixed(2):RS.v} · ${s.wA.toFixed(2)}x</button><button data-bk="1" ${!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} $${RS.v<1?RS.v.toFixed(2):RS.v} · ${s.wB.toFixed(2)}x</button></div>
    <p class="note" id="hstat2"></p>`;
   if(el.__h!==h.replace(/\d+:\d\d/,'')){el.__h=h.replace(/\d+:\d\d/,'');el.innerHTML=h}else el.querySelector('.mono').textContent=`BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}`};

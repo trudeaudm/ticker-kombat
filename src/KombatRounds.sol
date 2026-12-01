@@ -10,22 +10,23 @@ interface IV3Pool {
     function token1() external view returns (address);
 }
 
-/// @notice Aerodrome / Velodrome v2 pool oracle subset. Cumulatives include the current second.
-interface IV2Pool {
-    function currentCumulativePrices() external view returns (uint256 reserve0Cumulative, uint256 reserve1Cumulative, uint256 blockTimestamp);
-    function token0() external view returns (address);
-    function token1() external view returns (address);
-}
-
 /// @title Ticker Kombat fights
 /// @notice Real-USDC fights between two tokenized stocks, 24/7, settled on their Base pools.
 ///
-///   Every round lasts one minute. The keeper snapshots each pool's price accumulator at the bell,
-///   ~30s later and ~30s after that. A stock's round score is its return from the first 30-second
-///   TWAP to the second, so a single-block push of a pool barely moves anything. Higher score wins
-///   the round; equal scores are a drawn round.
+///   Every round is scored on its exact scheduled minute, however late the keeper is: round r covers
+///   [bell + 120r, bell + 120r + 60). Once that minute is over, one checkpoint reads each pool's
+///   oracle history (`observe`) at the start, the half and the end of the minute. A stock's round
+///   score is its return from the first 30-second TWAP to the second, so a single-block push of a
+///   pool barely moves anything. Higher score wins the round; equal scores are a drawn round.
+///   Only concentrated-liquidity pools (Uniswap v3 / Aerodrome Slipstream) qualify, because only
+///   they can be read at a past time. Each pool needs enough oracle slots to cover MAX_LATE
+///   (`increaseObservationCardinalityNext`, done by the deploy script).
+///
+///   Wagers are accepted only by the clock: in the 5 minutes before the first bell and in the exact
+///   one-minute breaks between scoring minutes, never once a scoring minute has started.
 ///
 ///   Every card loops: a 5-minute wager window, then the fight, then the next 5-minute window.
+///   Bells fall on whole minutes.
 ///   A window with no bets on both sides simply rolls on to the next 5 minutes; nothing hits the chain.
 ///
 ///   Single-round cards (bo = 1, wildcards): one round decides it.
@@ -38,8 +39,9 @@ interface IV2Pool {
 ///   Before the fight (and at 1-1) both sides are 1.0x. Backing a 1-0 leader is 0.67x, the
 ///   trailer 2.0x. Winners split the pot pro rata to shares, minus the fee.
 ///
-///   Refunds: nobody on one side at the first bell, a fight that ends level, a pool read failing,
-///   or a snapshot more than GRACE late. A fight nobody finishes becomes refundable on its own.
+///   Refunds: nobody on one side at the first bell, a fight that ends level, or a round whose minute
+///   can't be read back (the pool's oracle history no longer reaches it, or the keeper is more than
+///   MAX_LATE late). A fight nobody finishes becomes refundable on its own.
 ///   Fights with no bets never touch the chain.
 ///
 ///   Payouts: players collect with `claim`. Anyone (in practice the keeper) may also call `claimForMany`,
@@ -50,13 +52,13 @@ contract KombatRounds {
     uint256 public constant SWEEP_DELAY = 24 hours; // winnings unclaimed this long may be sent by claimForMany
     uint256 public constant WINDOW = 300; // pre-fight wager window
     uint256 public constant BREAK = 60; // between rounds
-    uint256 public constant GRACE = 180; // a keeper outage (e.g. a server redeploy) shorter than this never voids a fight
+    uint256 public constant MAX_LATE = 900; // a round can still be scored (on its own minute) this long after it ends
     uint256 public constant W1 = 10_000; // weight 1.0x in bps
     uint256 constant ONE = 1e12; // scores are returns in units of 1e-12
 
     struct Side {
         address pool;
-        uint8 kind; // 1 = v3 / Slipstream, 2 = Aerodrome v2
+        uint8 kind; // 1 = v3 / Slipstream (the only kind accepted)
         bool inv; // stock is token1, so the pool's price must be inverted
     }
 
@@ -74,8 +76,8 @@ contract KombatRounds {
 
     struct Snap {
         uint64 t;
-        int256 a0; // v3: tickCumulative. v2: reserve0Cumulative
-        uint256 a1; // v2: reserve1Cumulative
+        int256 a0; // tickCumulative at t
+        uint256 a1; // unused
         int256 b0;
         uint256 b1;
     }
@@ -86,7 +88,7 @@ contract KombatRounds {
         uint128 shA; // weighted shares (payout basis)
         uint128 shB;
         uint8 round; // rounds completed
-        uint8 stage; // snapshots taken in the current round (0..2)
+        uint8 stage; // unused (always 0): a round is read in one go
         uint8 winsA;
         uint8 winsB;
         uint8 result; // 0 pending, 1 A wins, 2 B wins, 3 refund
@@ -168,15 +170,27 @@ contract KombatRounds {
         return b + (LEG * 2 + BREAK) * r;
     }
 
-    /// @notice Wagers are open before the first bell and in each break between rounds.
+    /// @notice Wagers are open by the clock only: before the first bell, and in each one-minute break
+    ///         between scoring minutes (for round r >= 1: [roundStart(r) - BREAK, roundStart(r))).
+    ///         In a break the previous round may not be scored yet; `back` scores it first.
     function bettingOpen(uint256 id) public view returns (bool) {
         uint256 c = id >> 64;
         (uint256 cur, uint256 bell) = current(c);
         if ((id & type(uint64).max) != cur) return false;
         Fight storage f = fights[id];
-        if (f.result != 0 || f.stage != 0) return false;
-        if (f.round == 0) return block.timestamp < bell;
-        return f.round < cards[c].bo && block.timestamp < roundStart(id, f.round);
+        if (f.result != 0) return false;
+        if (block.timestamp < bell) return f.round == 0;
+        uint256 r = _breakBefore(bell, cards[c].bo);
+        return r != 0 && (f.round == r || f.round + 1 == r);
+    }
+
+    /// @dev The round r (1..bo-1) whose pre-round break is happening now, or 0 if none.
+    function _breakBefore(uint256 bell, uint256 bo) internal view returns (uint256) {
+        if (block.timestamp < bell) return 0;
+        uint256 dt = block.timestamp - bell;
+        uint256 r = dt / (LEG * 2 + BREAK) + 1; // the round after the current 2-minute slot
+        if (r >= bo) return 0;
+        return dt % (LEG * 2 + BREAK) >= LEG * 2 ? r : 0;
     }
 
     /// @notice Current share weights (bps, 10000 = 1.0x) for backing A and B. 0 = that side can no longer win.
@@ -226,7 +240,7 @@ contract KombatRounds {
         c.live = true;
         c.bo = bo;
         c.ko = ko;
-        c.bell = uint64(block.timestamp + WINDOW);
+        c.bell = uint64(_nextBell());
         id = cards.length - 1;
         emit CardAdded(id, poolA, poolB, tickA, tickB, bo, ko);
     }
@@ -274,6 +288,8 @@ contract KombatRounds {
         if (card >= cards.length || !cards[card].live || side > 1 || amount < minStake) revert BadParams();
         uint256 id = fightId(card, index);
         if (!bettingOpen(id)) revert Closed();
+        _checkpoint(id); // in a break, score the round that just ended so the odds are current
+        if (fights[id].result != 0 || !bettingOpen(id)) revert Closed();
         _sync(card);
         if (amtA[id][msg.sender] + amtB[id][msg.sender] + amount > maxStake) revert OverCap();
         (uint256 wA, uint256 wB) = weights(id);
@@ -428,7 +444,12 @@ contract KombatRounds {
 
     /// @dev Latest time a fight that started at `bell` can still be running.
     function _deadline(uint256 card, uint256 bell) internal view returns (uint256) {
-        return bell + (LEG * 2 + BREAK) * (cards[card].bo - 1) + 2 * LEG + 3 * GRACE;
+        return bell + (LEG * 2 + BREAK) * (cards[card].bo - 1) + 2 * LEG + MAX_LATE;
+    }
+
+    /// @dev A fresh 5-minute wager window, ending on a whole minute.
+    function _nextBell() internal view returns (uint256) {
+        return ((block.timestamp + WINDOW + 59) / 60) * 60;
     }
 
     /// @dev Next 5-minute boundary of an untouched window that has already passed.
@@ -445,34 +466,33 @@ contract KombatRounds {
         k.bell = uint64(bell);
     }
 
-    function _target(uint256 id, Fight storage f) internal view returns (uint256) {
-        return f.stage == 0 ? roundStart(id, f.round) : snaps[id][f.stage - 1].t + LEG;
-    }
-
+    /// @dev A fight is due once the scoring minute of its next unscored round is over.
     function _due(uint256 id) internal view returns (bool) {
         Fight storage f = fights[id];
         if (f.result != 0 || uint256(f.amtA) + f.amtB == 0) return false;
-        return block.timestamp >= _target(id, f);
+        if (f.round == 0 && block.timestamp >= f.bell && (f.amtA == 0 || f.amtB == 0)) return true; // one-sided: refund at the bell
+        return block.timestamp >= roundStart(id, f.round) + 2 * LEG;
     }
 
+    /// @dev Scores every round whose minute is over, each on its own scheduled minute.
     function _checkpoint(uint256 id) internal {
-        if (!_due(id)) return;
         Fight storage f = fights[id];
-        if (block.timestamp > _target(id, f) + GRACE) return _finish(id, 3, false); // keeper too late
-        if (f.round == 0 && f.stage == 0 && (f.amtA == 0 || f.amtB == 0)) return _finish(id, 3, false); // one-sided
-        Card storage c = cards[id >> 64];
-        (bool okA, int256 a0, uint256 a1) = _read(c.a);
-        (bool okB, int256 b0, uint256 b1) = _read(c.b);
-        if (!okA || !okB) return _finish(id, 3, false);
-        uint8 st = f.stage;
-        snaps[id][st] = Snap(uint64(block.timestamp), a0, a1, b0, b1);
-        emit Snapped(id, f.round, st, uint64(block.timestamp));
-        if (st < 2) {
-            f.stage = st + 1;
-            return;
+        while (_due(id)) {
+            if (f.round == 0 && (f.amtA == 0 || f.amtB == 0)) return _finish(id, 3, false); // one-sided
+            uint256 s = roundStart(id, f.round);
+            if (block.timestamp > s + 2 * LEG + MAX_LATE) return _finish(id, 3, false); // too late to read back
+            Card storage c = cards[id >> 64];
+            uint32 ago = uint32(block.timestamp - s);
+            (bool okA, int256[3] memory xa) = _read(c.a, ago);
+            (bool okB, int256[3] memory xb) = _read(c.b, ago);
+            if (!okA || !okB) return _finish(id, 3, false); // the pool's history no longer reaches this minute
+            for (uint8 i; i < 3; i++) {
+                uint64 t = uint64(s + LEG * i);
+                snaps[id][i] = Snap(t, xa[i], 0, xb[i], 0);
+                emit Snapped(id, f.round, i, t);
+            }
+            _roundDone(id, f, c);
         }
-        f.stage = 0;
-        _roundDone(id, f, c);
     }
 
     function _roundDone(uint256 id, Fight storage f, Card storage c) internal {
@@ -506,24 +526,22 @@ contract KombatRounds {
         Card storage k = cards[id >> 64];
         if ((id & type(uint64).max) == k.cur) {
             k.cur += 1; // next fight: a fresh 5-minute window starts now
-            k.bell = uint64(block.timestamp + WINDOW);
+            k.bell = uint64(_nextBell());
         }
         emit Settled(id, res, ko);
     }
 
-    function _read(Side storage s) internal view returns (bool ok, int256 x, uint256 y) {
-        if (s.kind == 1) {
-            uint32[] memory ago = new uint32[](1);
-            try IV3Pool(s.pool).observe(ago) returns (int56[] memory tc, uint160[] memory) {
-                return (true, int256(tc[0]), 0);
-            } catch {
-                return (false, 0, 0);
-            }
-        }
-        try IV2Pool(s.pool).currentCumulativePrices() returns (uint256 r0, uint256 r1, uint256) {
-            return (true, int256(r0), r1);
+    /// @dev tickCumulatives at the start, half and end of the minute that began `ago` seconds ago.
+    function _read(Side storage s, uint32 ago) internal view returns (bool ok, int256[3] memory x) {
+        uint32[] memory q = new uint32[](3);
+        q[0] = ago;
+        q[1] = ago - uint32(LEG);
+        q[2] = ago - uint32(2 * LEG);
+        try IV3Pool(s.pool).observe(q) returns (int56[] memory tc, uint160[] memory) {
+            if (tc.length != 3) return (false, x);
+            return (true, [int256(tc[0]), int256(tc[1]), int256(tc[2])]);
         } catch {
-            return (false, 0, 0);
+            return (false, x);
         }
     }
 
@@ -532,22 +550,11 @@ contract KombatRounds {
         int256 x0 = isA ? sn[0].a0 : sn[0].b0;
         int256 x1 = isA ? sn[1].a0 : sn[1].b0;
         int256 x2 = isA ? sn[2].a0 : sn[2].b0;
-        if (s.kind == 1) {
-            // average tick per leg, scaled by 1e6; one tick is a 1e-4 move, so 1e-6 tick = 100 score units
-            int256 l1 = ((x1 - x0) * 1e6) / int256(uint256(sn[1].t - sn[0].t));
-            int256 l2 = ((x2 - x1) * 1e6) / int256(uint256(sn[2].t - sn[1].t));
-            int256 d = (l2 - l1) * 100;
-            return s.inv ? -d : d;
-        }
-        // v2: average reserves per leg; price of token0 in token1 = avgReserve1 / avgReserve0 (the times cancel)
-        uint256 r0a = uint256(x1 - x0);
-        uint256 r0b = uint256(x2 - x1);
-        uint256 r1a = isA ? sn[1].a1 - sn[0].a1 : sn[1].b1 - sn[0].b1;
-        uint256 r1b = isA ? sn[2].a1 - sn[1].a1 : sn[2].b1 - sn[1].b1;
-        if (r0a == 0 || r1a == 0 || r0b == 0 || r1b == 0) return 0;
-        uint256 p1 = s.inv ? (r0a * 1e18) / r1a : (r1a * 1e18) / r0a;
-        uint256 p2 = s.inv ? (r0b * 1e18) / r1b : (r1b * 1e18) / r0b;
-        return int256((p2 * ONE) / p1) - int256(ONE);
+        // average tick per leg, scaled by 1e6; one tick is a 1e-4 move, so 1e-6 tick = 100 score units
+        int256 l1 = ((x1 - x0) * 1e6) / int256(uint256(sn[1].t - sn[0].t));
+        int256 l2 = ((x2 - x1) * 1e6) / int256(uint256(sn[2].t - sn[1].t));
+        int256 d = (l2 - l1) * 100;
+        return s.inv ? -d : d;
     }
 
     function _choose(uint256 n, uint256 k) internal pure returns (uint256) {
@@ -566,11 +573,7 @@ contract KombatRounds {
         try IV3Pool(pool).observe(ago) returns (int56[] memory, uint160[] memory) {
             s.kind = 1;
         } catch {
-            try IV2Pool(pool).currentCumulativePrices() returns (uint256, uint256, uint256) {
-                s.kind = 2;
-            } catch {
-                revert BadPool();
-            }
+            revert BadPool(); // only concentrated-liquidity pools can be read at a past time
         }
         address t0 = IV3Pool(pool).token0();
         address t1 = IV3Pool(pool).token1();

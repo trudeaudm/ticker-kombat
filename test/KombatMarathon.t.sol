@@ -32,7 +32,6 @@ contract KombatMarathonTest {
     uint256 constant START = T + 3600;
     uint256 constant END = START + 3600;
     uint256 track; // NVDA vs TSLA, hourly
-    uint256 track2; // NVDA vs META, hourly
     uint256 E; // the race starting at START
 
     function setUp() public {
@@ -44,7 +43,6 @@ contract KombatMarathonTest {
         metaPool = new MockV2Pool(META, USD, 1000e8, 700_000e6);
         // hourly, 30 min pre-race, betting closes 15 min before the finish, 0.1% pair vol per minute
         track = km.addTrack(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 3600, 0, 3600, 1800, 900, 1e9);
-        track2 = km.addTrack(NVDA, address(nvdaPool), META, address(metaPool), "NVDA", "META", 3600, 0, 3600, 1800, 900, 1e9);
         E = START / 3600;
         address[4] memory us = [alice, bob, carol, dave];
         for (uint256 i; i < 4; i++) {
@@ -299,7 +297,7 @@ contract KombatMarathonTest {
         uint256 id = km.raceId(track, E);
         _bet(alice, track, 0, 1e6);
         _bet(bob, track, 1, 1e6);
-        vm.warp(END + 300 + 241); // abandoned
+        vm.warp(END + km.MAX_LATE() + 61); // abandoned
         km.claimForMany(_ids(id), _who(bob));
         _eq(usdc.balanceOf(bob), 100e6, "bob refunded");
         _eq(km.resultOf(id), 3, "refund recorded");
@@ -324,7 +322,7 @@ contract KombatMarathonTest {
         uint256 id = km.raceId(track, E);
         _bet(alice, track, 0, 1e6);
         _bet(bob, track, 1, 1e6);
-        vm.warp(START + 121);
+        vm.warp(START + 300 + km.MAX_LATE() + 1);
         _keep(id);
         _eq(_result(id), 3, "void");
     }
@@ -334,28 +332,49 @@ contract KombatMarathonTest {
         uint256 id = km.raceId(track, E);
         _bet(alice, track, 0, 1e6);
         _bet(bob, track, 1, 1e6);
-        vm.warp(END + 300 + 241);
+        vm.warp(END + km.MAX_LATE() + 61);
         _eq(km.resultOf(id), 3, "abandoned");
         vm.prank(alice);
         km.claim(id);
         _eq(usdc.balanceOf(alice), 100e6, "alice whole");
     }
 
-    function test_v2AgainstV3() public {
+    function test_rejectsV2Pools() public {
+        vm.expectRevert(KombatMarathon.BadPool.selector); // can't be read at a past time
+        km.addTrack(NVDA, address(nvdaPool), META, address(metaPool), "NVDA", "META", 3600, 0, 3600, 1800, 900, 1e9);
+    }
+
+    /// Keeper down over the start and over the finish: both TWAPs still cover their exact scheduled windows.
+    function test_lateKeeperUsesScheduledWindows() public {
         vm.warp(START - 600);
-        uint256 id = km.raceId(track2, E);
-        _bet(alice, track2, 0, 1e6);
-        _bet(bob, track2, 1, 1e6);
-        _start(id);
-        metaPool.setReserves(990e8, 707_000e6); // META ~ +2%
-        nvdaPool.setTick(1020); // NVDA ~ +0.2%
-        _marks(id, START + 420, START + 900);
-        vm.warp(START + 960);
-        (,, uint256 pA, int256 lead) = km.quote(id, 0, 1e6);
-        require(lead < 0 && pA < 500_000, "META leads");
-        _marks(id, START + 1080, END - 960);
-        _finishRace(id);
-        _eq(_result(id), 2, "META wins");
+        uint256 id = km.raceId(track, E);
+        _bet(alice, track, 0, 1e6);
+        _bet(bob, track, 1, 1e6);
+        vm.warp(START + 400);
+        nvdaPool.setTick(900); // NVDA drops after the start window: must not lift the start level
+        vm.warp(START + 700);
+        _keep(id); // 700s late for the bell, 400s late for the end of the start TWAP
+        _eq(km.getSnap(id, 0).t, START, "start at the bell");
+        _eq(km.getSnap(id, 1).t, START + 300, "start TWAP end on schedule");
+        vm.warp(END - 200);
+        nvdaPool.setTick(1100); // NVDA up inside the finish window
+        vm.warp(END + 300);
+        nvdaPool.setTick(500); // a crash after the finish: must not count
+        vm.warp(END + 500);
+        _keep(id);
+        _eq(km.getSnap(id, 3).t, END, "finish on schedule");
+        _eq(_result(id), 1, "NVDA wins on the scheduled windows");
+    }
+
+    function test_voidWhenHistoryGone() public {
+        vm.warp(START - 600);
+        uint256 id = km.raceId(track, E);
+        _bet(alice, track, 0, 1e6);
+        _bet(bob, track, 1, 1e6);
+        nvdaPool.setHistory(200);
+        vm.warp(START + 600);
+        _keep(id);
+        _eq(_result(id), 3, "void: start window can't be read back");
     }
 
     function test_invertedSideCanWin() public {

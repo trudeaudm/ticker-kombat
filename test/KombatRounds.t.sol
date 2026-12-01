@@ -30,7 +30,6 @@ contract KombatRoundsTest {
     uint256 constant T = 6_000_000;
     uint256 single; // NVDA vs TSLA, one round
     uint256 bo3; // NVDA vs TSLA, best of three, KO at 1% round lead
-    uint256 mixed; // NVDA vs META (v3 vs v2), one round
 
     function setUp() public {
         vm.warp(T);
@@ -41,7 +40,6 @@ contract KombatRoundsTest {
         metaPool = new MockV2Pool(META, USD, 1000e8, 700_000e6);
         single = kr.addCard(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 1, 0);
         bo3 = kr.addCard(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 3, 1e10);
-        mixed = kr.addCard(NVDA, address(nvdaPool), META, address(metaPool), "NVDA", "META", 1, 0);
         for (uint256 i; i < 3; i++) {
             address u = [alice, bob, carol][i];
             usdc.mint(u, 100e6);
@@ -75,15 +73,17 @@ contract KombatRoundsTest {
         kr.checkpoint(_ids(id));
     }
 
-    /// Snapshot round r on time; `moveA`/`moveB` tick moves land between the two legs.
-    function _round(uint256 id, uint256 r, int256 nvdaTick, int256 tslaTick) internal {
-        uint256 s = kr.roundStart(id, r);
-        vm.warp(s);
-        _cp(id);
+    /// Play round r's scheduled minute: the tick moves land at its half. No keeper call.
+    function _play(uint256 id, uint256 r, int256 nvdaTick, int256 tslaTick) internal returns (uint256 s) {
+        s = kr.roundStart(id, r);
         vm.warp(s + 30);
-        _cp(id);
         nvdaPool.setTick(nvdaTick);
         tslaPool.setTick(tslaTick);
+    }
+
+    /// Play round r and score it the moment its minute ends.
+    function _round(uint256 id, uint256 r, int256 nvdaTick, int256 tslaTick) internal {
+        uint256 s = _play(id, r, nvdaTick, tslaTick);
         vm.warp(s + 60);
         _cp(id);
     }
@@ -148,20 +148,75 @@ contract KombatRoundsTest {
         _eq(kr.getFight(kr.fightId(bo3, 0)).bell, T + 900, "fight bell fixed by first bet");
     }
 
-    function test_mixedPoolTypes() public {
-        uint256 id = _bet(alice, mixed, 0, 1e6);
-        _bet(bob, mixed, 1, 1e6);
-        uint256 s = kr.roundStart(id, 0);
-        vm.warp(s);
-        _cp(id);
-        vm.warp(s + 30);
-        _cp(id);
-        metaPool.setReserves(990e8, 707_000e6); // META ~ +2%
-        nvdaPool.setTick(1020); // NVDA ~ +0.2%
-        vm.warp(s + 60);
+    function test_rejectsV2Pools() public {
+        vm.expectRevert(KombatRounds.BadPool.selector); // can't be read at a past time
+        kr.addCard(NVDA, address(nvdaPool), META, address(metaPool), "NVDA", "META", 1, 0);
+    }
+
+    function test_bellsOnWholeMinutes() public {
+        vm.warp(T + 17);
+        uint256 c = kr.addCard(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 1, 0);
+        (, uint256 bell) = kr.current(c);
+        _eq(bell % 60, 0, "whole minute");
+        _eq(bell, T + 360, "at least 5 minutes away");
+    }
+
+    /// The keeper is 10 minutes late: the round is still scored on its own minute, not on later trades.
+    function test_lateKeeperScoresTheScheduledMinute() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 1e6);
+        uint256 s = _play(id, 0, 1010, -2000); // NVDA up in the minute
+        vm.warp(s + 90);
+        tslaPool.setTick(-2500); // a big TSLA move after the minute: must not count
+        nvdaPool.setTick(500);
+        vm.warp(s + 60 + 600);
         _cp(id);
         (,,, uint8 res,) = _f(id);
-        _eq(res, 2, "META wins");
+        _eq(res, 1, "NVDA wins on the scheduled minute");
+        KombatRounds.Snap memory sn = kr.getSnap(id, 2);
+        _eq(sn.t, s + 60, "snapshot at the scheduled end");
+    }
+
+    /// Keeper down for a whole best-of-three: one call scores every round on its own minute.
+    function test_restartCatchesUpAllRounds() public {
+        uint256 id = _bet(alice, bo3, 0, 1e6);
+        _bet(bob, bo3, 1, 1e6);
+        _play(id, 0, 1005, -2000); // R1 NVDA
+        _play(id, 1, 1005, -2010); // R2 TSLA
+        uint256 s = _play(id, 2, 1015, -2010); // R3 NVDA
+        vm.warp(s + 300);
+        _cp(id);
+        (uint8 round, uint8 wa, uint8 wb, uint8 res,) = _f(id);
+        _eq(round, 3, "three rounds");
+        _eq(wa, 2, "NVDA 2");
+        _eq(wb, 1, "TSLA 1");
+        _eq(res, 1, "NVDA wins");
+    }
+
+    /// What refunded every live fight so far: scoring pools with no swaps in the minute score exactly 0,
+    /// every round is drawn, and a drawn fight is a refund. The fix is operational: score busy pools.
+    function test_quietPoolsDrawEveryRoundAndRefund() public {
+        uint256 id = _bet(alice, bo3, 0, 1e6);
+        _bet(bob, bo3, 1, 1e6);
+        for (uint256 r; r < 3; r++) {
+            vm.warp(kr.roundStart(id, r) + 60);
+            _cp(id);
+        }
+        (uint8 round, uint8 wa, uint8 wb, uint8 res,) = _f(id);
+        _eq(round, 3, "three rounds");
+        _eq(wa + wb, 0, "all drawn");
+        _eq(res, 3, "refund");
+    }
+
+    function test_voidWhenHistoryGone() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 1e6);
+        uint256 s = _play(id, 0, 1010, -2000);
+        nvdaPool.setHistory(120); // pool remembers only 2 minutes
+        vm.warp(s + 300);
+        _cp(id);
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 3, "void: minute can't be read back");
     }
 
     function test_bestOfThreeWithWeightedBreakBets() public {
@@ -215,15 +270,37 @@ contract KombatRoundsTest {
         _eq(cur, 1, "card moved on");
     }
 
-    function test_noBetsDuringARound() public {
+    function test_noBetsDuringAScoringMinute() public {
         uint256 id = _bet(alice, bo3, 0, 1e6);
         _bet(bob, bo3, 1, 1e6);
         uint256 s = kr.roundStart(id, 0);
-        vm.warp(s);
-        _cp(id);
+        uint256[4] memory shut = [s, s + 59, s + 120, s + 179];
+        for (uint256 i; i < 4; i++) {
+            vm.warp(shut[i]);
+            require(!kr.bettingOpen(id), "closed in a scoring minute");
+            vm.prank(carol);
+            vm.expectRevert(KombatRounds.Closed.selector);
+            kr.back(bo3, 0, 0, 1e6);
+        }
+    }
+
+    /// A bet in the break before the keeper has scored the round scores it first, at the right odds.
+    function test_breakBetScoresTheRoundFirst() public {
+        uint256 id = _bet(alice, bo3, 0, 1e6);
+        _bet(bob, bo3, 1, 1e6);
+        uint256 s = _play(id, 0, 1005, -2000); // NVDA wins R1
+        vm.warp(s + 60);
+        require(kr.bettingOpen(id), "break open by the clock");
         vm.prank(carol);
-        vm.expectRevert(KombatRounds.Closed.selector);
-        kr.back(bo3, 0, 0, 1e6);
+        kr.back(bo3, 0, 1, 1e6); // TSLA, the trailer: 2x
+        (uint8 round, uint8 wa,,,) = _f(id);
+        _eq(round, 1, "R1 scored by the bet");
+        _eq(wa, 1, "1-0");
+        _eq(kr.shB(id, carol), 2e6, "2x shares");
+        vm.warp(s + 119);
+        require(kr.bettingOpen(id), "still open at the end of the break");
+        vm.warp(s + 120);
+        require(!kr.bettingOpen(id), "closed at the R2 bell");
     }
 
     function test_tieRefunds() public {
@@ -248,28 +325,19 @@ contract KombatRoundsTest {
         _eq(usdc.balanceOf(carol), 100e6, "carol whole");
     }
 
-    function test_lateKeeperRefunds() public {
+    function test_keeperPastMaxLateRefunds() public {
         uint256 id = _bet(alice, single, 0, 1e6);
         _bet(bob, single, 1, 1e6);
-        vm.warp(kr.roundStart(id, 0) + kr.GRACE() + 1);
+        vm.warp(kr.roundStart(id, 0) + 60 + kr.MAX_LATE() + 1);
         _cp(id);
         (,,, uint8 res,) = _f(id);
         _eq(res, 3, "void");
     }
 
-    function test_keeperTwoMinutesLateStillScores() public {
-        uint256 id = _bet(alice, single, 0, 1e6);
-        _bet(bob, single, 1, 1e6);
-        vm.warp(kr.roundStart(id, 0) + 120); // server was redeploying
-        _cp(id);
-        (,,, uint8 res,) = _f(id);
-        _eq(res, 0, "still live after a late first snapshot");
-    }
-
     function test_abandonedFightRefundsAndCardMovesOn() public {
         uint256 id = _bet(alice, bo3, 0, 1e6);
         _bet(bob, bo3, 1, 1e6);
-        vm.warp(T + 300 + 240 + 60 + 3 * kr.GRACE() + 1);
+        vm.warp(T + 300 + 240 + 60 + kr.MAX_LATE() + 1);
         _eq(kr.resultOf(id), 3, "abandoned");
         (uint256 cur, uint256 bell) = kr.current(bo3);
         _eq(cur, 1, "next fight");
@@ -318,7 +386,7 @@ contract KombatRoundsTest {
     function test_claimForAbandonedFight() public {
         uint256 id = _bet(alice, bo3, 0, 1e6);
         _bet(bob, bo3, 1, 1e6);
-        vm.warp(T + 300 + 240 + 60 + 3 * kr.GRACE() + 1);
+        vm.warp(T + 300 + 240 + 60 + kr.MAX_LATE() + 1);
         (uint256[] memory ids, address[] memory whos) = _two(id, alice, bob);
         _eq(kr.claimForMany(ids, whos), 2, "both refunded");
         _eq(usdc.balanceOf(alice), 100e6, "alice");
@@ -347,7 +415,9 @@ contract KombatRoundsTest {
         uint256 id = _bet(alice, single, 0, 1e6);
         _bet(bob, single, 1, 1e6);
         _eq(kr.dueRounds().length, 0, "not yet");
-        vm.warp(kr.roundStart(id, 0) + 1);
+        vm.warp(kr.roundStart(id, 0) + 59);
+        _eq(kr.dueRounds().length, 0, "minute not over");
+        vm.warp(kr.roundStart(id, 0) + 60);
         uint256[] memory d = kr.dueRounds();
         _eq(d.length, 1, "one due");
         _eq(d[0], id, "id");

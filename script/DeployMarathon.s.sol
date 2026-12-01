@@ -13,11 +13,13 @@ interface Vm {
     function envAddress(string calldata, string calldata) external view returns (address[] memory);
     function envString(string calldata, string calldata) external view returns (string[] memory);
     function envUint(string calldata, string calldata) external view returns (uint256[] memory);
+    function getCode(string calldata) external view returns (bytes memory);
 }
 
 interface IPair {
     function token0() external view returns (address);
     function token1() external view returns (address);
+    function increaseObservationCardinalityNext(uint16) external;
 }
 
 /// Base mainnet. Deploys KombatMarathon (unless MARATHON is set) and adds race tracks.
@@ -69,9 +71,23 @@ contract DeployMarathon {
         ];
 
         vm.startBroadcast(vm.envUint("PRIVATE_KEY"));
+        // start and finish windows are read back from each pool's oracle history: give each pool ~15 minutes of it
+        uint16 obs = uint16(vm.envOr("OBS", uint256(500)));
+        for (uint256 i; i < pools.length; i++) {
+            IPair(pools[i]).increaseObservationCardinalityNext(obs);
+        }
         KombatMarathon km = KombatMarathon(vm.envOr("MARATHON", address(0)));
         if (address(km) == address(0)) {
-            km = new KombatMarathon(IERC20(USDC_BASE), address(0xdead));
+            // Deployed from the compiled artifact rather than `new`, so this script doesn't embed the whole
+            // contract's bytecode and stay over the 24 KB size check itself.
+            bytes memory code =
+                abi.encodePacked(vm.getCode("KombatMarathon.sol:KombatMarathon"), abi.encode(IERC20(USDC_BASE), address(0xdead)));
+            address a;
+            assembly {
+                a := create(0, add(code, 0x20), mload(code))
+            }
+            require(a != address(0), "deploy failed");
+            km = KombatMarathon(a);
             km.setFee(300, km.owner()); // fees go to the deployer
         }
         T = tm;
