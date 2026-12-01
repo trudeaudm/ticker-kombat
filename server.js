@@ -18,7 +18,8 @@ const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; ke
 const MIN_TX1H = +process.env.MIN_TX1H || 120; // about two a minute
 const MAIN_TX1H = +process.env.MAIN_TX1H || 300; // about five a minute: main cards should look busy
 // David's picks. FIGHTERS limits the roster (points fights, the arena and USDC card rotation) to these stocks, each
-// by ticker or token address, optionally pinned to one pool: "META,0xgoogltoken,NVDA:0xpool,...". Unset = every Coinbase stock that qualifies. Stocks on
+// as TICKER:0xpool (the usual form: the pool names the token too), or a bare ticker / token address to let the
+// server pick the stock's busiest pool: "META:0xpool,GOOGL:0xpool,...". /api/fighters prints a ready-made value. Unset = every Coinbase stock that qualifies. Stocks on
 // a live card always stay. The activity minimums still apply. PAIRS (optional, "META/GOOGL,NVDA/SNDK") limits which
 // pairs the keeper may rotate onto USDC cards. Both are read from Render's environment, so editing them only restarts
 // the service: no contract change.
@@ -338,6 +339,18 @@ async function api(url, res) {
         const which = stock && (stock === base || stock === quote) ? stock : STABLES.includes(base) || BRIDGE_TOKENS.includes(base) ? quote : base;
         return { addr, p: stockUsd(p, which), sym: which === base ? p.baseToken && p.baseToken.symbol : p.quoteToken && p.quoteToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
       }));
+    }
+    if (url.pathname === '/api/fighters') {
+      // Ready-to-paste FIGHTERS values, each stock pinned to the pool it is scored on now (live cards: the card's pool).
+      const all = (await roster()).filter((x) => x.pair && x.pair.length === 42);
+      const row = (x) => `${x.t}:${x.pair}`;
+      const ok = all.filter((x) => x.onCard || x.tx1h >= MIN_TX1H).sort((a, b) => b.onCard - a.onCard || b.tx1h - a.tx1h);
+      return json(res, 200, {
+        cards: all.filter((x) => x.onCard).map(row).join(','),
+        active: ok.map(row).join(','), // card stocks plus every stock trading at least MIN_TX1H an hour on its pool
+        current: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)).join(',') : null,
+        stocks: ok.map((x) => ({ t: x.t, pool: x.pair, quote: x.quoteSym, dex: x.dex, tx1h: x.tx1h, liq: x.liq, onCard: x.onCard, tier: x.tier })),
+      });
     }
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
       fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any', stocks: await roster() });
