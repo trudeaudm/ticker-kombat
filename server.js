@@ -12,7 +12,8 @@ const PORT = process.env.PORT || 10000;
 const MAIN_LIQ = +process.env.MAIN_LIQ || 250000;
 const WILD_LIQ = +process.env.WILD_LIQ || 25000;
 // A stock also needs real trading right now: at least this much USD volume in its pool over the last 5 minutes.
-const MIN_VOL5 = +process.env.MIN_VOL5 || 1000;
+const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; kept for /api/roster)
+const MIN_TX1H = +process.env.MIN_TX1H || 6; // trades in the last hour on the stock's one pool
 const UA = 'ticker-kombat/1.0';
 const cache = new Map();
 
@@ -50,14 +51,25 @@ function cardStocks() {
       for (const [pool, tick] of [[k[0], k[2]], [k[1], k[3]]]) {
         const [t0, t1] = await Promise.all([tok(pool).token0(), tok(pool).token1()]);
         const stock = STABLES.includes(t0.toLowerCase()) ? t1 : t0;
-        out.push({ symbol: b8(tick), contract_address: stock, name: b8(tick) });
+        out.push({ symbol: b8(tick), contract_address: stock, name: b8(tick), pool: String(pool).toLowerCase(), live: k[4] });
       }
     }
     return out;
   });
 }
 
-// Coinbase tokenized stocks on Base, each with its deepest DEX pool (via DexScreener), tiered by liquidity.
+// USD price of the stock in a DexScreener pair, whichever side of the pair it is on (priceUsd is the base token's).
+function stockUsd(p, stock) {
+  const base = String((p.baseToken || {}).address || '').toLowerCase();
+  if (!base || !stock || base === stock) return +p.priceUsd;
+  return +p.priceNative > 0 ? 1 / +p.priceNative : NaN; // stock is the quote, the base is a stablecoin
+}
+
+// Coinbase tokenized stocks on Base, each with ONE pool: the same pool the USDC fights score it on. For a stock on
+// a live fight card that is the card's pool (read from the contract); otherwise the busiest stock/USDC
+// concentrated-liquidity pool (Uniswap v3 / Slipstream). Points fights, the arena and the tiers all use it.
+// (It used to take the deepest pool of any kind and judge activity by its last-5-minute volume, so a stock
+// whose deep pool sat idle was dropped even while its scored USDC pool was trading.)
 // Card stocks missing from Coinbase's list are added from the contract (cardStocks).
 function roster() {
   return cached('roster', 60 * 1000, async () => {
@@ -68,24 +80,33 @@ function roster() {
       const have = new Set(toks.map((t) => t.symbol.replace(/c$/, '')));
       for (const t of await cardStocks()) if (t.symbol && !have.has(t.symbol)) { toks.push(t); have.add(t.symbol); }
     } catch (e) { console.log('[roster] card stocks unavailable:', e.shortMessage || e.message); }
+    const cardPool = {};
+    try { for (const t of await cardStocks()) if (t.pool && (t.live || !cardPool[t.symbol])) cardPool[t.symbol] = t.pool; } catch (e) { /* no cards */ }
     const out = [];
     for (let i = 0; i < toks.length; i += 30) {
       const chunk = toks.slice(i, i + 30);
       const pairs = await getJSON('https://api.dexscreener.com/tokens/v1/base/' + chunk.map((t) => t.contract_address).join(','));
       for (const t of chunk) {
-        const a = t.contract_address.toLowerCase();
-        const best = (pairs || [])
-          .filter((p) => p.baseToken && p.baseToken.address.toLowerCase() === a && p.priceUsd)
-          .sort((x, y) => ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0];
+        const a = t.contract_address.toLowerCase(), sym = t.symbol.replace(/c$/, '');
+        const tx = (p, k) => ((p.txns || {})[k] || {}).buys + ((p.txns || {})[k] || {}).sells || 0;
+        const usdcl = (pairs || []).filter((p) => {
+          const b = String((p.baseToken || {}).address || '').toLowerCase(), q = String((p.quoteToken || {}).address || '').toLowerCase();
+          return (b === a ? STABLES.includes(q) : q === a && STABLES.includes(b)) && String(p.pairAddress || '').length === 42 && !(p.labels || []).some((l) => /^v[24]$/i.test(l));
+        });
+        const want = cardPool[sym];
+        const best = (want && usdcl.find((p) => String(p.pairAddress).toLowerCase() === want)) ||
+          usdcl.sort((x, y) => tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0];
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
         const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
-        const tx5 = best && best.txns && best.txns.m5 ? (best.txns.m5.buys || 0) + (best.txns.m5.sells || 0) : 0;
+        const tx5 = best ? tx(best, 'm5') : 0, tx1h = best ? tx(best, 'h1') : 0;
+        const onCard = !!want && !!best && String(best.pairAddress).toLowerCase() === want;
         out.push({
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
           logo: t.logo_url || t.image_url || t.icon_url || t.logo || t.image || (best && best.info && best.info.imageUrl) || null,
-          pair: best ? best.pairAddress : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), tx5,
-          p: best ? +best.priceUsd : t.nav_price ? +t.nav_price : null,
-          tier: vol5 < MIN_VOL5 ? 'none' : liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+          pair: best ? String(best.pairAddress).toLowerCase() : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), tx5, tx1h, onCard,
+          p: best ? stockUsd(best, a) : t.nav_price ? +t.nav_price : null,
+          // a card stock is always fightable on its card pool; others need some trading in the last hour
+          tier: !best ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
       }
     }
@@ -99,7 +120,7 @@ function pool(sym) {
     if (!r || !r.pair || r.tier === 'none') throw new Error('no eligible pool');
     const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/base/${r.pair}`, 5000);
     const p = (j.pairs || [j.pair])[0];
-    return { sym, p: +p.priceUsd, liq: Math.round((p.liquidity || {}).usd || 0), dex: p.dexId, tier: r.tier, t: Math.floor(Date.now() / 1000) };
+    return { sym, p: stockUsd(p, String(r.addr || '').toLowerCase()), liq: Math.round((p.liquidity || {}).usd || 0), dex: p.dexId, tier: r.tier, t: Math.floor(Date.now() / 1000) };
   });
 }
 
@@ -240,7 +261,8 @@ async function api(url, res) {
         const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/base/${addr}`, 5000);
         const p = (j.pairs || [j.pair]).filter(Boolean)[0];
         if (!p || !(+p.priceUsd > 0)) throw new Error('pool not found');
-        return { addr, p: +p.priceUsd, sym: p.baseToken && p.baseToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
+        const stable = STABLES.includes(String((p.baseToken || {}).address || '').toLowerCase());
+        return { addr, p: stable && +p.priceNative > 0 ? 1 / +p.priceNative : +p.priceUsd, sym: stable ? p.quoteToken && p.quoteToken.symbol : p.baseToken && p.baseToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
       }));
     }
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minVol5: MIN_VOL5, stocks: await roster() });
