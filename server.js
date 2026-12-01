@@ -413,7 +413,8 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !
 }
 if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
   try {
-    require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
+    require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined,
+      onlyStaked: process.env.MARATHON_VISIBLE !== '1' }); // hidden: no gas on empty races
   } catch (e) {
     console.log('[marathon] not started:', e.message);
   }
