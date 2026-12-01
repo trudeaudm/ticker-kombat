@@ -89,6 +89,7 @@ main{padding-block:16px 40px}
 .res .line{font:12px/1.8 'Press Start 2P',monospace;color:#fff}
 .res .row{justify-content:center;margin-top:14px}
 .hud{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:flex-end;gap:10px;padding:10px;pointer-events:none}
+#leave{pointer-events:auto;font:400 12px Bungee,sans-serif}
 .hud button{pointer-events:auto;font:400 15px/1 Bungee,sans-serif}
 .grid{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px;margin-top:18px}
 .panel{background:var(--panel);border:2px solid var(--edge);border-radius:14px;padding:16px}
@@ -121,7 +122,7 @@ main{padding-block:16px 40px}
 <main class="wrap">
   <div class="stage" id="stage">
     <div class="screen"><canvas id="cv" aria-label="Fight arena"></canvas>
-    <div class="hud" id="hud" hidden><button id="cheer">CHEER 📣</button></div></div>
+    <div class="hud" id="hud" hidden><button id="leave" class="ghost" hidden>← FIGHT CARDS</button><span style="flex:1"></span><button id="cheer">CHEER 📣</button></div></div>
     <div class="wbet" id="wbet" hidden></div>
     <div class="ov" id="sel">
       <div class="card">
@@ -625,11 +626,11 @@ function idlePose(f){const P={dx:0,dy:0,rot:0,arm:0};const A=f.ia;if(!A||G.mar)r
  return P}
 function wrapLines(s,maxW){const w=s.split(' '),L=[];let cur='';for(const x of w){const t=cur?cur+' '+x:x;if(cx.measureText(t).width>maxW&&cur){L.push(cur);cur=x}else cur=t}if(cur)L.push(cur);return L}
 function drawBubbles(){if(G.mar)return;
- for(const b of G.bub||[]){const f=b.f,dir=f.dir,hx=VW/2-dir*118+f.x,al=Math.min(1,b.t/120,(b.dur-b.t)/200);
+ for(const b of G.bub||[]){const f=b.f,dir=f.dir,hx=VW/2-dir*118+f.x,al=Math.min(1,b.t/80,(b.dur-b.t)/160);
   cx.save();cx.globalAlpha=Math.max(0,al);cx.font='11px "Press Start 2P"';const L=wrapLines(b.s,190),w=Math.max(...L.map(l=>cx.measureText(l).width))+22,h=L.length*16+14;
-  let x=hx-dir*40-w/2;x=Math.max(VX0+8,Math.min(VX1-8-w,x));const y=196-h-(b.t<120?(1-b.t/120)*10:0);
+  let x=dir>0?hx-56-w:hx+56;x=Math.max(VX0+8,Math.min(VX1-8-w,x));const y=Math.max(150,212-h/2)-(b.t<120?(1-b.t/120)*8:0);
   cx.fillStyle='#fff';cx.strokeStyle='#00113d';cx.lineWidth=3;rr(x,y,w,h,10);cx.fill();cx.stroke();
-  const tx=Math.max(x+14,Math.min(x+w-14,hx));cx.beginPath();cx.moveTo(tx-8,y+h-1);cx.lineTo(tx+dir*4,y+h+14);cx.lineTo(tx+8,y+h-1);cx.closePath();cx.fill();
+  const ex=dir>0?x+w-1:x+1,ty=y+h/2;cx.beginPath();cx.moveTo(ex,ty-7);cx.lineTo(ex+dir*14,ty+4);cx.lineTo(ex,ty+7);cx.closePath();cx.fill();
   cx.fillStyle='#00113d';cx.textAlign='center';L.forEach((l,i)=>cx.fillText(l,x+w/2,y+20+i*16));cx.restore()}
  for(const x of G.shouts||[]){const al=Math.min(1,(1300-x.t)/300);cx.save();cx.globalAlpha=al;cx.font='17px Bungee';cx.textAlign='center';cx.lineWidth=5;cx.strokeStyle='#00113d';
   const y=VH-150-x.t/30;cx.strokeText(x.s,x.x,y);cx.fillStyle='#ffd60a';cx.fillText(x.s,x.x,y);cx.restore()}}
@@ -653,7 +654,7 @@ function start(){
  audioInit();AC&&AC.resume&&AC.resume();
  if(!S.watch){if(S.pts<S.stake)return;
  S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart()}
- resetScene();S.phase='intro';G.t0=performance.now();
+ resetScene();S.phase='intro';G.t0=performance.now();$('#leave').hidden=!S.watch;
  const [A,B]=curPair(),W_=S.watch,t0=G.t0;
  const wait=W_?Math.max(0,W_.start*1000-Date.now()):0;G.waitUntil=W_?performance.now()+wait:0;
  const srcP=W_?cardSource(W_):prepFeed(A,B);
@@ -956,7 +957,8 @@ async function loadMain(){
   ME=b;const now=Date.now()/1000;
   const fmtT=t=>new Date(t*1000).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'});
   const state=b.result?(b.result===3?'Refunded':`${b.result===1?b.A:b.B} won${b.isKo?' by KO':''}`):now<b.start?`Bell ${fmtT(b.start)}`:now<b.end?`Fighting until ${fmtT(b.end)}`:'Awaiting result';
-  box.innerHTML=`<b style="color:#fff">${esc(b.A)} vs ${esc(b.B)}</b> · ${esc(state)}<br>Pools ${usd(b.poolA)} / ${usd(b.poolB)} · KO at ${(b.ko/100).toFixed(1)}%`;
+  const stale=!(now<b.end&&!b.result);
+  box.innerHTML=stale?'Real USDC fights run nonstop on the fight cards above. Tap <b style="color:#fff">REAL USDC</b>, pick a bout and back a side.':`<b style="color:#fff">${esc(b.A)} vs ${esc(b.B)}</b> · ${esc(state)}<br>Pools ${usd(b.poolA)} / ${usd(b.poolB)} · KO at ${(b.ko/100).toFixed(1)}%`;
   $('#meA').textContent='Back '+b.A;$('#meB').textContent='Back '+b.B;
   $('#mebet').hidden=!(now<b.start&&!b.result);
   if(acct&&b.result){const c=u(words(await call(ARENA,'0xa0c7f71c'+pad(id.toString(16))+pad(acct)))[0]);$('#meclaim').hidden=c===0n;$('#meclaim').textContent='Claim '+usd(c)}
@@ -1181,6 +1183,10 @@ function nextRound(c,s){
  for(let r=s.round;r<c.bo;r++){const st=bell+120*r;if(t<st+60)return{r,start:st,end:st+60}}
  return null;
 }
+function leaveWatch(){try{G.src&&G.src.close&&G.src.close()}catch(e){}clearInterval(WB);clearInterval(BRK);
+ S.watch=null;S.phase='sel';G.over=null;$('#hud').hidden=true;$('#wbet').hidden=true;$('#resv').hidden=true;$('#sel').hidden=false;
+ renderSel();resetScene();loadStatus().catch(()=>{}).then(renderRounds);($('#stage')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}
+$('#leave').onclick=()=>{play('select');leaveWatch()};
 let WB=null;
 function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
  const draw=async()=>{const W_=S.watch;if(!W_||!(S.phase==='intro'||S.phase==='fight')){el.hidden=true;if(!W_)clearInterval(WB);return}
@@ -1201,7 +1207,7 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
 function watchCard(i){const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
  const nr=nextRound(c,s);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start();watchBet();
+ S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start();watchBet();$('#leave').hidden=false;
  if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
  try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB)}catch(e){console.warn('[swaps]',e)}
