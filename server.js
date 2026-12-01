@@ -37,7 +37,7 @@ function cached(key, ttlMs, fn) {
 // Stocks on the live fight cards, read from the contract itself: ticker -> token address (the non-USDC side of
 // each card's pool). Keeps a card stock on the site even when Coinbase's list drops it (as happened to AAPL).
 function cardStocks() {
-  return cached('cardStocks', 10 * 60 * 1000, async () => {
+  return cached('cardStocks', 2 * 60 * 1000, async () => {
     if (!process.env.ROUNDS) return [];
     const { ethers } = require('ethers');
     const prov = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true });
@@ -314,6 +314,15 @@ if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
 }
 
 // Marathon races need start/finish snapshots and an odds mark every couple of minutes while betting is open.
+// Card rotation: at most 4 live USDC cards; a card with no wagers for a window rotates out for the best unused pair.
+if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !== 'off') {
+  try {
+    require('./keeper/rotate').startRotation({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, roster, rpc: process.env.BASE_RPC || undefined,
+      idleWindows: +process.env.ROTATE_IDLE_WINDOWS || 1 });
+  } catch (e) {
+    console.log('[rotate] not started:', e.message);
+  }
+}
 if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
   try {
     require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
