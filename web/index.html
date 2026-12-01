@@ -206,6 +206,32 @@ const F={
  AMZN:{n:'Amazon',nick:'Same-Day',c:'#ff9a1f',d:'#7a3d00',p:224.8,mv:'SAME-DAY UPPERCUT',acc:'smile',addr:'0xb200000000000000000000d9192b6B456483C2E8'},
  MSTR:{n:'Strategy',nick:'The Treasury',c:'#ff6a2b',d:'#7a2100',p:81.54,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
 };
+/* Each fighter's robot is themed on its company: head shape, eyes, headgear and colors. Generic shapes only (no
+   company logos are drawn here). Stocks without an entry get a mix picked from their ticker, so no two look alike.
+   head: box | round | dome | hex | notch (memory card) | cone (rocket nose) | tv
+   eye:  visor | twin | mono | led
+   acc:  pins bolt leaf pane loop dots smile horn contacts fins ring petals chip coin orb feather arrow antenna crown */
+const THEME={
+ NVDA:{head:'box',eye:'led',acc:'pins'},TSLA:{head:'dome',eye:'visor',acc:'bolt'},AAPL:{head:'round',eye:'twin',acc:'leaf'},
+ MSFT:{head:'box',eye:'visor',acc:'pane'},META:{head:'round',eye:'visor',acc:'loop'},GOOGL:{head:'dome',eye:'twin',acc:'dots'},
+ AMZN:{head:'box',eye:'visor',acc:'smile'},MSTR:{head:'hex',eye:'mono',acc:'horn'},
+ SNDK:{head:'notch',eye:'led',acc:'contacts',c:'#ff3b3b',d:'#6e0b0b',nick:'The Memory Card',mv:'FLASH WRITE'},
+ SPCX:{head:'cone',eye:'mono',acc:'fins',c:'#e8edf5',d:'#33405e',nick:'Liftoff',mv:'MAX Q SMASH'},
+ ORCL:{head:'round',eye:'visor',acc:'ring',c:'#ff4433',d:'#701008',nick:'The Database',mv:'TABLE DROP'},
+ BE:{head:'round',eye:'twin',acc:'petals',c:'#3fd0a8',d:'#0d5c47',nick:'Fuel Cell',mv:'BLOOM BURST'},
+ SKHY:{head:'box',eye:'led',acc:'chip',c:'#ff8a1f',d:'#73350a',nick:'The Stack',mv:'HBM HAYMAKER'},
+ AMD:{head:'hex',eye:'visor',acc:'arrow',c:'#f04a4a',d:'#5c0f0f',nick:'Red Team',mv:'CORE COUNT COMBO'},
+ COIN:{head:'round',eye:'mono',acc:'coin',c:'#3d74ff',d:'#0d2a8a',nick:'The Exchange',mv:'ORDER BOOK SLAM'},
+ PLTR:{head:'dome',eye:'mono',acc:'orb',c:'#c9d1e0',d:'#2e3648',nick:'The Seer',mv:'FORESIGHT STRIKE'},
+ HOOD:{head:'round',eye:'twin',acc:'feather',c:'#36e05a',d:'#0b5a1b',nick:'The Outlaw',mv:'ZERO FEE FLURRY'},
+ NFLX:{head:'tv',eye:'visor',acc:'antenna',c:'#ff3048',d:'#5e0812',nick:'Binge Bot',mv:'NEXT EPISODE'},
+ CRCL:{head:'round',eye:'twin',acc:'coin',c:'#5fb8ff',d:'#123f6b',nick:'Stable Hands',mv:'PEG PUNCH'}
+};
+const HEADS=['box','round','dome','hex','notch','tv'],EYES=['visor','twin','mono','led'],
+ ACCS=['pins','bolt','leaf','pane','loop','dots','horn','contacts','ring','petals','chip','coin','orb','feather','arrow','antenna','crown'];
+const looks=t=>{const k=[...t].reduce((h,c)=>(h*131+c.charCodeAt(0))>>>0,17),T=THEME[t]||{};
+ return {head:T.head||HEADS[k%HEADS.length],eye:T.eye||EYES[(k>>>4)%EYES.length],acc:T.acc||ACCS[(k>>>8)%ACCS.length]}};
+for(const t in THEME){const T=THEME[t];if(F[t])F[t].acc=T.acc}
 const CARD=[['NVDA','TSLA'],['AAPL','AMZN'],['META','GOOGL'],['MSTR','AMZN']];let BOUTS=[...CARD];
 const POOL={};/* ticker -> {tier, liq, dex} from /api/roster */
 const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
@@ -222,6 +248,7 @@ function logoImg(t){let L=LOGO_IMG[t];if(L)return L.ok?L.img:null;
  L=LOGO_IMG[t]={k:0,ok:false,img:new Image()};const u=logoUrls(t);L.img.crossOrigin='anonymous';
  L.img.onload=()=>{L.ok=true};L.img.onerror=()=>{if(++L.k<u.length)L.img.src=u[L.k]};L.img.src=u[0];return null}
 function addFighter(x){
+ if(!F[x.t]&&THEME[x.t]&&THEME[x.t].c){const T=THEME[x.t];F[x.t]={n:x.name||x.t,nick:T.nick||x.t,c:T.c,d:T.d,p:x.p||100,mv:T.mv||x.t+' BREAKOUT',acc:T.acc,addr:x.addr}}
  if(!F[x.t]){const h=hue(x.t);F[x.t]={n:x.name||x.t,nick:(x.name||x.t).replace(/,? (Inc|Corp|Corporation|Holdings|Ltd|plc|Co)\.?$/i,'').slice(0,18),c:`hsl(${h} 85% 58%)`,d:`hsl(${h} 70% 26%)`,p:x.p||100,mv:x.t+' BREAKOUT',acc:['pins','bolt','leaf','pane','loop','dots','smile','horn'][h%8],addr:x.addr}}
  else if(x.p)F[x.t].p=x.p;
  if(x.logo&&!F[x.t].logo){F[x.t].logo=x.logo;delete LOGO_IMG[x.t];delete LOGO_K[x.t]}
@@ -937,11 +964,11 @@ function drawFighter(f,t){
  const htl=DP&&DP.head||0;if(htl){cx.save();cx.translate(0,hy+60);cx.rotate(dir*htl);cx.translate(0,-(hy+60))}
  cx.save();if(hdx){cx.translate(hdx,Math.abs(hdx)*.25);cx.translate(0,hy+60);cx.rotate(hdx*.012);cx.translate(0,-(hy+60))
   cx.strokeStyle='#8a94b8';cx.lineWidth=5;cx.beginPath();for(let i=0;i<5;i++){const yy=hy+58+i*3;cx.moveTo(-10-hdx*(1-i/5)*.3,yy);cx.lineTo(10-hdx*(1-i/5)*.3,yy)}cx.stroke()}
- cx.fillStyle=c;rr(-36,hy,72,62,f.f.acc==='leaf'?31:16);cx.fill();
- cx.fillStyle='#00113d';rr(-30,hy+18,60,20,8);cx.fill();
- if(hh>.3||f.ko){cx.strokeStyle='#ff3b5c';cx.lineWidth=4;for(const ex of [-14,12]){cx.beginPath();cx.moveTo(dir*ex-5,hy+22);cx.lineTo(dir*ex+5,hy+34);cx.moveTo(dir*ex+5,hy+22);cx.lineTo(dir*ex-5,hy+34);cx.stroke()}}
- else{cx.fillStyle='#fff';rr(dir*4,hy+22,12,12,3);cx.fill();rr(dir*20-6,hy+22,12,12,3);cx.fill()}
- acc(f,hy,c,d);cx.restore();if(htl)cx.restore();
+ const LK=looks(f.t);
+ if(LK.acc==='fins'||LK.acc==='petals')accBack(LK.acc,hy,c,d,t);
+ headShape(LK.head,hy,c,d);
+ drawEyes(LK.eye,hy,dir,hh>.3||f.ko,t);
+ acc(f,hy,c,d,LK.acc,t);cx.restore();if(htl)cx.restore();
  // front arm (punch): spring-loaded, shoots out and snaps back past rest
  const pr=p>0?springReach(p)*105:0,fk=fake>0?Math.sin(fake*Math.PI)*52:0,reach=fk>0?Math.max(pr,fk):Math.max(pr,-14);
  const ext=Math.max(0,reach)/105,guardY=-206+y0+Math.sin(t/260+1)*3; // lead hand up by the chin until it fires
@@ -953,8 +980,50 @@ function drawFighter(f,t){
  if(p>.3){cx.strokeStyle='#ffffffaa';cx.lineWidth=3;for(let i=0;i<3;i++){cx.beginPath();cx.moveTo(fist[0]-dir*(30+i*14),fist[1]-12+i*12);cx.lineTo(fist[0]-dir*(60+i*18),fist[1]-12+i*12);cx.stroke()}}
  cx.restore();cx.textAlign='left';cx.restore();cx.globalAlpha=1;
 }
-function acc(f,hy,c,d){
- const a=f.f.acc;cx.fillStyle=d;cx.strokeStyle=d;cx.lineWidth=4;
+function headShape(h,hy,c,d){
+ cx.fillStyle=c;
+ if(h==='round'){rr(-36,hy,72,62,31);cx.fill()}
+ else if(h==='dome'){cx.beginPath();cx.moveTo(-38,hy+62);cx.lineTo(-38,hy+30);cx.arc(0,hy+30,38,Math.PI,0);cx.lineTo(38,hy+62);cx.closePath();cx.fill()}
+ else if(h==='hex'){cx.beginPath();cx.moveTo(-22,hy-2);cx.lineTo(22,hy-2);cx.lineTo(40,hy+30);cx.lineTo(22,hy+62);cx.lineTo(-22,hy+62);cx.lineTo(-40,hy+30);cx.closePath();cx.fill()}
+ else if(h==='notch'){cx.beginPath();cx.moveTo(-36,hy+62);cx.lineTo(-36,hy+4);cx.lineTo(16,hy+4);cx.lineTo(36,hy+20);cx.lineTo(36,hy+62);cx.closePath();cx.fill()}
+ else if(h==='cone'){cx.beginPath();cx.moveTo(-34,hy+62);cx.lineTo(-34,hy+24);cx.quadraticCurveTo(-30,hy-18,0,hy-34);cx.quadraticCurveTo(30,hy-18,34,hy+24);cx.lineTo(34,hy+62);cx.closePath();cx.fill();
+  cx.fillStyle=d;cx.fillRect(-34,hy+48,68,6)}
+ else if(h==='tv'){rr(-42,hy+2,84,60,10);cx.fill();cx.fillStyle=d;rr(-36,hy+8,72,48,8);cx.fill();cx.fillStyle=c}
+ else{rr(-36,hy,72,62,16);cx.fill()}
+}
+function drawEyes(e,hy,dir,hurt,t){
+ if(e==='mono'){cx.fillStyle='#00113d';cx.beginPath();cx.arc(dir*4,hy+30,15,0,7);cx.fill();
+  if(hurt){cx.strokeStyle='#ff3b5c';cx.lineWidth=4;cx.beginPath();cx.moveTo(dir*4-7,hy+23);cx.lineTo(dir*4+7,hy+37);cx.moveTo(dir*4+7,hy+23);cx.lineTo(dir*4-7,hy+37);cx.stroke()}
+  else{cx.fillStyle='#fff';cx.beginPath();cx.arc(dir*8,hy+30,7,0,7);cx.fill();cx.fillStyle='#7fe7ff';cx.beginPath();cx.arc(dir*10,hy+30,3,0,7);cx.fill()}
+  return}
+ if(e==='twin'){cx.fillStyle='#00113d';for(const ex of [-12,12]){cx.beginPath();cx.arc(dir*4+ex,hy+28,10,0,7);cx.fill()}
+  if(hurt){cx.strokeStyle='#ff3b5c';cx.lineWidth=4;for(const ex of [-12,12]){const x=dir*4+ex;cx.beginPath();cx.moveTo(x-5,hy+23);cx.lineTo(x+5,hy+33);cx.moveTo(x+5,hy+23);cx.lineTo(x-5,hy+33);cx.stroke()}}
+  else{cx.fillStyle='#fff';for(const ex of [-12,12]){cx.beginPath();cx.arc(dir*7+ex,hy+27,5,0,7);cx.fill()}}
+  return}
+ if(e==='led'){cx.fillStyle='#00113d';rr(-30,hy+20,60,16,4);cx.fill();
+  const on=hurt?'#ff3b5c':'#7dff6a';for(let i=0;i<6;i++){cx.fillStyle=(Math.floor(t/140)+i)%6<4||hurt?on:'#1d3b1a';cx.fillRect(-26+i*9+(dir>0?2:0),hy+24,6,8)}
+  return}
+ cx.fillStyle='#00113d';rr(-30,hy+18,60,20,8);cx.fill();
+ if(hurt){cx.strokeStyle='#ff3b5c';cx.lineWidth=4;for(const ex of [-14,12]){cx.beginPath();cx.moveTo(dir*ex-5,hy+22);cx.lineTo(dir*ex+5,hy+34);cx.moveTo(dir*ex+5,hy+22);cx.lineTo(dir*ex-5,hy+34);cx.stroke()}}
+ else{cx.fillStyle='#fff';rr(dir*4,hy+22,12,12,3);cx.fill();rr(dir*20-6,hy+22,12,12,3);cx.fill()}
+}
+/* gear drawn behind the head */
+function accBack(a,hy,c,d,t){
+ if(a==='fins'){cx.fillStyle=d;cx.beginPath();cx.moveTo(-34,hy+30);cx.lineTo(-52,hy+62);cx.lineTo(-34,hy+58);cx.moveTo(34,hy+30);cx.lineTo(52,hy+62);cx.lineTo(34,hy+58);cx.fill()}
+ if(a==='petals'){for(let i=0;i<8;i++){const an=i/8*Math.PI*2+t/2400;cx.fillStyle=i%2?'#ffd60a':'#7dffcf';cx.beginPath();cx.ellipse(Math.cos(an)*40,hy+30+Math.sin(an)*40,10,18,an+Math.PI/2,0,7);cx.fill()}}
+}
+function acc(f,hy,c,d,a,t=0){
+ a=a||f.f.acc;cx.fillStyle=d;cx.strokeStyle=d;cx.lineWidth=4;
+ if(a==='contacts'){cx.fillStyle='#ffd23f';for(let i=0;i<6;i++)cx.fillRect(-30+i*9,hy+46,6,12)}
+ if(a==='fins'){cx.fillStyle='#ff5a3c';cx.beginPath();cx.arc(0,hy-30,4,0,7);cx.fill()} /* nose-cone beacon */
+ if(a==='ring'){cx.strokeStyle='#ff6a5a';cx.lineWidth=5;cx.beginPath();cx.ellipse(0,hy-12,30,8,0,0,7);cx.stroke()}
+ if(a==='chip'){cx.fillStyle='#c0c8d8';for(let i=0;i<4;i++){cx.fillRect(-44,hy+10+i*12,8,5);cx.fillRect(36,hy+10+i*12,8,5)}}
+ if(a==='coin'){cx.fillStyle='#ffd23f';cx.beginPath();cx.arc(0,hy-16,13,0,7);cx.fill();cx.strokeStyle='#b38f00';cx.lineWidth=3;cx.beginPath();cx.arc(0,hy-16,8,0,7);cx.stroke()}
+ if(a==='orb'){const g=cx.createRadialGradient(-3,hy-22,2,0,hy-18,13);g.addColorStop(0,'#fff');g.addColorStop(1,'#6d7cff');cx.fillStyle=g;cx.beginPath();cx.arc(0,hy-18,12,0,7);cx.fill();cx.fillStyle=d;cx.fillRect(-4,hy-7,8,8)}
+ if(a==='feather'){cx.fillStyle='#ffffff';cx.beginPath();cx.ellipse(20,hy-14,6,20,.5,0,7);cx.fill();cx.strokeStyle=d;cx.lineWidth=2;cx.beginPath();cx.moveTo(12,hy+2);cx.lineTo(28,hy-28);cx.stroke()}
+ if(a==='arrow'){cx.fillStyle='#fff';cx.beginPath();cx.moveTo(-14,hy-6);cx.lineTo(10,hy-30);cx.lineTo(10,hy-16);cx.lineTo(-4,hy-6);cx.fill()}
+ if(a==='antenna'){cx.strokeStyle='#c0c8d8';cx.lineWidth=3;cx.beginPath();cx.moveTo(-6,hy+2);cx.lineTo(-22,hy-24);cx.moveTo(6,hy+2);cx.lineTo(22,hy-24);cx.stroke();cx.fillStyle='#ff3b5c';cx.beginPath();cx.arc(-22,hy-24,4,0,7);cx.arc(22,hy-24,4,0,7);cx.fill()}
+ if(a==='crown'){cx.fillStyle='#ffd23f';cx.beginPath();cx.moveTo(-24,hy+2);cx.lineTo(-24,hy-16);cx.lineTo(-12,hy-6);cx.lineTo(0,hy-22);cx.lineTo(12,hy-6);cx.lineTo(24,hy-16);cx.lineTo(24,hy+2);cx.fill()}
  if(a==='pins')for(let i=-3;i<=3;i++){cx.fillRect(i*9-2,hy-10,5,12)}
  if(a==='bolt'){cx.fillStyle='#ffd60a';cx.beginPath();cx.moveTo(4,hy-30);cx.lineTo(-10,hy-4);cx.lineTo(2,hy-6);cx.lineTo(-4,hy+8);cx.lineTo(12,hy-14);cx.lineTo(0,hy-12);cx.fill()}
  if(a==='leaf'){cx.fillStyle='#00e58f';cx.beginPath();cx.ellipse(8,hy-12,8,14,.6,0,7);cx.fill()}
@@ -1526,7 +1595,7 @@ loadMain();setInterval(loadMain,60000);
 
 $('#pts').textContent=fmt(S.pts);renderSel();renderLB();setInterval(renderLB,60000);requestAnimationFrame(frame);
 setInterval(loadRoster,60000);loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
-if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,celebrate}; /* test hook */
+if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,celebrate,pair(A,B){for(const t of [A,B])if(!F[t])addFighter({t});G.a=mk(A,1);G.b=mk(B,-1)}}; /* test hook */
 }
 </script>
 
