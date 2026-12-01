@@ -1106,7 +1106,7 @@ async function backRound(ci,side){
  }catch(e){setW('Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
 }
 /* ---------- stock rewards: swap USDC winnings into the winning stock (StockSwapper) ---------- */
-const SWAPPER_ADDR='';/* set after deploying StockSwapper (or ?swapper=0x… for testing) */
+const SWAPPER_ADDR='0xfe70f02c632d819d6e63c13b95d0097d0bd4868e';/* set after deploying StockSwapper (or ?swapper=0x… for testing) */
 const STOCK_DEFAULT=false;/* flip to true to make stock payouts the default */
 const SWAPPER=(new URLSearchParams(location.search).get('swapper')||SWAPPER_ADDR).trim();
 const USDC_ADDR='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
