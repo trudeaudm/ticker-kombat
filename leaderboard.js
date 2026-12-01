@@ -8,6 +8,8 @@ const CONTRACTS = [...new Set([
   process.env.ARENA || '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e',
   '0x06ffab216e0245d12665a8b7a32c706057c92a41',
   '0x237dbd608d1647311e869244cbeb5d7f90cce53e',
+  '0x4a19b861cd2f99fc9662d8154340bb337ef588ed',
+  '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7',
 ].filter(Boolean).map((a) => a.toLowerCase()))];
 const T_BACKED5 = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256): rounds, marathon
 const T_BACKED4 = '0xb4927522049a4d0c858d4101e3fae8646754eda3c5cb9455905d84ef9c03ea6a'; // Backed(uint256,address,uint8,uint256): arena
@@ -43,8 +45,8 @@ async function deployBlock(latest) {
 
 const stats = new Map(); // addr -> {wagered, collected, bets}
 // Every rounds/marathon bet per wallet, so the pages can list (and claim) bets this browser never saw.
-const ROUNDS_SET = new Set([process.env.ROUNDS, '0x06ffab216e0245d12665a8b7a32c706057c92a41'].filter(Boolean).map((a) => a.toLowerCase()));
-const MARATHON_SET = new Set([process.env.MARATHON, '0x237dbd608d1647311e869244cbeb5d7f90cce53e'].filter(Boolean).map((a) => a.toLowerCase()));
+const ROUNDS_SET = new Set([process.env.ROUNDS, '0x4a19b861cd2f99fc9662d8154340bb337ef588ed', '0x06ffab216e0245d12665a8b7a32c706057c92a41'].filter(Boolean).map((a) => a.toLowerCase()));
+const MARATHON_SET = new Set([process.env.MARATHON, '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7', '0x237dbd608d1647311e869244cbeb5d7f90cce53e'].filter(Boolean).map((a) => a.toLowerCase()));
 const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side, amt})
 let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
 
