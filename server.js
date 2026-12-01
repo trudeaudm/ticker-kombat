@@ -13,7 +13,10 @@ const MAIN_LIQ = +process.env.MAIN_LIQ || 250000;
 const WILD_LIQ = +process.env.WILD_LIQ || 25000;
 // A stock also needs real trading right now: at least this much USD volume in its pool over the last 5 minutes.
 const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; kept for /api/roster)
-const MIN_TX1H = +process.env.MIN_TX1H || 6; // trades in the last hour on the stock's one pool
+// Activity on the stock's one pool, in trades over the last hour: below MIN_TX1H a stock doesn't fight (a round
+// needs trades at both ends of its minute to move), and a main card needs MAIN_TX1H as well as MAIN_LIQ.
+const MIN_TX1H = +process.env.MIN_TX1H || 60; // about one a minute
+const MAIN_TX1H = +process.env.MAIN_TX1H || 180; // about three a minute
 const UA = 'ticker-kombat/1.0';
 const cache = new Map();
 
@@ -95,7 +98,7 @@ function roster() {
         });
         const want = cardPool[sym];
         const best = (want && usdcl.find((p) => String(p.pairAddress).toLowerCase() === want)) ||
-          usdcl.sort((x, y) => tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0];
+          usdcl.sort((x, y) => (+((y.volume || {}).h1) || 0) - (+((x.volume || {}).h1) || 0) || tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0]; // most dollar volume in the last hour
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
         const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
         const tx5 = best ? tx(best, 'm5') : 0, tx1h = best ? tx(best, 'h1') : 0;
@@ -106,7 +109,7 @@ function roster() {
           pair: best ? String(best.pairAddress).toLowerCase() : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), tx5, tx1h, onCard,
           p: best ? stockUsd(best, a) : t.nav_price ? +t.nav_price : null,
           // a card stock is always fightable on its card pool; others need some trading in the last hour
-          tier: !best ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+          tier: !best ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
       }
     }
@@ -265,7 +268,7 @@ async function api(url, res) {
         return { addr, p: stable && +p.priceNative > 0 ? 1 / +p.priceNative : +p.priceUsd, sym: stable ? p.quoteToken && p.quoteToken.symbol : p.baseToken && p.baseToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
       }));
     }
-    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minVol5: MIN_VOL5, stocks: await roster() });
+    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H, stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));
