@@ -63,6 +63,8 @@ contract KombatRounds {
         address pool;
         uint8 kind; // 1 = v3 / Slipstream (the only kind accepted)
         bool inv; // stock is token1, so the pool's price must be inverted
+        address bridge; // when the pool quotes the stock in another token (e.g. WETH): that token's USDC pool, else 0
+        bool binv; // that token is the bridge pool's token1
     }
 
     struct Card {
@@ -249,23 +251,45 @@ contract KombatRounds {
         uint8 bo,
         uint64 ko
     ) external onlyCurator returns (uint256 id) {
+        return _add([stockA, stockB], [poolA, poolB], [address(0), address(0)], [tickA, tickB], bo, ko);
+    }
+
+    /// @notice Add a card whose pools may quote a stock in another token (e.g. WETH). For such a side, `bridges`
+    ///         names that token's USDC pool (v3 / Slipstream), and the stock is scored in dollars: its price in
+    ///         the token times the token's dollar price, both read from onchain price history at the same seconds.
+    ///         Use address(0) for a side whose pool is already stock/USDC.
+    function addCardVia(
+        address[2] calldata stocks,
+        address[2] calldata pools,
+        address[2] calldata bridges,
+        bytes8[2] calldata ticks,
+        uint8 bo,
+        uint64 ko
+    ) external onlyCurator returns (uint256 id) {
+        return _add(stocks, pools, bridges, ticks, bo, ko);
+    }
+
+    function _add(address[2] memory stocks, address[2] memory pools, address[2] memory bridges, bytes8[2] memory ticks, uint8 bo, uint64 ko)
+        internal
+        returns (uint256 id)
+    {
         if (bo != 1 && bo != 3) revert BadParams();
         if (liveCount >= maxLive) revert TooManyLive();
         liveCount += 1;
         Card storage c = cards.push();
-        c.a = _side(stockA, poolA);
-        c.b = _side(stockB, poolB);
-        if (msg.sender != owner) { // the curator may only list stock/USDC pools
-            if (_quote(c.a) != address(token) || _quote(c.b) != address(token)) revert BadPool();
+        c.a = _side(stocks[0], pools[0], bridges[0]);
+        c.b = _side(stocks[1], pools[1], bridges[1]);
+        if (msg.sender != owner) { // the curator may only list pools that end in USDC (directly or through a bridge)
+            if ((bridges[0] == address(0) && _quote(c.a) != address(token)) || (bridges[1] == address(0) && _quote(c.b) != address(token))) revert BadPool();
         }
-        c.tickA = tickA;
-        c.tickB = tickB;
+        c.tickA = ticks[0];
+        c.tickB = ticks[1];
         c.live = true;
         c.bo = bo;
         c.ko = ko;
         c.bell = uint64(_nextBell());
         id = cards.length - 1;
-        emit CardAdded(id, poolA, poolB, tickA, tickB, bo, ko);
+        emit CardAdded(id, pools[0], pools[1], ticks[0], ticks[1], bo, ko);
     }
 
     /// @notice Switch a card on or off. Off only stops new stakes: a fight already under way still scores and pays.
@@ -471,6 +495,11 @@ contract KombatRounds {
         return (c.a.pool, c.b.pool, c.tickA, c.tickB, c.live, c.bo, c.ko);
     }
 
+    /// @notice Each side's bridge pool (0 = the side's pool is stock/USDC).
+    function getBridges(uint256 card) external view returns (address bridgeA, address bridgeB) {
+        return (cards[card].a.bridge, cards[card].b.bridge);
+    }
+
     function getFight(uint256 id) external view returns (Fight memory) {
         return fights[id];
     }
@@ -545,8 +574,8 @@ contract KombatRounds {
     }
 
     function _roundDone(uint256 id, Fight storage f, Card storage c) internal {
-        int256 sa = _score(c.a, snaps[id], true);
-        int256 sb = _score(c.b, snaps[id], false);
+        int256 sa = _score(snaps[id], true);
+        int256 sb = _score(snaps[id], false);
         f.lastA = sa;
         f.lastB = sb;
         f.round += 1;
@@ -586,22 +615,34 @@ contract KombatRounds {
     }
 
     /// @dev tickCumulatives at start, start + SPOT, end - SPOT and end of the minute that began `ago` seconds ago.
+    /// @dev Ticks are log prices, so a stock's dollar tick is its tick in the quote token plus the quote token's
+    ///      dollar tick; the same holds for their time-weighted cumulatives. Returned already turned so that up =
+    ///      the stock got dearer in dollars.
     function _read(Side storage s, uint32 ago) internal view returns (bool ok, int256[4] memory x) {
         uint32[] memory q = new uint32[](4);
         q[0] = ago;
         q[1] = ago - uint32(SPOT);
         q[2] = ago - uint32(2 * LEG - SPOT);
         q[3] = ago - uint32(2 * LEG);
-        try IV3Pool(s.pool).observe(q) returns (int56[] memory tc, uint160[] memory) {
+        (ok, x) = _cum(s.pool, q, s.inv);
+        if (!ok || s.bridge == address(0)) return (ok, x);
+        (bool okB, int256[4] memory y) = _cum(s.bridge, q, s.binv);
+        if (!okB) return (false, x);
+        for (uint256 i; i < 4; i++) x[i] += y[i];
+    }
+
+    function _cum(address pool, uint32[] memory q, bool inv) internal view returns (bool ok, int256[4] memory x) {
+        try IV3Pool(pool).observe(q) returns (int56[] memory tc, uint160[] memory) {
             if (tc.length != 4) return (false, x);
-            return (true, [int256(tc[0]), int256(tc[1]), int256(tc[2]), int256(tc[3])]);
+            for (uint256 i; i < 4; i++) x[i] = inv ? -int256(tc[i]) : int256(tc[i]);
+            return (true, x);
         } catch {
             return (false, x);
         }
     }
 
     /// @dev Return from the start price (first SPOT seconds) to the end price (last SPOT seconds), in 1e-12 units.
-    function _score(Side storage s, Snap[4] storage sn, bool isA) internal view returns (int256) {
+    function _score(Snap[4] storage sn, bool isA) internal view returns (int256) {
         int256 x0 = isA ? sn[0].a0 : sn[0].b0;
         int256 x1 = isA ? sn[1].a0 : sn[1].b0;
         int256 x2 = isA ? sn[2].a0 : sn[2].b0;
@@ -609,8 +650,7 @@ contract KombatRounds {
         // average tick at each end, scaled by 1e6; one tick is a 1e-4 move, so 1e-6 tick = 100 score units
         int256 l1 = ((x1 - x0) * 1e6) / int256(SPOT);
         int256 l2 = ((x3 - x2) * 1e6) / int256(SPOT);
-        int256 d = (l2 - l1) * 100;
-        return s.inv ? -d : d;
+        return (l2 - l1) * 100; // the cumulatives were already turned to dollars-up in _read
     }
 
     function _choose(uint256 n, uint256 k) internal pure returns (uint256) {
@@ -625,6 +665,15 @@ contract KombatRounds {
 
     function _quote(Side memory s) internal view returns (address) {
         return s.inv ? IV3Pool(s.pool).token0() : IV3Pool(s.pool).token1();
+    }
+
+    function _side(address stock, address pool, address bridge) internal view returns (Side memory s) {
+        s = _side(stock, pool);
+        if (bridge == address(0)) return s;
+        Side memory b = _side(_quote(s), bridge); // the bridge prices the pool's quote token (e.g. WETH)...
+        if (_quote(b) != address(token)) revert BadPool(); // ...in USDC
+        s.binv = b.inv;
+        s.bridge = bridge;
     }
 
     function _side(address stock, address pool) internal view returns (Side memory s) {

@@ -225,7 +225,7 @@ function addFighter(x){
  if(!F[x.t]){const h=hue(x.t);F[x.t]={n:x.name||x.t,nick:(x.name||x.t).replace(/,? (Inc|Corp|Corporation|Holdings|Ltd|plc|Co)\.?$/i,'').slice(0,18),c:`hsl(${h} 85% 58%)`,d:`hsl(${h} 70% 26%)`,p:x.p||100,mv:x.t+' BREAKOUT',acc:['pins','bolt','leaf','pane','loop','dots','smile','horn'][h%8],addr:x.addr}}
  else if(x.p)F[x.t].p=x.p;
  if(x.logo&&!F[x.t].logo){F[x.t].logo=x.logo;delete LOGO_IMG[x.t];delete LOGO_K[x.t]}
- POOL[x.t]={tier:x.tier,liq:x.liq,dex:x.dex,pair:x.pair,tx5:x.tx5||0};
+ POOL[x.t]={tier:x.tier,liq:x.liq,dex:x.dex,pair:x.pair,tx5:x.tx5||0,bridge:x.bridge||null};
 }
 async function loadRoster(){
  try{const r=await fetchT('/api/roster',12000);if(!r.ok)return;const j=await r.json();
@@ -258,45 +258,57 @@ function sig(m){const t=[...m.keys()].sort((a,b)=>a-b),r=[];for(let i=1;i<t.leng
 function volKO(ma,mb,minutes,fallback){const a=sig(ma),b=sig(mb);if(!a||!b)return fallback;return Math.min(.08,Math.max(.0008,1.25*Math.sqrt(a*a+b*b)*Math.sqrt(minutes)))}
 const histKO=async(A,B,minutes,fb)=>{try{const [ma,mb]=await Promise.all([hist(A),hist(B)]);return volKO(ma,mb,minutes,fb)}catch(e){return fb}};
 /* every swap in the two pools, from Base logs via /api/swaps; one trade per arena tick */
-/* each side watches ONE pool: the stock's deepest USDC pool, the same one the contract scores. It is the only
+/* each side watches ONE pool (plus its bridge when quoted in WETH/cbBTC): the same one the contract scores. It is the only
    source of truth for punches, the % move, the lead and the trade feed; other pools are ignored. */
 async function sidePools(t,main){
  let L=[];try{const r=await fetchT('/api/pools?sym='+encodeURIComponent(t),6000);if(r.ok){const j=await r.json();L=(j.pools||[]).map(p=>({id:p.id,stock:j.stock,usdq:p.usdq}))}}catch(e){}
  const m=main?main.toLowerCase():L[0]?.id;if(!m)throw new Error('no pools for '+t);
  const st=L[0]?.stock;return [{id:m,stock:st,usdq:true}]}
-async function swapSource(tA,tB,opt,mainA,mainB){
- const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
+/* A side may watch a bridge pool too: when its pool quotes the stock in WETH (or cbBTC), the stock's dollar price is
+   its price in WETH times WETH's dollar price, so a stock that is flat in dollars stays flat while ETH moves. Ticks
+   are log prices, so the dollar tick is the pool's tick plus the bridge's tick: exactly what the contract adds. */
+async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  const SP=await Promise.all([sidePools(tA,mainA),sidePools(tB,mainB)]);
- const usd=await Promise.all([pq(SP[0][0].id),pq(SP[1][0].id)]);
+ const BR=[brA,brB].map(b=>b?String(b).toLowerCase():null);
+ const pq=async k=>{const P=SP[k][0];const r=await fetchT('/api/pair?addr='+P.id+(P.stock?'&stock='+P.stock:''),6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
+ const usd=await Promise.all([pq(0),pq(1)]);
  const side=new Map();SP.forEach((L,k)=>L.forEach(p=>side.set(p.id,k)));
- const pools=[...side.keys()],spec=SP.flat().map(p=>p.stock?p.id+'~'+p.stock:p.id);
+ const bside=new Map();BR.forEach((b,k)=>{if(b)bside.set(b,[...(bside.get(b)||[]),k])});
+ const USDC='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+ const spec=[...SP.flat().map(p=>p.stock?p.id+'~'+p.stock:p.id),...[...bside.keys()].map(b=>b+'~'+USDC)];
+ const pools=[...side.keys()];
  const sw=async after=>{const r=await fetchT(`/api/swaps?pools=${spec.join(',')}${after?'&after='+after:''}`,6000);if(!r.ok)throw 0;return r.json()};
- const ok=j=>[SP[0][0].id,SP[1][0].id].every(a=>j.pools[a]&&!j.pools[a].pending);
+ const need=[SP[0][0].id,SP[1][0].id,...bside.keys()];
+ const ok=j=>need.every(a=>j.pools[a]&&!j.pools[a].pending);
  let j;for(let i=0;i<14;i++){j=await sw('');if(ok(j))break;await new Promise(r=>setTimeout(r,700))}
  if(!ok(j))throw new Error('swap feed not ready: '+JSON.stringify(j.pools));
- /* price: each stablecoin pool moves its side relative to its own first price; other pools still throw jabs */
- const p0=new Map(),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
- const hasUsd=[0,1].map(k=>SP[k].some(p=>j.pools[p.id]?.usdq));
- /* the contract's view: each side's pool tick over time (up = the stock rose). A round scores
-    (average tick over its last 5s) - (average tick over its first 5s); 1 tick is about 0.01% */
- const TK=[0,1].map(k=>{const t=j.pools[SP[k][0].id]?.tk;return Number.isFinite(t)?[[Date.now()/1000,t]]:[]});
- const tkAvg=(k,t0,t1)=>{const L=TK[k];if(!L.length||t1<=t0)return null;let s=0;for(let i=0;i<L.length;i++){const a=Math.max(t0,L[i][0]),b=Math.min(t1,i+1<L.length?L[i+1][0]:Infinity);if(b>a)s+=L[i][1]*(b-a)}
+ /* price: each side moves from its starting dollar price by its pool's move times its bridge's move */
+ const cur=[...usd],Q=[],rS=[1,1],rB=[1,1],p0=new Map();let cursor=j.cursor,on=true;
+ for(const a of need){const p=j.pools[a]?.p;if(p>0)p0.set(a,p)}
+ /* the contract's view: each pool's tick over time (up = the stock, or the bridge's token, rose). A round scores
+    (average dollar tick over its last 5s) - (average over its first 5s); 1 tick is about 0.01% */
+ const TL=new Map();for(const a of need){const t=j.pools[a]?.tk;TL.set(a,Number.isFinite(t)?[[Date.now()/1000,t]]:[])}
+ const tkAvg=(L,t0,t1)=>{if(!L.length||t1<=t0)return null;let s=0;for(let i=0;i<L.length;i++){const a=Math.max(t0,L[i][0]),b=Math.min(t1,i+1<L.length?L[i+1][0]:Infinity);if(b>a)s+=L[i][1]*(b-a)}
   const first=L[0][0];if(first>t0)s+=L[0][1]*(Math.min(t1,first)-t0);return s/(t1-t0)};
+ const sideAvg=(k,t0,t1)=>{const a=tkAvg(TL.get(SP[k][0].id),t0,t1);if(a==null||!BR[k])return a;const b=tkAvg(TL.get(BR[k]),t0,t1);return b==null?null:a+b};
  const rate=n=>pools.reduce((s,a)=>s+(n.pools[a]?.rate||0),0);
  (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
-  next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift(),k=side.get(e.pool);if(k===undefined||!(e.p>0))continue;
-   if(!p0.has(e.pool)){p0.set(e.pool,e.p);if(!hasUsd[k]||e.usdq)continue}
-   if(e.usdq||!hasUsd[k])cur[k]=usd[k]*e.p/p0.get(e.pool);if(Number.isFinite(e.tk)&&e.pool===SP[k][0].id){const L=TK[k],n=Date.now()/1000;if(!L.length||L[L.length-1][1]!==e.tk)L.push([n,e.tk])}src.ev={...e,side:k?'b':'a'}}return[...cur]},
-  /* contract-style score so far for a round [S, S+60]: ticks moved per side, or null without tick data */
-  ticks(S){const n=Date.now()/1000,E=Math.min(n,S+60);if(!TK[0].length||!TK[1].length||E<=S)return null;
-   const st=k=>tkAvg(k,S,Math.min(S+5,E)),en=k=>tkAvg(k,Math.max(S,E-5),E);const a=en(0)-st(0),b=en(1)-st(1);return Number.isFinite(a)&&Number.isFinite(b)?{a,b}:null},
+  next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift();if(!e||!(e.p>0))continue;
+   if(Number.isFinite(e.tk)&&TL.has(e.pool)){const L=TL.get(e.pool),n=Date.now()/1000;if(!L.length||L[L.length-1][1]!==e.tk)L.push([n,e.tk])}
+   if(!p0.has(e.pool))p0.set(e.pool,e.p);
+   const bs=bside.get(e.pool);if(bs)bs.forEach(k=>{rB[k]=e.p/p0.get(e.pool);cur[k]=usd[k]*rS[k]*rB[k]});
+   const k=side.get(e.pool);if(k===undefined)continue; /* a bridge trade moves the price but throws no punch */
+   rS[k]=e.p/p0.get(e.pool);cur[k]=usd[k]*rS[k]*rB[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
+  /* contract-style score so far for a round [S, S+60]: dollar ticks moved per side, or null without tick data */
+  ticks(S){const n=Date.now()/1000,E=Math.min(n,S+60);if(E<=S)return null;
+   const mv=k=>{const st=sideAvg(k,S,Math.min(S+5,E)),en=sideAvg(k,Math.max(S,E-5),E);return st==null||en==null?NaN:en-st};const a=mv(0),b=mv(1);return Number.isFinite(a)&&Number.isFinite(b)?{a,b}:null},
   close(){on=false}};
  return src;
 }
 async function poolSource(A,B){
  if(POOL[A]?.pair&&POOL[B]?.pair){const wild=POOL[A].tier==='wild'||POOL[B].tier==='wild';
-  try{return await swapSource(A,B,{label:(wild?'WILDCARD · ':'')+'LIVE · EVERY SWAP',ko:await histKO(A,B,1,wild?.004:.002),len:LEN},POOL[A].pair,POOL[B].pair)}catch(e){console.warn('[swaps]',e)}}
+  try{return await swapSource(A,B,{label:(wild?'WILDCARD · ':'')+'LIVE · EVERY SWAP',ko:await histKO(A,B,1,wild?.004:.002),len:LEN},POOL[A].pair,POOL[B].pair,POOL[A].bridge,POOL[B].bridge)}catch(e){console.warn('[swaps]',e)}}
  const pq=async t=>{const r=await fetchT('/api/pool?sym='+t,6000);if(!r.ok)throw 0;return r.json()};
  const l=await Promise.all([pq(A),pq(B)]);const cur=[l[0].p,l[1].p];let on=true;
  const poll=async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(A),pq(B)]);if(q[0].p>0&&q[1].p>0){cur[0]=q[0].p;cur[1]=q[1].p}}catch(e){}}};poll();
@@ -1194,6 +1206,8 @@ const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}
 async function loadCards(){
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
  for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),ko:Number(u(w[6]))/1e12,poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
+ /* a side whose pool quotes the stock in WETH/cbBTC is scored in dollars through a bridge pool (contracts before bridges: none) */
+ await Promise.all(out.map(async c=>{try{const b=words(await call(RADDR,'0x6b23cb93'+pad(hx(c.i))));const z=x=>/^0+$/.test(x)?null:'0x'+x.slice(-40);c.bridgeA=z(b[0]);c.bridgeB=z(b[1])}catch(e){}}));
  RC.cards=out;loadRoster(); /* points mode offers the same pairs */
 }
 async function loadStatus(){
@@ -1438,10 +1452,10 @@ function watchCard(i,minR=0,fid=null){const c=RC.cards.find(x=>x.i===i),s=RC.st[
  if(fid!=null&&s.id!==fid){setW('That fight is over. The next fight on this card is taking wagers.');return}
  const nr=nextRound(c,s,minR);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,...nr};start();watchBet();$('#leave').hidden=false;
+ S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,bridgeA:c.bridgeA,bridgeB:c.bridgeB,...nr};start();watchBet();$('#leave').hidden=false;
  if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
- try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB)}catch(e){console.warn('[swaps]',e)}
+ try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB,W.bridgeA,W.bridgeB)}catch(e){console.warn('[swaps]',e)}
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const cur=await Promise.all([pq(W.poolA),pq(W.poolB)]);let on=true;
  (async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(W.poolA),pq(W.poolB)]);cur[0]=q[0];cur[1]=q[1]}catch(e){}}})();
