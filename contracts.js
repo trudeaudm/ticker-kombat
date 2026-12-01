@@ -1,0 +1,54 @@
+// Every Ticker Kombat contract on Base mainnet, in one place.
+//
+// The live KombatRounds / KombatMarathon come from the ROUNDS / MARATHON env vars on Render (the same
+// ones the keepers use), falling back to the defaults below. Retired contracts stay listed so players
+// can still see, and claim, bets they placed on them.
+//
+// After a redeploy: set the new address in Render (ROUNDS or MARATHON), update the default here, and
+// move the old address into `retired`. The pages read this list from GET /api/contracts.
+const ROUNDS_DEFAULT = '0x4a19b861cd2f99fc9662d8154340bb337ef588ed';
+const MARATHON_DEFAULT = '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7';
+const ARENA_DEFAULT = '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e';
+
+const RETIRED = {
+  rounds: [
+    '0x5d30fe84a7e26ae3faca1896cbda4be850f28881', // auto-payouts, 15s keeper grace (never used)
+    '0x06ffab216e0245d12665a8b7a32c706057c92a41', // first deploy, claim by hand (no auto-payouts)
+  ],
+  marathon: [
+    '0x237dbd608d1647311e869244cbeb5d7f90cce53e', // first deploy, claim by hand (no auto-payouts)
+  ],
+};
+// Contracts without claimForMany: refunds and wins there are only paid when the player claims.
+const MANUAL_ONLY = ['0x06ffab216e0245d12665a8b7a32c706057c92a41', '0x237dbd608d1647311e869244cbeb5d7f90cce53e', ARENA_DEFAULT];
+
+const lc = (a) => String(a || '').trim().toLowerCase();
+const ok = (a) => /^0x[0-9a-f]{40}$/.test(lc(a));
+const uniq = (xs) => [...new Set(xs.filter(ok).map(lc))];
+
+function contracts() {
+  const rounds = ok(process.env.ROUNDS) ? lc(process.env.ROUNDS) : ROUNDS_DEFAULT;
+  const marathon = ok(process.env.MARATHON) ? lc(process.env.MARATHON) : MARATHON_DEFAULT;
+  const arena = ok(process.env.ARENA) ? lc(process.env.ARENA) : ARENA_DEFAULT;
+  return {
+    rounds: { live: rounds, all: uniq([rounds, ROUNDS_DEFAULT, ...RETIRED.rounds]) },
+    marathon: { live: marathon, all: uniq([marathon, MARATHON_DEFAULT, ...RETIRED.marathon]) },
+    arena: { live: arena, all: uniq([arena, ARENA_DEFAULT]) },
+    manualOnly: uniq(MANUAL_ONLY),
+  };
+}
+
+/** 'rounds' | 'marathon' | 'arena' | '' for a contract address. */
+function kindOf(addr) {
+  const a = lc(addr), c = contracts();
+  for (const k of ['rounds', 'marathon', 'arena']) if (c[k].all.includes(a)) return k;
+  return '';
+}
+
+/** Every contract with player bets, for log scans. */
+function allContracts() {
+  const c = contracts();
+  return uniq([...c.rounds.all, ...c.marathon.all, ...c.arena.all]);
+}
+
+module.exports = { contracts, kindOf, allContracts };

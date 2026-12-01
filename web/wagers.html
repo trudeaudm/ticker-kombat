@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Every Ticker Kombat wager your wallet placed on Base: open fights, results round by round, winnings and refunds to collect.">
+<title>My Wagers · Ticker Kombat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Press+Start+2P&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* Same cabinet as the fight page: Base-blue, midnight, punch yellow, KO red. */
+:root{color-scheme:dark;--blue:#0047ff;--deep:#00113d;--ink:#fff;--y:#ffd60a;--red:#ff3b5c;--grn:#00e58f;--mute:#b9c6ff;--panel:#001a5c;--edge:#2a5cff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+[hidden]{display:none!important}
+body{background:var(--deep);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding-left:max(3vw,16px);padding-right:max(3vw,16px)}
+header{background:var(--blue);padding-block:12px}
+header .wrap{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
+.logo{font:400 clamp(22px,3.4vw,34px)/1 Bungee,Impact,sans-serif;color:#fff;text-shadow:3px 3px 0 var(--deep);text-decoration:none}
+.logo b{color:var(--y);font-weight:400}
+nav{display:flex;gap:6px;flex:1 1 auto;flex-wrap:wrap}
+nav a{color:#fff;text-decoration:none;font-weight:800;font-size:14px;padding:8px 10px;border-radius:8px}
+nav a:hover,nav a.on{background:rgba(0,17,61,.35)}nav a.on{color:var(--y)}
+button,.btn{font:inherit;cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 16px;font-weight:800;color:var(--deep);background:var(--y);box-shadow:0 4px 0 #b38f00;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:active,.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #b38f00}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.ghost{background:#fff;box-shadow:0 4px 0 #8ea4ff}
+.line{background:transparent;color:#fff;border:2px solid var(--edge);box-shadow:none;min-height:40px;font-size:14px}
+button[disabled]{opacity:.5;cursor:not-allowed}
+main{padding-block:18px 48px}
+h1{font:400 clamp(26px,5vw,40px)/1.05 Bungee,sans-serif;margin:0 0 4px;color:var(--y)}
+.sub{color:var(--mute);margin:0 0 14px;font-size:15px}
+.mono{font:11px/1.7 'Press Start 2P',monospace;overflow-wrap:anywhere}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.stat{background:var(--panel);border:2px solid var(--edge);border-radius:12px;padding:10px 12px}
+.stat span{display:block;font-size:12px;color:var(--mute);font-weight:600}
+.stat b{font:15px/1.5 'Press Start 2P',monospace;font-weight:400;color:#fff}
+.collect{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin-top:12px;padding:12px 14px;border-radius:14px;
+ background:linear-gradient(90deg,#3a2a00,#00113d);border:2px solid var(--y)}
+.collect p{margin:0;flex:1 1 240px;color:#fff3c4;font-size:14px}
+.collect .go{font:400 17px/1 Bungee,sans-serif;min-height:50px;padding:0 20px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
+.chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;font:10px/1 'Press Start 2P',monospace;padding:0 12px;min-height:40px}
+.chip.on{border-color:var(--y);color:var(--y)}
+.chip i{font-style:normal;color:var(--mute);margin-left:6px}
+#status{color:var(--mute);margin:10px 0}
+.ok{color:var(--grn)}.bad{color:var(--red)}
+.list{display:grid;gap:10px}
+.w{background:var(--panel);border:2px solid var(--edge);border-left-width:8px;border-radius:14px;padding:12px 14px;display:grid;gap:8px}
+.w.won{border-left-color:var(--grn)}.w.lost{border-left-color:var(--red)}.w.refund{border-left-color:#8ea4ff}.w.live,.w.open{border-left-color:var(--y)}
+.top{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.vs{font:400 clamp(18px,3.2vw,22px)/1.1 Bungee,sans-serif;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vs i{font:11px 'Press Start 2P',monospace;color:var(--mute);font-style:normal}
+.dot{width:12px;height:12px;border-radius:3px;display:inline-block;border:2px solid #00113d}
+.tag{font:9px/1 'Press Start 2P',monospace;padding:6px 7px;border-radius:6px;background:var(--deep);color:var(--mute);white-space:nowrap}
+.tag.wild{color:var(--red)}.tag.old{color:#ffb86b}
+.when{margin-left:auto;color:var(--mute);font-size:13px;white-space:nowrap}
+.res{font:400 18px/1 Bungee,sans-serif;white-space:nowrap}
+.mid{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;font-size:15px;color:#dfe6ff}
+.mid b{color:#fff}
+.rounds{display:flex;gap:6px;flex-wrap:wrap}
+.rd{background:var(--deep);border-radius:8px;padding:6px 8px;font-size:12px;line-height:1.35;color:#dfe6ff}
+.rd b{display:block;font:9px 'Press Start 2P',monospace;color:var(--mute);margin-bottom:2px;font-weight:400}
+.rd .w1{color:var(--grn);font-weight:800}
+.ko{color:var(--red);font:400 14px Bungee,sans-serif}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.acts .note{font-size:13px;color:var(--mute)}
+.log{background:var(--deep);border-radius:10px;padding:10px 12px;font-size:14px;color:#dfe6ff}
+.log h4{margin:0 0 6px;font:400 14px Bungee,sans-serif;color:var(--y)}
+.log table{width:100%;border-collapse:collapse;font-size:13px}
+.log td,.log th{padding:4px 6px;border-bottom:1px solid #1c3c9c;text-align:left}
+.log th{color:var(--mute);font-weight:600}
+.log canvas{width:100%;height:120px;display:block;margin:6px 0}
+.empty{background:var(--panel);border:2px dashed var(--edge);border-radius:14px;padding:22px;text-align:center;color:#dfe6ff}
+.empty p{margin:0 0 12px}
+a{color:var(--y)}
+.more{display:flex;justify-content:center;margin-top:14px}
+@media(max-width:760px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats .stat:last-child{grid-column:1/-1}.when{margin-left:0;width:100%}.collect .go{width:100%}nav{order:3;flex-basis:100%}}
+@media(max-width:420px){.chip{padding:0 8px;font-size:9px}.acts .btn,.acts button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="/">TICKER <b>KOMBAT</b></a>
+  <nav><a href="/">Fights</a><a href="/marathon.html">Marathon</a><a href="/wagers.html" class="on" aria-current="page">My wagers</a></nav>
+  <button class="ghost" id="wbtn">Connect wallet</button>
+</div></header>
+
+<main class="wrap">
+  <h1>My wagers</h1>
+  <p class="sub" id="who">Every USDC bet your wallet placed, read straight from Base: fights still running, how each one went round by round, and what you won, lost or got back.</p>
+  <div class="stats" id="stats" hidden></div>
+  <div class="collect" id="collect" hidden><p id="ctext"></p><button class="go" id="cbtn">🏆 COLLECT</button></div>
+  <div class="tabs" id="tabs" role="tablist" hidden></div>
+  <p id="status" class="note"></p>
+  <div class="list" id="list"></div>
+  <div class="more"><button class="line" id="more" hidden>Show more</button></div>
+</main>
+
+<script src="/wallet.js"></script>
+<script src="/collect.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const Q=new URLSearchParams(location.search);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const COL={NVDA:'#76d100',TSLA:'#ff2a3d',AAPL:'#d9e1ee',MSFT:'#19b6ff',META:'#9b7bff',GOOGL:'#ffc414',AMZN:'#ff9a1f',MSTR:'#ff6a2b',SNDK:'#e0004d',SPCX:'#c8d2ff'};
+const col=t=>COL[t]||`hsl(${[...String(t)].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7)} 90% 60%)`;
+const money=x=>'$'+Math.abs(+x||0).toFixed(2);
+const signed=x=>(x>0?'+':x<0?'−':'')+money(x);
+const pct=r=>(r>=0?'+':'−')+Math.abs(r*100).toFixed(3)+'%';
+const when=t=>t?new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+const SCAN='https://basescan.org',MAIN='0x2105';
+
+/* ---------- wallet (same picker as the fights page) ---------- */
+let eth=null,acct=null,chain=null;
+const pad=h=>String(h).replace(/^0x/,'').toLowerCase().padStart(64,'0');
+const hx=x=>BigInt(x).toString(16);
+const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
+const setS=(m,c='')=>{$('#status').innerHTML=m?`<span class="${c}">${m}</span>`:''};
+async function toBase(){
+ try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
+ if(chain===MAIN)return true;
+ try{await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:MAIN}]})}catch(e){try{await eth.request({method:'wallet_addEthereumChain',params:[{chainId:MAIN,chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:['https://mainnet.base.org'],blockExplorerUrls:[SCAN]}]})}catch(e2){}}
+ try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
+ return chain===MAIN;
+}
+const onAccts=a=>{acct=a&&a[0]?a[0].toLowerCase():null;showWallet();load()};
+async function connect(){
+ let p=null;
+ if(window.TKWallet){const w=await TKWallet.pick();if(!w)return false;p=w.provider}
+ else if(window.ethereum)p=window.ethereum;
+ else{setS('No wallet found. Open this page in a browser with a wallet such as Coinbase Wallet or MetaMask.','bad');return false}
+ if(eth&&eth!==p&&eth.removeListener){try{eth.removeListener('accountsChanged',onAccts)}catch(e){}}
+ const fresh=eth!==p;eth=p;
+ try{const a=await eth.request({method:'eth_requestAccounts'});acct=a&&a[0]?a[0].toLowerCase():null;if(!acct)throw 0;
+  if(window.TKWallet)TKWallet.setAccounts(a);
+  if(fresh&&eth.on)eth.on('accountsChanged',onAccts);
+  try{localStorage.setItem('tk.addr',acct)}catch(e){}
+  VIEW=null;showWallet();load();return true}
+ catch(e){acct=null;showWallet();setS('Wallet connection was declined.','bad');return false}
+}
+$('#wbtn').onclick=connect;
+const short=a=>a.slice(0,6)+'…'+a.slice(-4);
+/* Whose wagers to show: ?addr=0x… (read-only, shareable), else the connected wallet (and its main Base Account), else the last wallet used here. */
+let VIEW=/^0x[0-9a-fA-F]{40}$/.test(Q.get('addr')||'')?Q.get('addr').toLowerCase():null;
+let REMEMBERED=null;try{REMEMBERED=localStorage.getItem('tk.addr')}catch(e){}
+const mainAcct=()=>window.TKWallet&&TKWallet.provider===eth&&TKWallet.main?TKWallet.main.toLowerCase():null;
+const addrs=()=>VIEW?[VIEW]:acct?[...new Set([acct,mainAcct()].filter(Boolean))]:REMEMBERED?[REMEMBERED]:[];
+function showWallet(){
+ $('#wbtn').textContent=acct?short(acct):'Connect wallet';
+ const a=addrs();
+ $('#who').innerHTML=a.length?`Wagers by <a href="${SCAN}/address/${esc(a[0])}" target="_blank" rel="noopener">${esc(short(a[0]))}</a>${a.length>1?' and its main Base Account':''}${VIEW&&VIEW!==acct?' · viewing only':acct?'':' · connect this wallet to collect'}. Read straight from Base: fights still running, each round, and what you won, lost or got back.`
+  :'Every USDC bet your wallet placed, read straight from Base: fights still running, how each one went round by round, and what you won, lost or got back.';
+}
+
+/* ---------- data ---------- */
+let DATA=null,FILTER='all',SHOW=20,busy=false;
+async function load(fresh=false){
+ const a=addrs();
+ if(!a.length){DATA=null;render();return}
+ if(busy)return;busy=true;
+ if(!DATA)setS('Reading your wagers from Base…');
+ try{
+  const res=await Promise.all(a.map(x=>fetch('/api/wagers?addr='+x+(fresh?'&fresh=1':''),{signal:AbortSignal.timeout(20000)}).then(r=>r.json()).then(j=>({...j,wagers:(j.wagers||[]).map(w=>({...w,who:x}))}))));
+  const wagers=res.flatMap(j=>j.wagers).sort((p,q)=>(q.t||0)-(p.t||0));
+  DATA={wagers,loading:res.some(j=>j.error==='loading'),err:res.map(j=>j.error).find(e=>e&&e!=='loading')};
+  setS('');
+ }catch(e){if(!DATA)setS("Couldn't reach the server just now. Retrying…",'bad')}
+ finally{busy=false}
+ render();
+}
+
+const KIND={rounds:w=>w.bo===3?'BEST OF 3':'WILDCARD',marathon:()=>'MARATHON',arena:()=>'MAIN EVENT'};
+const OUT={
+ won:w=>`<span class="res ok">WON ${signed(w.net)}</span>`,
+ lost:w=>`<span class="res bad">LOST ${money(w.staked)}</span>`,
+ refund:w=>`<span class="res" style="color:#8ea4ff">REFUND ${money(w.staked)}</span>`,
+ live:()=>`<span class="res" style="color:var(--y)">● LIVE</span>`,
+ open:()=>`<span class="res" style="color:var(--y)">BELL SOON</span>`,
+ unknown:()=>`<span class="res" style="color:var(--mute)">…</span>`,
+};
+const canClaim=w=>acct&&w.who===acct&&w.claimable>0;
+function pickLine(w){
+ const s=[];if(w.stakeA>0)s.push(`<b>${esc(w.A)}</b> ${money(w.stakeA)}`);if(w.stakeB>0)s.push(`<b>${esc(w.B)}</b> ${money(w.stakeB)}`);
+ return 'You backed '+s.join(' and ');
+}
+function score(w){
+ if(w.kind==='rounds'&&w.bo===3&&(w.winsA||w.winsB||w.outcome==='won'||w.outcome==='lost'))return `<span>Rounds <b>${esc(w.A)} ${w.winsA}–${w.winsB} ${esc(w.B)}</b></span>`;
+ if(w.kind==='marathon'&&(w.result==='A'||w.result==='B'))return `<span>${esc(w.A)} <b>${pct(w.retA)}</b> · ${esc(w.B)} <b>${pct(w.retB)}</b></span>`;
+ return '';
+}
+function winner(w){return w.result==='A'?w.A:w.result==='B'?w.B:''}
+function rounds(w){
+ if(!w.rounds||!w.rounds.length)return '';
+ return '<div class="rounds">'+w.rounds.map(r=>{const a=r.scoreA>r.scoreB;
+  return `<div class="rd"><b>ROUND ${r.round+1}</b><span class="${a?'w1':''}">${esc(w.A)} ${pct(r.scoreA)}</span><br><span class="${a?'':'w1'}">${esc(w.B)} ${pct(r.scoreB)}</span></div>`}).join('')+'</div>';
+}
+function payLine(w){
+ if(w.outcome==='won'){
+  if(w.claimable>0){
+   const auto=w.autoSendAt?` If you don't, it's sent to your wallet around ${when(w.autoSendAt)}.`:w.autoPay?'':' Claim it by hand: this older contract never sends it for you.';
+   return `<span class="note">${money(w.claimable)} waiting for you.${auto}</span>`;
+  }
+  return `<span class="note ok">Paid ${w.returned?money(w.returned):''} to your wallet ✓</span>`;
+ }
+ if(w.outcome==='refund'){
+  if(w.claimable>0)return w.autoPay?`<span class="note">Refund ${money(w.claimable)} is on its way to your wallet.</span>`:`<span class="note">Refund ${money(w.claimable)} to claim. This older contract doesn't send it for you.</span>`;
+  return `<span class="note ok">Refunded ${w.returned?money(w.returned):''} ✓</span>`;
+ }
+ if(w.outcome==='live')return `<span class="note">Fight in progress.</span>`;
+ if(w.outcome==='open')return `<span class="note">Waiting for the bell.</span>`;
+ return '';
+}
+function links(w){
+ const out=[];
+ if(canClaim(w))out.push(`<button data-claim="${esc(w.contract+':'+w.id)}">${w.outcome==='won'?'🏆 Collect '+money(w.claimable):'Claim refund '+money(w.claimable)}</button>`);
+ if((w.outcome==='live'||w.outcome==='open')&&w.liveContract){
+  if(w.kind==='rounds')out.push(`<a class="btn" href="/?watch=${w.card}">Watch ▶</a>`);
+  if(w.kind==='marathon')out.push(`<a class="btn" href="/marathon.html">Watch the race ▶</a>`);
+ }
+ if(w.record)out.push(`<button class="line" data-log="${esc(w.record)}" aria-expanded="false">Fight log</button>`);
+ if(w.tx)out.push(`<a class="btn line" href="${SCAN}/tx/${esc(w.tx)}" target="_blank" rel="noopener">Bet on Basescan ↗</a>`);
+ return out.join('');
+}
+function card(w){
+ const wild=w.kind==='rounds'&&w.bo!==3;
+ const win=winner(w);
+ return `<article class="w ${esc(w.outcome)}" data-k="${esc(w.contract+':'+w.id)}">
+  <div class="top"><div class="vs"><span class="dot" style="background:${col(w.A)}"></span>${esc(w.A||'?')} <i>VS</i> <span class="dot" style="background:${col(w.B)}"></span>${esc(w.B||'?')}</div>
+   <span class="tag${wild?' wild':''}">${KIND[w.kind]?KIND[w.kind](w):esc(w.kind)}</span>${w.liveContract?'':'<span class="tag old" title="A contract from before the latest upgrade">OLDER CONTRACT</span>'}
+   <span class="when">${esc(when(w.t))}</span></div>
+  <div class="mid">${OUT[w.outcome]?OUT[w.outcome](w):''}<span>${pickLine(w)}</span>${score(w)}${win?`<span>${esc(win)} won${w.ko?' <span class="ko">BY KO</span>':''}</span>`:''}</div>
+  ${rounds(w)}
+  ${w.error?`<span class="note bad">Couldn't read this fight from Base just now.</span>`:''}
+  <div class="acts">${links(w)}${payLine(w)}</div>
+  <div class="logbox" hidden></div>
+ </article>`;
+}
+const FILTERS=[['all','ALL',()=>true],['open','OPEN',w=>w.outcome==='open'||w.outcome==='live'],['won','WON',w=>w.outcome==='won'],['lost','LOST',w=>w.outcome==='lost'],['refund','REFUNDS',w=>w.outcome==='refund']];
+function render(){
+ const L=$('#list');
+ if(!DATA){
+  $('#stats').hidden=$('#tabs').hidden=$('#collect').hidden=true;$('#more').hidden=true;
+  L.innerHTML=`<div class="empty"><p>Connect your wallet to see every fight you've backed, live and past.</p><button id="ec">Connect wallet</button></div>`;
+  $('#ec').onclick=connect;return;
+ }
+ const W=DATA.wagers;
+ if(!W.length){
+  $('#stats').hidden=$('#tabs').hidden=$('#collect').hidden=true;$('#more').hidden=true;
+  L.innerHTML=DATA.loading?`<div class="empty"><p>The server is still reading bets from Base. This takes a minute after a restart.</p></div>`
+   :`<div class="empty"><p>No wagers from this wallet yet.</p><a class="btn" href="/">Back a fighter</a></div>`;
+  if(DATA.loading)setTimeout(load,15000);
+  return;
+ }
+ const sum=f=>W.reduce((s,w)=>s+(f(w)||0),0);
+ const net=sum(w=>w.net),open=W.filter(FILTERS[1][2]).length,won=W.filter(w=>w.outcome==='won').length,lost=W.filter(w=>w.outcome==='lost').length;
+ $('#stats').hidden=false;
+ $('#stats').innerHTML=[['Fights',W.length],['Open now',open],['Wagered',money(sum(w=>w.staked))],['Won · lost',`${won} · ${lost}`],['Net',`<span class="${net>0?'ok':net<0?'bad':''}">${signed(net)}</span>`]]
+  .map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join('');
+ const mine=W.filter(canClaim),tot=mine.reduce((s,w)=>s+w.claimable,0),wins=mine.filter(w=>w.outcome==='won');
+ const elsewhere=W.filter(w=>w.claimable>0&&!canClaim(w)&&w.outcome==='won'&&!VIEW).length;
+ $('#collect').hidden=!mine.length;
+ if(mine.length){$('#ctext').innerHTML=wins.length?`You have <b>${money(tot)}</b> to collect from ${mine.length} fight${mine.length>1?'s':''}.`:`<b>${money(tot)}</b> in refunds you can claim now.`;$('#cbtn').textContent=wins.length?`🏆 COLLECT ${money(tot)}`:`CLAIM ${money(tot)}`}
+ $('#tabs').hidden=false;
+ $('#tabs').innerHTML=FILTERS.map(([k,l,f])=>`<button class="chip${FILTER===k?' on':''}" role="tab" aria-selected="${FILTER===k}" data-f="${k}">${l}<i>${W.filter(f).length}</i></button>`).join('');
+ const rows=W.filter(FILTERS.find(f=>f[0]===FILTER)[2]);
+ const open_=new Set([...L.querySelectorAll('.logbox:not([hidden])')].map(b=>b.closest('.w').dataset.k));
+ L.innerHTML=rows.length?rows.slice(0,SHOW).map(card).join(''):'<div class="empty"><p>Nothing here.</p></div>';
+ for(const k of open_){const el=L.querySelector(`.w[data-k="${CSS.escape(k)}"] [data-log]`);if(el)toggleLog(el)}
+ $('#more').hidden=rows.length<=SHOW;
+ if(!acct&&!VIEW&&W.some(w=>w.claimable>0))setS('Connect this wallet to collect what you are owed.');
+ else if(elsewhere&&!$('#status').textContent)setS('Some winnings belong to your other Base Account. Collect them from the fights page with that account.');
+}
+$('#tabs').onclick=e=>{const b=e.target.closest('[data-f]');if(b){FILTER=b.dataset.f;SHOW=20;render()}};
+$('#more').onclick=()=>{SHOW+=20;render()};
+
+/* ---------- fight log: the saved per-fight record (every swap, move and onchain event) ---------- */
+const LOGS={};
+async function toggleLog(btn){
+ const box=btn.closest('.w').querySelector('.logbox');
+ if(!box.hidden){box.hidden=true;btn.setAttribute('aria-expanded','false');return}
+ box.hidden=false;btn.setAttribute('aria-expanded','true');
+ const f=btn.dataset.log;
+ if(!LOGS[f]){box.innerHTML='<div class="log">Loading the fight log…</div>';
+  try{LOGS[f]=await (await fetch('/api/fights/'+encodeURIComponent(f))).json()}catch(e){box.innerHTML='<div class="log">Couldn\'t load the fight log.</div>';return}}
+ drawLog(box,LOGS[f]);
+}
+function drawLog(box,r){
+ const T=r.trades||[],side=[r.A,r.B];
+ const cnt=(who,m)=>T.filter(t=>t.by===who&&t.move===m).length;
+ const big=T.reduce((b,t)=>Math.abs(t.damage||0)>Math.abs((b&&b.damage)||0)?t:b,null);
+ const rows=side.map(s=>`<tr><td><span class="dot" style="background:${col(s)}"></span> ${esc(s)}</td><td>${cnt(s,'jab')}</td><td>${cnt(s,'punch')}</td><td>${cnt(s,'special')}</td></tr>`).join('');
+ const ev=(r.chain||[]).filter(e=>e.event==='RoundDone'||e.event==='Settled').map(e=>`<a href="${SCAN}/tx/${esc(e.tx)}" target="_blank" rel="noopener">${e.event==='Settled'?'Settled':'Round '+(+e.args.round+1)}</a>`).join(' · ');
+ box.innerHTML=`<div class="log"><h4>Fight log</h4>
+  <div>${T.length} swaps on Base moved this fight${big?`. Biggest hit: <b>${esc(big.by)}</b> ${pct(Math.abs(big.damage))} in round ${big.round}`:''}.</div>
+  ${T.length>1?'<canvas aria-label="Return gap through the fight"></canvas><div class="note" style="font-size:12px;color:var(--mute)">The return gap trade by trade. Above the line, '+esc(r.A)+' was ahead in the round; below it, '+esc(r.B)+'.</div>':''}
+  <table><tr><th>Fighter</th><th>Jabs</th><th>Punches</th><th>Specials</th></tr>${rows}</table>
+  ${ev?`<div style="margin-top:6px">Onchain: ${ev}</div>`:''}
+  <div style="margin-top:6px"><a href="/api/fights/${encodeURIComponent(r.file)}" target="_blank" rel="noopener">Full record (JSON) ↗</a></div></div>`;
+ const cv=box.querySelector('canvas');if(cv)gapChart(cv,T,r);
+}
+function gapChart(cv,T,r){
+ const d=Math.min(2,devicePixelRatio||1),W=cv.clientWidth||600,H=120;cv.width=W*d;cv.height=H*d;const x=cv.getContext('2d');x.scale(d,d);
+ const g=T.map(t=>t.gap||0),mx=Math.max(1e-6,...g.map(Math.abs)),n=g.length;
+ x.strokeStyle='#2a5cff';x.lineWidth=1;x.beginPath();x.moveTo(0,H/2);x.lineTo(W,H/2);x.stroke();
+ let prev=T[0].round;x.strokeStyle='#ffffff33';
+ T.forEach((t,i)=>{if(t.round!==prev){const px=i/(n-1)*W;x.beginPath();x.moveTo(px,4);x.lineTo(px,H-4);x.stroke();prev=t.round}});
+ x.lineWidth=2.5;x.lineJoin='round';
+ for(let i=1;i<n;i++){const a=g[i-1],b=g[i];x.strokeStyle=(a+b)/2>=0?col(r.A):col(r.B);x.beginPath();x.moveTo((i-1)/(n-1)*W,H/2-a/mx*(H/2-8));x.lineTo(i/(n-1)*W,H/2-b/mx*(H/2-8));x.stroke()}
+ x.fillStyle='#b9c6ff';x.font='10px Inter,sans-serif';x.fillText(r.A+' ahead',4,12);x.fillText(r.B+' ahead',4,H-4);
+}
+
+/* ---------- collect: claimMany per contract (the Main Event arena has claim(id) only), one tap where the wallet batches ---------- */
+async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
+const caps=()=>window.TKWallet&&TKWallet.provider===eth?TKWallet.caps():undefined;
+async function sendAll(calls){
+ try{
+  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(caps()?{capabilities:caps()}:{})}]});
+  const id=typeof r==='string'?r:r&&r.id;
+  for(let i=0;i<60;i++){await new Promise(x=>setTimeout(x,1500));let st;try{st=await eth.request({method:'wallet_getCallsStatus',params:[id]})}catch(e){continue}
+   const s=st&&st.status;if(s==='CONFIRMED'||s===200)return calls.map((_,k)=>!st.receipts||!st.receipts[k]||st.receipts[k].status==='0x1'||st.receipts[k].status===1);if(s==='FAILED'||(typeof s==='number'&&s>=400))return calls.map(()=>false)}
+  return calls.map(()=>false);
+ }catch(e){if(e&&e.code===4001)throw e}
+ const ok=[];for(const c of calls){try{ok.push(await waitTx(await eth.request({method:'eth_sendTransaction',params:[{from:acct,to:c.to,data:c.data}]})))}catch(e){if(e&&e.code===4001&&ok.length)ok.push(false);else throw e}}
+ return ok;
+}
+async function collect(list,btn){
+ list=list.filter(canClaim);if(!list.length)return;
+ if(!eth||!(await toBase())){setS('Switch your wallet to Base to collect.','bad');return}
+ const by=new Map();for(const w of list){if(!by.has(w.contract))by.set(w.contract,{kind:w.kind,ids:[]});by.get(w.contract).ids.push(BigInt(w.id))}
+ const calls=[];
+ for(const [c,{kind,ids}] of by){
+  if(kind==='arena')for(const id of ids)calls.push({to:c,data:'0x379607f5'+pad(hx(id)),c});/* claim(uint256) */
+  else calls.push({to:c,data:'0x925489a8'+pad('20')+pad(hx(ids.length))+ids.map(i=>pad(hx(i))).join(''),c});/* claimMany(uint256[]) */
+ }
+ const wins=list.filter(w=>w.outcome==='won');
+ if(btn)btn.disabled=true;
+ setS(wins.length?'Confirm in your wallet to collect your winnings…':'Confirm the refund claim in your wallet…');
+ try{
+  const ok=await sendAll(calls);
+  const done=new Set(calls.filter((c,k)=>ok[k]).map(c=>c.c));
+  if(!done.size){setS('Claim failed. Try again.','bad');return}
+  const paid=wins.filter(w=>done.has(w.contract));
+  setS((paid.length?'Winnings collected.':'Refund claimed.')+' Check your USDC.'+(done.size<by.size?' Some fights could not be claimed; try again.':''),'ok');
+  if(paid.length&&window.celebrateWin){
+   const lines=paid.slice(0,3).map(w=>`${winner(w)} beat ${winner(w)===w.A?w.B:w.A}`);if(paid.length>3)lines.push(`+ ${paid.length-3} more win${paid.length>4?'s':''}`);
+   celebrateWin({usd:paid.reduce((s,w)=>s+w.claimable,0),title:paid.length>1?`${paid.length} WINS COLLECTED`:'WINNINGS COLLECTED',lines});
+  }
+  await load(true);
+ }catch(e){setS('Claim declined or failed.','bad')}
+ finally{if(btn)btn.disabled=false}
+}
+$('#cbtn').onclick=()=>collect(DATA?DATA.wagers:[],$('#cbtn'));
+$('#list').onclick=e=>{
+ const c=e.target.closest('[data-claim]');if(c){const w=DATA.wagers.find(x=>x.contract+':'+x.id===c.dataset.claim);if(w)collect([w],c);return}
+ const l=e.target.closest('[data-log]');if(l)toggleLog(l);
+};
+
+/* ---------- start: show the last wallet's wagers at once; reconnect silently where the wallet allows ---------- */
+showWallet();load();
+(async()=>{if(VIEW||!window.ethereum)return;try{const a=await window.ethereum.request({method:'eth_accounts'});if(a&&a[0]){eth=window.ethereum;acct=a[0].toLowerCase();
+ try{chain=normC(await eth.request({method:'eth_chainId'}))}catch(e){}
+ if(eth.on)eth.on('accountsChanged',onAccts);try{localStorage.setItem('tk.addr',acct)}catch(e){}showWallet();load()}}catch(e){}})();
+setInterval(()=>{if(!document.hidden)load()},20000);
+</script>
+</body>
+</html>

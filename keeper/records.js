@@ -192,7 +192,7 @@ function list() {
   return files.map((f) => {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(DIR(), f), 'utf8'));
-      return { file: f, id: r.id, A: r.A, B: r.B, startedAt: r.startedAt, trades: r.trades.length, final: r.final };
+      return { file: f, id: r.id, contract: r.contract, A: r.A, B: r.B, startedAt: r.startedAt, trades: r.trades.length, final: r.final };
     } catch (e) { return null; }
   }).filter(Boolean).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
 }

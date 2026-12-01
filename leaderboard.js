@@ -1,16 +1,9 @@
 // Real Top Backers board, built from onchain events on the deployed contracts (no sample data).
 // Scans Backed and Claimed logs on Base, incrementally, and ranks wallets by USDC wagered.
 const RPC = process.env.BASE_RPC || 'https://mainnet.base.org';
-// The first rounds/marathon contracts stay on the board after the auto-payout redeploy.
-const CONTRACTS = [...new Set([
-  process.env.ROUNDS,
-  process.env.MARATHON,
-  process.env.ARENA || '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e',
-  '0x06ffab216e0245d12665a8b7a32c706057c92a41',
-  '0x237dbd608d1647311e869244cbeb5d7f90cce53e',
-  '0x4a19b861cd2f99fc9662d8154340bb337ef588ed',
-  '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7',
-].filter(Boolean).map((a) => a.toLowerCase()))];
+// Every contract players have bet on, live and retired (contracts.js), so old bets stay on the board.
+const { allContracts, kindOf } = require('./contracts');
+const CONTRACTS = allContracts();
 const T_BACKED5 = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256): rounds, marathon
 const T_BACKED4 = '0xb4927522049a4d0c858d4101e3fae8646754eda3c5cb9455905d84ef9c03ea6a'; // Backed(uint256,address,uint8,uint256): arena
 const T_CLAIMED = '0x4ec90e965519d92681267467f775ada5bd214aa92c0dc93d90a5e880ce9ed026'; // Claimed(uint256,address,uint256)
@@ -44,17 +37,18 @@ async function deployBlock(latest) {
 }
 
 const stats = new Map(); // addr -> {wagered, collected, bets}
-// Every rounds/marathon bet per wallet, so the pages can list (and claim) bets this browser never saw.
-const ROUNDS_SET = new Set([process.env.ROUNDS, '0x4a19b861cd2f99fc9662d8154340bb337ef588ed', '0x06ffab216e0245d12665a8b7a32c706057c92a41'].filter(Boolean).map((a) => a.toLowerCase()));
-const MARATHON_SET = new Set([process.env.MARATHON, '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7', '0x237dbd608d1647311e869244cbeb5d7f90cce53e'].filter(Boolean).map((a) => a.toLowerCase()));
-const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side, amt})
+// Every bet per wallet (rounds, marathon and arena), so the pages can list (and claim) bets this browser never saw.
+const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side, amt, at, tx})
+const claimedBy = new Map(); // addr -> Map(contract:id -> USDC paid out by Claimed events)
+let head = { block: 0, t: 0 }; // latest scanned block and its timestamp (to date bets)
 let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
 
 async function scan() {
   if (busy) return;
   busy = true;
   try {
-    const latest = parseInt(await rpc('eth_blockNumber', []), 16);
+    const top = await rpc('eth_getBlockByNumber', ['latest', false]);
+    const latest = parseInt(top.number, 16);
     if (!next) next = await deployBlock(latest);
     let step = 2000;
     while (next <= latest) {
@@ -70,17 +64,23 @@ async function scan() {
         const who = '0x' + l.topics[2].slice(26).toLowerCase();
         const w = l.data.slice(2).match(/.{64}/g) || [];
         const s = stats.get(who) || { wagered: 0, collected: 0, bets: 0 };
-        if (l.topics[0] === T_CLAIMED) s.collected += Number(BigInt('0x' + w[0])) / 1e6;
-        else {
+        const c = l.address.toLowerCase();
+        if (l.topics[0] === T_CLAIMED) {
+          const paid = Number(BigInt('0x' + w[0])) / 1e6;
+          s.collected += paid;
+          const m = claimedBy.get(who) || new Map();
+          const k = c + ':' + BigInt(l.topics[1]).toString();
+          m.set(k, +((m.get(k) || 0) + paid).toFixed(6));
+          claimedBy.set(who, m);
+        } else {
           s.wagered += Number(BigInt('0x' + w[1])) / 1e6;
           s.bets += 1;
-          const c = l.address.toLowerCase();
-          const kind = ROUNDS_SET.has(c) ? 'rounds' : MARATHON_SET.has(c) ? 'marathon' : '';
-          if (kind && l.topics[0] === T_BACKED5) {
+          const kind = kindOf(c);
+          if (kind) {
             const id = BigInt(l.topics[1]).toString(), side = Number(BigInt('0x' + w[0]));
             const m = betsBy.get(who) || new Map();
             const k = c + ':' + id + ':' + side;
-            const b = m.get(k) || { c, kind, id, side, amt: 0, at: parseInt(l.blockNumber, 16) };
+            const b = m.get(k) || { c, kind, id, side, amt: 0, at: parseInt(l.blockNumber, 16), tx: l.transactionHash };
             b.amt = +(b.amt + Number(BigInt('0x' + w[1])) / 1e6).toFixed(6);
             m.set(k, b);
             betsBy.set(who, m);
@@ -90,6 +90,7 @@ async function scan() {
       }
       next = to + 1;
     }
+    head = { block: latest, t: parseInt(top.timestamp, 16) };
     updated = Date.now();
     lastErr = '';
   } catch (e) {
@@ -117,12 +118,19 @@ function startLeaderboard() {
   setInterval(scan, 60 * 1000);
 }
 
-/** A wallet's rounds/marathon bets, newest first. */
-function betsOf(addr) {
+/** A wallet's bets, newest first. `t` is the bet's time (from Base's 2-second blocks). Old pages read kind rounds/marathon only. */
+function betsOf(addr, limit = 60) {
   const m = betsBy.get(String(addr || '').toLowerCase());
-  return { bets: m ? [...m.values()].sort((a, b) => b.at - a.at).slice(0, 60) : [], updated, error: updated ? undefined : lastErr || 'loading' };
+  const at = (b) => (head.t ? head.t - (head.block - b) * 2 : 0);
+  const bets = m ? [...m.values()].sort((a, b) => b.at - a.at).slice(0, limit).map((b) => ({ ...b, t: at(b.at) })) : [];
+  return { bets, updated, error: updated ? undefined : lastErr || 'loading' };
+}
+
+/** USDC a wallet was paid per contract:id by Claimed events (its own claims, refunds and sweeps). */
+function claimsOf(addr) {
+  return claimedBy.get(String(addr || '').toLowerCase()) || new Map();
 }
 
 function statsMap() { return new Map([...stats].filter(([a]) => !exclude.has(a))); }
 
-module.exports = { startLeaderboard, board, betsOf, stats: statsMap };
+module.exports = { startLeaderboard, board, betsOf, claimsOf, stats: statsMap };
