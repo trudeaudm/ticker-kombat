@@ -607,6 +607,7 @@ function stepIdle(dt){if(G.mar)return;const n=performance.now(),live=S.phase==='
   if(f.ia){f.ia.t+=dt;if(f.ia.t>=f.ia.dur){f.ia=null;f.iaGap=120+rnd()*(live?500:1100)}continue}
   if((f.iaGap=(f.iaGap??rnd()*600)-dt)>0)continue;
   if(f.ko||(G.sp&&(G.sp.atk===f||G.sp.def===f))||(G.cel&&G.cel.f===f)||f.hit>.3)continue;
+  if(f.walk||(f.sit||0)>.05){if(f.walk){f.ia={k:'step',t:0,dur:700}}continue}
   let k=pickW(S.phase==='sel'?[['bounce',6],['shimmy',2],['taunt',1],['flex',1]]:IDLE);
   if(G.over&&f!==G[G.over.w])k='bounce';
   const dur={bounce:700+rnd()*500,hop:620,dodge:520,feint:380,step:700,shimmy:900,taunt:1500,flex:1100}[k];
@@ -698,14 +699,20 @@ function start(){
  audioInit();AC&&AC.resume&&AC.resume();
  if(!S.watch){if(S.pts<S.stake)return;
  S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart()}
- resetScene();S.phase='intro';G.t0=performance.now();$('#leave').hidden=!S.watch;
+ resetScene();$('#leave').hidden=!S.watch;
+ $('#sel').hidden=true;$('#hud').hidden=false;launchRound();
+ if(S.watch&&G.waitUntil-performance.now()>11000)for(const f of [G.a,G.b]){f.x=(f.dir>0?VX0+90:VX1-90)-(VW/2-f.dir*118);f.sit=1} /* early: start in the corners */
+}
+/* One round: countdown to its bell (a watched fight's fighters wait in their corners until 10s out), then fight.
+   A watched fight calls this again for each round, so the arena stays live from the first bell to the decision. */
+function launchRound(){
+ S.phase='intro';G.t0=performance.now();
  const [A,B]=curPair(),W_=S.watch,t0=G.t0;
  const wait=W_?Math.max(0,W_.start*1000-Date.now()):0;G.waitUntil=W_?performance.now()+wait:0;
  const srcP=W_?cardSource(W_):prepFeed(A,B);
- $('#sel').hidden=true;$('#hud').hidden=false;
  [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
-  if(G.t0!==t0)return;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
+  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
 $('#go').onclick=start;
 let HERO=store.hero||'pts';
@@ -731,7 +738,7 @@ function endWatched(w,ko){
  const done=(ow,oko,label,fin)=>{if(G.t0!==t0||S.watch!==W_)return;
   G.over={w:ow,ko:oko,t:0,label,on:1};const L=ow?G[ow==='a'?'b':'a']:null;
   if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=.001;play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
-  setTimeout(()=>{if(G.t0===t0&&S.watch===W_)result(ow,oko,{label,fin})},ow?(oko?5200:fin?4600:3800):2200)};
+  setTimeout(()=>{if(G.t0!==t0||S.watch!==W_)return;if(fin||W_.r+1>=W_.bo)result(ow,oko,{label,fin});else nextWatched(label)},ow?(oko?5200:fin?4600:3800):2200)};
  const id=W_.id,ask=async()=>{if(G.t0!==t0||S.watch!==W_)return;
   try{if(RADDR){const f=words(await call(RADDR,'0x46d8090e'+id.toString(16).padStart(64,'0'))),n=Number(u(f[4])),res=Number(u(f[8]));
    if(res===1||res===2||(res===3&&n>W_.r)){const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
@@ -739,10 +746,16 @@ function endWatched(w,ko){
    if(res===3)return done(null,false,'NO CONTEST',true);
    if(n>W_.r){const rw=rwin(sgn(u(f[11])),sgn(u(f[12]))),ow=rw==='A'?'a':rw==='B'?'b':null;
     return done(ow,false,ow?`${G[ow].t} WINS ROUND ${W_.r+1}`:`ROUND ${W_.r+1} DRAWN`,false)}}}catch(e){}
+  if(W_.r+1<W_.bo&&Date.now()>(W_.start+120-14)*1000)return done(null,false,`ROUND ${W_.r+1} · SCORING…`,false); /* don't hold up the next round */
   if(performance.now()-G.endAt>150000)return done(null,false,null,false);
   setTimeout(ask,2000)};
  G.endAt=performance.now();setTimeout(ask,1500);
 }
+function nextWatched(label){const W_=S.watch;if(!W_)return;
+ const r=W_.r+1,st=W_.start+120;Object.assign(W_,{r,start:st,end:st+60});
+ G.over=null;G.cel=null;G.sp=null;G.slow=1;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
+ for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,combo:0,punch:0,hit:0,st:0});
+ G.brk={label,r};launchRound()}
 function result(w,ko,on){
  S.phase='res';$('#hud').hidden=true;
  const pl=pools(),mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
@@ -866,13 +879,14 @@ function drawFighter(f,t){
  const fake=IP.arm*.9; // taunts and feints: shadow punches at half reach, so they never look like they land
  const Z=(!M&&f.spr)||{bx:0,hd:0,wr:0,lu:0},sq=Math.min(.08,Math.abs(Z.vbx||0)*.06); // squash on a hard knock
  const bodyX=base-dir*hh*10+Z.bx+Z.lu+shuffle+SP.dx+CP.dx,air=M?0:Math.max(0,-(SP.dy+CP.dy));
+ if(!M&&(f.sit||0)>.01){cx.save();cx.globalAlpha=Math.min(1,f.sit*1.5);cx.fillStyle='#5a3a1e';cx.fillRect(bodyX-26,gy-40,52,8);cx.fillStyle='#3d2712';cx.fillRect(bodyX-22,gy-32,6,32);cx.fillRect(bodyX+16,gy-32,6,32);cx.restore()} /* corner stool */
  /* the shadow stays on the floor: it only shrinks and fades as the fighter leaves the ground */
  if(!M&&!f.ko){const k=Math.max(.35,1-air/160);cx.save();cx.globalAlpha=SP.a*(.25*k+.05);cx.fillStyle='#000';cx.beginPath();cx.ellipse(bodyX-(Z.bx+Z.lu)*.35,gy+2,64*k,12*k,0,0,7);cx.fill();cx.restore()}
  cx.save();cx.globalAlpha=SP.a;cx.translate(bodyX,gy-(M?f.jy:0)+SP.dy+CP.dy);if(SP.rot||CP.rot){cx.translate(0,-130);cx.rotate(SP.rot+CP.rot);cx.translate(0,130)}
  if(!M&&(Z.wr||sq)){cx.rotate(Z.wr);cx.scale(1+sq,1-sq)}if(SP.flip)cx.scale(-1,1);if(M){cx.scale(f.sc,f.sc);if(f.st)cx.rotate(.45*f.st)}
  if(f.ko){cx.rotate(-dir*Math.min(1.45,f.ko*1.45));cx.translate(-dir*f.ko*30,0)}
  if(!M&&f.ko){cx.fillStyle='#00000040';cx.beginPath();cx.ellipse(0,2,64,12,0,0,7);cx.fill()}
- const c=f.f.c,d=f.f.d,y0=-bob,l1=Math.max(0,run)*22,l2=Math.max(0,-run)*22;
+ const c=f.f.c,d=f.f.d,y0=-bob*(1-(f.sit||0))+(f.sit||0)*38,l1=Math.max(0,run)*22,l2=Math.max(0,-run)*22;
  // legs
  if(M){cx.fillStyle=d;rr(-34+run*8,-80+y0-l1,24,80-y0,10);cx.fill();rr(10-run*8,-80+y0-l2,24,80-y0,10);cx.fill();
   cx.fillStyle='#fff';rr(-38+run*8,-14-l1,32,14,6);cx.fill();rr(6-run*8,-14-l2,32,14,6);cx.fill()}
@@ -952,6 +966,14 @@ function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';
  {const maxW=VX1-VX0-36,w=cx.measureText(s).width;if(w>maxW){sz=Math.max(12,Math.floor(sz*maxW/w));cx.font=`${sz}px Bungee`}}cx.lineJoin='round';cx.lineWidth=sz/6;cx.strokeStyle='#00113d';cx.strokeText(s,VW/2,y);cx.fillStyle=c;cx.fillText(s,VW/2,y);cx.restore()}
 
 let last=performance.now(),acc_=0;
+/* A watched fight between rounds (and before the first bell): more than 10s out, each fighter walks to its
+   corner and sits on a stool; at 10s it stands, walks back to the middle and squares up for the countdown. */
+function stepCorners(dt,now){if(G.mar)return;
+ const left=S.watch&&S.phase==='intro'&&G.waitUntil?(G.waitUntil-now)/1000:0,out=left>10;
+ for(const f of [G.a,G.b]){const dir=f.dir,corner=(dir>0?VX0+90:VX1-90)-(VW/2-dir*118),want=out?corner:0;
+  const was=f.x,step=dt*.11;f.x=Math.abs(want-f.x)<=step?want:f.x+Math.sign(want-f.x)*step;
+  f.walk=Math.abs(f.x-was)>.01;
+  const sitWant=out&&!f.walk&&Math.abs(f.x-corner)<1?1:0;f.sit=(f.sit||0)+Math.max(-dt/450,Math.min(dt/450,sitWant-(f.sit||0)))}}
 function frame(now){
  const raw=Math.max(0,now-last);let dt=Math.min(50,raw);last=now;dt*=G.slow;
  const TK=G.mar?MT:TICK;
@@ -961,6 +983,7 @@ function frame(now){
  if(G.mar){stepM(dt);if(S.phase==='fight'){G.stepT=(G.stepT||0)+dt;if(G.stepT>170){G.stepT=0;G.stepK=!G.stepK;play('step',G.stepK)}}}
  crowdBed();
  if(S.phase==='sel'){G.a.punch=G.b.punch=0}
+ stepCorners(dt,now);
  for(const f of [G.a,G.b]){stepSprings(f,dt);f.punch=Math.max(0,f.punch-dt/260);f.hit=Math.max(0,f.hit-dt/300);if(f.ghost>f.hp)f.ghost=Math.max(f.hp,f.ghost-dt*.03);if(f.ko)f.ko=Math.min(1,f.ko+dt/700)}
  G.crowd=Math.max(0,G.crowd-dt/2500);stepIdle(dt);
  if(G.sp){const S_=G.sp,was=S_.t/S_.dur;S_.t+=dt;const u=S_.t/S_.dur;
@@ -983,6 +1006,8 @@ function frame(now){
  drawHUD(now);drawBubbles();
  if(G.banner){G.banner.t+=dt;const k=G.banner.t;const sc=k<200?.6+k/500:1;if(k>=0){const al=k>1200?Math.max(0,1-(k-1200)/400):1;bigText(G.banner.s,G.banner.c,250,Math.round(44*sc),al);if(G.banner.sub){cx.save();cx.globalAlpha=al;cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.lineWidth=5;cx.strokeStyle='#00113d';cx.strokeText(G.banner.sub,VW/2,286);cx.fillStyle='#fff';cx.fillText(G.banner.sub,VW/2,286);cx.restore()}}if(k>1600)G.banner=null}
  if(S.phase==='intro'){const left=G.waitUntil?(G.waitUntil-now)/1000:0;
+  if(left>2.1&&left<=10&&S.watch)bigText('SECONDS OUT!','#ff3b5c',170,26);
+  else if(left>2.1&&G.brk&&G.brk.label)bigText(G.brk.label,'#fff',170,26);
   if(left>2.1){bigText(S.watch.r?'ROUND '+(S.watch.r+1)+' IN':'BELL IN',S.watch.r?'#ffd60a':'#fff',250,60);bigText(mmss(left-2.1+1),'#ffd60a',330,90);cx.save();cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.fillStyle='#fff';if($('#wbet').hidden||innerWidth<=600)cx.fillText(S.watch.r?'BREAK · WAGERS OPEN AT LIVE ODDS':'WAGERS STILL OPEN · REAL USDC',VW/2,390);cx.restore()}
   else{const k=(2.1-Math.max(0,left))/.7|0;const kk=G.waitUntil?k:(now-G.t0)/700|0;bigText(['3','2','1'][kk]||'FIGHT!',kk>2?'#ffd60a':'#fff',290,90)}}
  if(S.phase==='sel'){bigText(G.mar?`${G.a.t}  RACE  ${G.b.t}`:`${G.a.t}  VS  ${G.b.t}`,'#fff',G.mar?250:300,54)}
