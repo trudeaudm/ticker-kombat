@@ -10,6 +10,7 @@
 // 1%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
 // rotated out can't come back for COOLDOWN_MIN minutes.
 //
+// Only stocks in FIGHTERS (when set) are in the roster, and when PAIRS is set only those pairs rotate in.
 // Env: ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1) empty 5-minute windows before a card rotates out.
 const { ethers } = require('ethers');
 
@@ -38,7 +39,7 @@ const s8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
 
 // Pick the next pair from the roster: two stocks not on a live card and not cooling down.
 // Wildcard when no wildcard is live (and there are thin stocks to use), else the best main pair.
-function pickPair(roster, live, cooling) {
+function pickPair(roster, live, cooling, pairs = null) {
   const busy = new Set(live.flatMap((c) => [c.A, c.B]));
   const ok = (x) => x.pair && x.addr && x.tier !== 'none' && !busy.has(x.t);
   const main = roster.filter((x) => ok(x) && x.tier === 'main').sort((a, b) => (b.tx1h || 0) - (a.tx1h || 0) || b.liq - a.liq);
@@ -46,7 +47,8 @@ function pickPair(roster, live, cooling) {
   const key = (a, b) => [a.t, b.t].sort().join('/');
   const first = (list, bo) => {
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-      if (!cooling.has(key(list[i], list[j]))) return { A: list[i], B: list[j], bo };
+      const k = key(list[i], list[j]);
+      if (!cooling.has(k) && (!pairs || pairs.has(k))) return { A: list[i], B: list[j], bo };
     }
     return null;
   };
@@ -58,7 +60,7 @@ function pickPair(roster, live, cooling) {
   return first(main, 3) || first([...main, ...wild], 1);
 }
 
-function startRotation({ rounds, key, roster, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, cooldownMin = 30, log = console.log }) {
+function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, cooldownMin = 30, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = new ethers.Contract(rounds, ABI, wallet);
@@ -127,7 +129,7 @@ function startRotation({ rounds, key, roster, rpc = 'https://mainnet.base.org', 
       if (!out && !room) return;
       const list = await roster();
       const keep = out ? live.filter((k) => k.i !== out.i) : live;
-      const next = pickPair(list, keep, cooling);
+      const next = pickPair(list, keep, cooling, pairs);
       if (!next) return; // nothing better to bring in: leave the card up
       if (out && [next.A.t, next.B.t].sort().join('/') === [out.A, out.B].sort().join('/')) return;
       if (out) {
