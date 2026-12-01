@@ -470,4 +470,47 @@ contract KombatRoundsTest {
         vm.expectRevert(KombatRounds.BadParams.selector);
         kr.back(single, 0, 0, 1e6);
     }
+
+    /// The keeper rotates cards as curator: add and switch idle cards, never more than maxLive, never a busy card.
+    function test_curatorRotatesIdleCardsWithinTheLiveCap() public {
+        address cur = address(0xC0FFEE);
+        vm.prank(alice);
+        vm.expectRevert(KombatRounds.NotOwner.selector);
+        kr.setCardLive(single, false);
+        kr.setCurator(cur);
+        _eq(kr.liveCount(), 2, "two live from setUp");
+        // the curator may only list stock/USDC pools
+        vm.prank(cur);
+        vm.expectRevert(KombatRounds.BadPool.selector);
+        kr.addCard(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 1, 0);
+        MockV3Pool np = new MockV3Pool(NVDA, address(usdc), 1000);
+        MockV3Pool tp = new MockV3Pool(address(usdc), TSLA, -2000);
+        vm.prank(cur);
+        kr.addCard(NVDA, address(np), TSLA, address(tp), "NVDA", "TSLA", 3, 1e10);
+        vm.prank(cur);
+        kr.addCard(NVDA, address(np), TSLA, address(tp), "NVDA", "TSLA", 1, 0);
+        _eq(kr.liveCount(), 4, "four live");
+        vm.prank(cur);
+        vm.expectRevert(KombatRounds.TooManyLive.selector);
+        kr.addCard(NVDA, address(np), TSLA, address(tp), "NVDA", "TSLA", 1, 0);
+        // a card with stakes in its current fight can't be rotated out by the curator
+        _bet(alice, bo3, 0, 1e6);
+        vm.prank(cur);
+        vm.expectRevert(KombatRounds.Busy.selector);
+        kr.setCardLive(bo3, false);
+        // an idle one can, which frees a slot
+        vm.prank(cur);
+        kr.setCardLive(single, false);
+        _eq(kr.liveCount(), 3, "three live");
+        vm.prank(cur);
+        kr.setCardLive(single, true);
+        _eq(kr.liveCount(), 4, "back to four");
+        // the curator can't touch money settings
+        vm.prank(cur);
+        vm.expectRevert(KombatRounds.NotOwner.selector);
+        kr.setFee(500, cur);
+        // the owner can still retire a busy card; its fight still scores and pays
+        kr.setCardLive(bo3, false);
+        _eq(kr.liveCount(), 3, "owner retired the busy card");
+    }
 }

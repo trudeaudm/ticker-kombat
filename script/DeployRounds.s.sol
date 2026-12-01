@@ -32,6 +32,7 @@ interface IPair {
 ///   forge script script/DeployRounds.s.sol --rpc-url base --broadcast
 ///
 ///   OBS=500                                         (optional: oracle slots each pool gets, default 500)
+///   CURATOR=0xkeeper                                (optional: wallet allowed to add and rotate cards, at most 4 live)
 ///
 /// Each pool must pair the stock with USDC and be a Uniswap v3 / Aerodrome Slipstream pool (has observe).
 /// Rounds are scored on their exact scheduled minute from the pool's oracle history, so each pool's
@@ -69,6 +70,8 @@ contract DeployRounds {
             uint8 bo = uint8(bos[i / 2]);
             kr.addCard(stocks[i], pools[i], stocks[i + 1], pools[i + 1], bytes8(bytes(ticks[i])), bytes8(bytes(ticks[i + 1])), bo, bo == 3 ? ko : 0);
         }
+        address curator = vm.envOr("CURATOR", address(0)); // the keeper wallet, which rotates the cards
+        if (curator != address(0) && kr.curator() != curator) kr.setCurator(curator);
         vm.stopBroadcast();
     }
 }

@@ -108,6 +108,12 @@ contract KombatRounds {
     uint256 public minStake = 0.1e6;
     uint256 public maxStake = 10e6;
     bool public paused;
+    /// @notice May add cards and switch idle cards on/off (the keeper rotates the card list with it). It can't
+    ///         touch fees, stakes, pausing or funds, and can't retire a card while its current fight has stakes.
+    address public curator;
+    /// @notice At most this many cards are live at once.
+    uint256 public maxLive = 4;
+    uint256 public liveCount;
 
     Card[] internal cards;
     mapping(uint256 => Fight) internal fights;
@@ -121,6 +127,7 @@ contract KombatRounds {
     uint256 public feesOwed;
     mapping(uint256 => uint64) public settledAt;
 
+    event CardLive(uint256 indexed card, bool live);
     event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
     event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount, uint256 shares);
     event Snapped(uint256 indexed id, uint8 round, uint8 stage, uint64 t);
@@ -130,6 +137,8 @@ contract KombatRounds {
     event DeliveryFailed(uint256 indexed id, address indexed who, uint256 amount);
 
     error NotOwner();
+    error TooManyLive();
+    error Busy();
     error BadParams();
     error BadPool();
     error Closed();
@@ -140,6 +149,11 @@ contract KombatRounds {
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
+        _;
+    }
+
+    modifier onlyCurator() {
+        if (msg.sender != owner && msg.sender != curator) revert NotOwner();
         _;
     }
 
@@ -234,11 +248,16 @@ contract KombatRounds {
         bytes8 tickB,
         uint8 bo,
         uint64 ko
-    ) external onlyOwner returns (uint256 id) {
+    ) external onlyCurator returns (uint256 id) {
         if (bo != 1 && bo != 3) revert BadParams();
+        if (liveCount >= maxLive) revert TooManyLive();
+        liveCount += 1;
         Card storage c = cards.push();
         c.a = _side(stockA, poolA);
         c.b = _side(stockB, poolB);
+        if (msg.sender != owner) { // the curator may only list stock/USDC pools
+            if (_quote(c.a) != address(token) || _quote(c.b) != address(token)) revert BadPool();
+        }
         c.tickA = tickA;
         c.tickB = tickB;
         c.live = true;
@@ -249,8 +268,33 @@ contract KombatRounds {
         emit CardAdded(id, poolA, poolB, tickA, tickB, bo, ko);
     }
 
-    function setCardLive(uint256 card, bool live) external onlyOwner {
-        cards[card].live = live;
+    /// @notice Switch a card on or off. Off only stops new stakes: a fight already under way still scores and pays.
+    ///         The curator may only switch off a card whose current fight has no stakes.
+    function setCardLive(uint256 card, bool live) external onlyCurator {
+        Card storage c = cards[card];
+        if (c.live == live) return;
+        if (live) {
+            if (liveCount >= maxLive) revert TooManyLive();
+            liveCount += 1;
+            _sync(card); // a fresh wager window from now
+        } else {
+            if (msg.sender != owner) {
+                (uint256 cur,) = current(card);
+                Fight storage f = fights[fightId(card, cur)];
+                if (uint256(f.amtA) + f.amtB > 0 && f.result == 0) revert Busy();
+            }
+            liveCount -= 1;
+        }
+        c.live = live;
+        emit CardLive(card, live);
+    }
+
+    function setCurator(address c) external onlyOwner {
+        curator = c;
+    }
+
+    function setMaxLive(uint256 n) external onlyOwner {
+        maxLive = n;
     }
 
     function setKo(uint256 card, uint64 ko) external onlyOwner {
@@ -577,6 +621,10 @@ contract KombatRounds {
 
     function _cap(uint256 w) internal pure returns (uint256) {
         return w > 4 * W1 ? 4 * W1 : w;
+    }
+
+    function _quote(Side memory s) internal view returns (address) {
+        return s.inv ? IV3Pool(s.pool).token0() : IV3Pool(s.pool).token1();
     }
 
     function _side(address stock, address pool) internal view returns (Side memory s) {
