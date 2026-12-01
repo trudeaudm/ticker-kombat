@@ -18,7 +18,7 @@ const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; ke
 const MIN_TX1H = +process.env.MIN_TX1H || 120; // about two a minute
 const MAIN_TX1H = +process.env.MAIN_TX1H || 300; // about five a minute: main cards should look busy
 // David's picks. FIGHTERS limits the roster (points fights, the arena and USDC card rotation) to these stocks, each
-// optionally pinned to one pool: "META,GOOGL,NVDA:0xpool,...". Unset = every Coinbase stock that qualifies. Stocks on
+// by ticker or token address, optionally pinned to one pool: "META,0xgoogltoken,NVDA:0xpool,...". Unset = every Coinbase stock that qualifies. Stocks on
 // a live card always stay. The activity minimums still apply. PAIRS (optional, "META/GOOGL,NVDA/SNDK") limits which
 // pairs the keeper may rotate onto USDC cards. Both are read from Render's environment, so editing them only restarts
 // the service: no contract change.
@@ -26,7 +26,9 @@ const FIGHTERS = (() => {
   const m = new Map();
   for (const x of String(process.env.FIGHTERS || '').split(',')) {
     const [t, pool] = x.trim().split(':').map((y) => (y || '').trim());
-    if (/^[A-Za-z.]{1,8}$/.test(t)) m.set(t.toUpperCase(), /^0x[0-9a-fA-F]{40}$/.test(pool || '') ? pool.toLowerCase() : null);
+    const pin = /^0x[0-9a-fA-F]{40}$/.test(pool || '') ? pool.toLowerCase() : null;
+    if (/^0x[0-9a-fA-F]{40}$/.test(t)) m.set(t.toLowerCase(), pin); // the stock's token address (exact)
+    else if (/^[A-Za-z.]{1,8}$/.test(t)) m.set(t.toUpperCase(), pin); // or its ticker in Coinbase's list
   }
   return m.size ? m : null;
 })();
@@ -151,8 +153,9 @@ function roster() {
         };
         // scoreable pools: the stock against USDC, or against a bridge token that has a deep USDC pool
         const cands = (pairs || []).filter((p) => { const q = quoteOf(p); return q && isCL(p) && (q === USDC || (bridges[q] && bridges[q].pair)); });
-        const pin = FIGHTERS && FIGHTERS.get(sym); // a pool David chose for this stock
-        const picked = !FIGHTERS || FIGHTERS.has(sym) || !!cardPool[sym];
+        const key = FIGHTERS && (FIGHTERS.has(a) ? a : FIGHTERS.has(sym) ? sym : null);
+        const pin = key ? FIGHTERS.get(key) : null; // a pool David chose for this stock
+        const picked = !FIGHTERS || !!key || !!cardPool[sym];
         const want = cardPool[sym] || pin;
         const found = want && cands.find((p) => String(p.pairAddress).toLowerCase() === want);
         if (pin && !found && !cardPool[sym]) console.log(`[roster] ${sym}: picked pool ${pin} is not a v3/Slipstream pool quoted in USDC, WETH or cbBTC; ${sym} sits out`);
