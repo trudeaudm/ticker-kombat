@@ -18,6 +18,7 @@ interface Vm {
 interface IPair {
     function token0() external view returns (address);
     function token1() external view returns (address);
+    function increaseObservationCardinalityNext(uint16) external;
 }
 
 /// Base mainnet. Deploys KombatRounds (unless ROUNDS is set) and adds fight cards.
@@ -30,8 +31,12 @@ interface IPair {
 ///   KO_BPS=100                                      (optional: round lead that is a KO on best-of-three cards, default 1%)
 ///   forge script script/DeployRounds.s.sol --rpc-url base --broadcast
 ///
-/// Each pool must pair the stock with USDC and be a Uniswap v3 / Aerodrome Slipstream pool
-/// (has observe) or an Aerodrome v2 pool (has currentCumulativePrices). Anything else reverts.
+///   OBS=500                                         (optional: oracle slots each pool gets, default 500)
+///
+/// Each pool must pair the stock with USDC and be a Uniswap v3 / Aerodrome Slipstream pool (has observe).
+/// Rounds are scored on their exact scheduled minute from the pool's oracle history, so each pool's
+/// observation ring is grown to OBS slots (about 15 minutes even if every 2s block trades). Pools that
+/// already have more keep them.
 contract DeployRounds {
     Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     address constant USDC_BASE = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
@@ -50,7 +55,11 @@ contract DeployRounds {
             require((t0 == stocks[i] && t1 == USDC_BASE) || (t1 == stocks[i] && t0 == USDC_BASE), "pool must be stock/USDC");
         }
 
+        uint16 obs = uint16(vm.envOr("OBS", uint256(500)));
         vm.startBroadcast(vm.envUint("PRIVATE_KEY"));
+        for (uint256 i; i < pools.length; i++) {
+            IPair(pools[i]).increaseObservationCardinalityNext(obs); // one transaction per pool
+        }
         KombatRounds kr = KombatRounds(vm.envOr("ROUNDS", address(0)));
         if (address(kr) == address(0)) {
             kr = new KombatRounds(IERC20(USDC_BASE), address(0xdead));

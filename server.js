@@ -145,7 +145,7 @@ function stockPools(sym) {
     if (!r || !r.addr) throw new Error('unknown stock');
     const stock = String(r.addr).toLowerCase();
     const pairs = await getJSON('https://api.dexscreener.com/token-pairs/v1/base/' + stock);
-    const pools = (Array.isArray(pairs) ? pairs : pairs.pairs || [])
+    const all = (Array.isArray(pairs) ? pairs : pairs.pairs || [])
       .map((p) => {
         const base = String((p.baseToken || {}).address || '').toLowerCase(), quote = String((p.quoteToken || {}).address || '').toLowerCase();
         if (base !== stock && quote !== stock) return null;
@@ -155,9 +155,15 @@ function stockPools(sym) {
           tx5: (m5.buys || 0) + (m5.sells || 0), tx1h: (h1.buys || 0) + (h1.sells || 0), quote: other, quoteSym: base === stock ? (p.quoteToken || {}).symbol : (p.baseToken || {}).symbol, usdq: STABLES.includes(other) };
       })
       .filter((p) => p && /^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(p.id) && (p.tx1h > 0 || p.liq >= 5000))
-      .sort((a, b) => b.tx5 - a.tx5 || b.tx1h - a.tx1h || b.liq - a.liq)
-      .slice(0, 8);
-    return { sym, stock, pools, tx5: pools.reduce((s, p) => s + p.tx5, 0) };
+      .sort((a, b) => b.tx5 - a.tx5 || b.tx1h - a.tx1h || b.liq - a.liq);
+    const pools = all.slice(0, 8);
+    // The pool a fight card should score this stock on: KombatRounds reads past prices with `observe`, so it
+    // must be a stock/USDC concentrated-liquidity pool (Uniswap v3 / Aerodrome Slipstream; not v4, not v2),
+    // and it must actually trade, or every round scores 0 to 0 and the fight is refunded.
+    const scoreable = all
+      .filter((p) => p.usdq && p.id.length === 42 && !p.labels.some((l) => /^v[24]$/i.test(l)))
+      .sort((a, b) => b.tx1h - a.tx1h || b.liq - a.liq)[0] || null;
+    return { sym, stock, pools, tx5: pools.reduce((s, p) => s + p.tx5, 0), scoreable };
   });
 }
 

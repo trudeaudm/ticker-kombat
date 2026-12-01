@@ -37,8 +37,14 @@ interface IMarathonV2Pool {
 ///   read live from the pools, so a one-block push of a pool barely moves the odds. Marks are taken
 ///   by the keeper and by bets themselves.
 ///
-///   Refunds: one side has no bets at the finish, an exact tie, a pool read failing, or a snapshot
-///   arriving more than GRACE late. A race nobody finishes becomes refundable on its own.
+///   The start and finish TWAPs always cover their exact scheduled windows, however late the keeper is:
+///   each snapshot reads the pool's oracle history (`observe`) at the scheduled second. Only
+///   concentrated-liquidity pools (Uniswap v3 / Aerodrome Slipstream) qualify, and each needs enough
+///   oracle slots to reach MAX_LATE back (`increaseObservationCardinalityNext`).
+///
+///   Refunds: one side has no bets at the finish, an exact tie, or a window that can't be read back
+///   (the pool's history no longer reaches it, or the keeper is more than MAX_LATE late).
+///   A race nobody finishes becomes refundable on its own.
 ///
 ///   Payouts: players collect with `claim`. Anyone (in practice the keeper) may also call `claimForMany`,
 ///   which only ever pays the player's own wallet: refunds at once, winnings once they have sat
@@ -48,7 +54,7 @@ contract KombatMarathon {
     uint256 public constant MARK = 60; // minimum age of the mark used to price a bet
     uint256 public constant MARK_EVERY = 120; // keeper takes a mark this often while betting is open
     uint256 public constant MAX_MARK_AGE = 600; // older than this, in-race betting waits for a fresh mark
-    uint256 public constant GRACE = 120;
+    uint256 public constant MAX_LATE = 900; // a window can still be read back (on its own times) this long after it
     uint256 public constant SWEEP_DELAY = 24 hours; // winnings unclaimed this long may be sent by claimForMany
     uint256 public constant P_MIN = 50_000; // win chance clamp, 1e6 = 100%
     uint256 public constant P_MAX = 950_000;
@@ -366,7 +372,7 @@ contract KombatMarathon {
     /// @notice 0 pending, 1 A won, 2 B won, 3 refund. A race nobody finished becomes a refund.
     function resultOf(uint256 id) public view returns (uint8) {
         Race storage r = races[id];
-        if (r.result == 0 && r.start != 0 && block.timestamp > uint256(r.end) + W + 2 * GRACE) return 3;
+        if (r.result == 0 && r.start != 0 && block.timestamp > uint256(r.end) + MAX_LATE + 60) return 3;
         return r.result;
     }
 
@@ -615,9 +621,9 @@ contract KombatMarathon {
     function _target(uint256 id, uint8 stage) internal view returns (uint256) {
         Race storage r = races[id];
         if (stage == 0) return r.start;
-        if (stage == 1) return snaps[id][0].t + W;
+        if (stage == 1) return uint256(r.start) + W;
         if (stage == 2) return r.end - W;
-        return snaps[id][2].t + W;
+        return r.end;
     }
 
     function _due(uint256 id) internal view returns (bool) {
@@ -627,7 +633,7 @@ contract KombatMarathon {
         if (r.start == 0) {
             if (!tracks[id >> 64].live) return false;
             (uint256 start,,) = raceTimes(id);
-            return block.timestamp >= start && block.timestamp <= start + GRACE;
+            return block.timestamp >= start && block.timestamp <= start + W + MAX_LATE;
         }
         if (block.timestamp >= _target(id, st)) {
             // finish snapshots only matter when someone has bet
@@ -637,15 +643,31 @@ contract KombatMarathon {
         return st == 2 && block.timestamp < r.close && block.timestamp - marks[id][1].t >= MARK_EVERY;
     }
 
+    /// @dev Takes every snapshot that is due, each at its own scheduled second, then marks if betting is open.
     function _checkpoint(uint256 id) internal {
-        if (!_due(id)) return;
+        while (_due(id) && races[id].stage < 4) {
+            if (!_step(id)) return;
+        }
+    }
+
+    /// @dev One snapshot (or a mark). Returns false when there is nothing more to do now.
+    function _step(uint256 id) internal returns (bool) {
         Race storage r = races[id];
         uint8 st = r.stage;
         uint256 target = _target(id, st);
-        if (block.timestamp < target) return _mark(id);
-        if (block.timestamp > target + GRACE) return _finish(id, 3, 0, 0); // keeper too late
-        (bool ok, Obs memory o) = _obs(id);
-        if (!ok) return _finish(id, 3, 0, 0);
+        if (block.timestamp < target) {
+            _mark(id);
+            return false;
+        }
+        if (block.timestamp > target + MAX_LATE) {
+            _finish(id, 3, 0, 0); // too late to read the window back
+            return false;
+        }
+        (bool ok, Obs memory o) = _obsAt(id, target);
+        if (!ok) {
+            _finish(id, 3, 0, 0); // the pool's history no longer reaches the window
+            return false;
+        }
         snaps[id][st] = o;
         r.stage = st + 1;
         emit Snapped(id, st, o.t);
@@ -653,14 +675,17 @@ contract KombatMarathon {
             marks[id][0] = o;
             marks[id][1] = o;
         } else if (st == 2 && (r.stakeA == 0 || r.stakeB == 0)) {
-            return _finish(id, 3, 0, 0); // one-sided, nothing left to race for
+            _finish(id, 3, 0, 0); // one-sided, nothing left to race for
+            return false;
         } else if (st == 3) {
             Track storage t = tracks[id >> 64];
             Obs[4] storage s = snaps[id];
             int256 sa = _ret(t.a, _lvl(t.a, true, s[0], s[1]), _lvl(t.a, true, s[2], s[3]));
             int256 sb = _ret(t.b, _lvl(t.b, false, s[0], s[1]), _lvl(t.b, false, s[2], s[3]));
             _finish(id, sa > sb ? 1 : sb > sa ? 2 : 3, sa, sb);
+            return false;
         }
+        return true;
     }
 
     function _finish(uint256 id, uint8 res, int256 sa, int256 sb) internal {
@@ -675,24 +700,32 @@ contract KombatMarathon {
     }
 
     function _obs(uint256 id) internal view returns (bool, Obs memory o) {
+        return _obsAt(id, block.timestamp);
+    }
+
+    /// @dev Both pools' accumulators as they were at time `at` (<= now).
+    function _obsAt(uint256 id, uint256 at) internal view returns (bool, Obs memory o) {
         Track storage t = tracks[id >> 64];
         bool okA;
         bool okB;
-        (okA, o.a0, o.a1) = _read(t.a);
-        (okB, o.b0, o.b1) = _read(t.b);
-        o.t = uint64(block.timestamp);
+        uint32 ago = uint32(block.timestamp - at);
+        (okA, o.a0, o.a1) = _read(t.a, ago);
+        (okB, o.b0, o.b1) = _read(t.b, ago);
+        o.t = uint64(at);
         return (okA && okB, o);
     }
 
-    function _read(Side storage s) internal view returns (bool ok, int256 x, uint256 y) {
+    function _read(Side storage s, uint32 secsAgo) internal view returns (bool ok, int256 x, uint256 y) {
         if (s.kind == 1) {
             uint32[] memory ago = new uint32[](1);
+            ago[0] = secsAgo;
             try IMarathonV3Pool(s.pool).observe(ago) returns (int56[] memory tc, uint160[] memory) {
                 return (true, int256(tc[0]), 0);
             } catch {
                 return (false, 0, 0);
             }
         }
+        if (secsAgo != 0) return (false, 0, 0); // v2 pools can't be read at a past time
         try IMarathonV2Pool(s.pool).currentCumulativePrices() returns (uint256 r0, uint256 r1, uint256) {
             return (true, int256(r0), r1);
         } catch {
@@ -751,11 +784,7 @@ contract KombatMarathon {
         try IMarathonV3Pool(pool).observe(ago) returns (int56[] memory, uint160[] memory) {
             s.kind = 1;
         } catch {
-            try IMarathonV2Pool(pool).currentCumulativePrices() returns (uint256, uint256, uint256) {
-                s.kind = 2;
-            } catch {
-                revert BadPool();
-            }
+            revert BadPool(); // only concentrated-liquidity pools can be read at a past time
         }
         address t0 = IMarathonV3Pool(pool).token0();
         address t1 = IMarathonV3Pool(pool).token1();

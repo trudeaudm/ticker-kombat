@@ -8,25 +8,50 @@ contract MockV3Pool {
     int256 public tick;
     int256 cum;
     uint256 last;
+    uint256 public history; // how far back observe can reach (0 = unlimited)
+    uint16 public cardinalityNext = 1;
+    uint256[] ts; // tick changes: time, cumulative at that time, tick from then on
+    int256[] cs;
+    int256[] ks;
 
     constructor(address t0, address t1, int256 startTick) {
         token0 = t0;
         token1 = t1;
         tick = startTick;
         last = block.timestamp;
+        ts.push(block.timestamp);
+        cs.push(0);
+        ks.push(startTick);
     }
 
     function setTick(int256 t) external {
         cum += tick * int256(block.timestamp - last);
         last = block.timestamp;
         tick = t;
+        ts.push(block.timestamp);
+        cs.push(cum);
+        ks.push(t);
+    }
+
+    function setHistory(uint256 h) external {
+        history = h;
+    }
+
+    function increaseObservationCardinalityNext(uint16 n) external {
+        if (n > cardinalityNext) cardinalityNext = n;
     }
 
     function observe(uint32[] calldata ago) external view returns (int56[] memory tc, uint160[] memory spl) {
-        require(ago.length == 1 && ago[0] == 0, "only now");
-        tc = new int56[](1);
-        spl = new uint160[](1);
-        tc[0] = int56(cum + tick * int256(block.timestamp - last));
+        tc = new int56[](ago.length);
+        spl = new uint160[](ago.length);
+        for (uint256 i; i < ago.length; i++) {
+            require(history == 0 || ago[i] <= history, "OLD");
+            uint256 at = block.timestamp - ago[i];
+            require(at >= ts[0], "OLD");
+            uint256 j = ts.length - 1;
+            while (ts[j] > at) j--;
+            tc[i] = int56(cs[j] + ks[j] * int256(at - ts[j]));
+        }
     }
 }
 
