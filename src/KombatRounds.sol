@@ -130,7 +130,6 @@ contract KombatRounds {
     mapping(uint256 => uint64) public settledAt;
 
     event CardLive(uint256 indexed card, bool live);
-    event CardBridged(uint256 indexed card, address bridgeA, address bridgeB);
     event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
     event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount, uint256 shares);
     event Snapped(uint256 indexed id, uint8 round, uint8 stage, uint64 t);
@@ -291,7 +290,6 @@ contract KombatRounds {
         c.bell = uint64(_nextBell());
         id = cards.length - 1;
         emit CardAdded(id, pools[0], pools[1], ticks[0], ticks[1], bo, ko);
-        if (bridges[0] != address(0) || bridges[1] != address(0)) emit CardBridged(id, bridges[0], bridges[1]);
     }
 
     /// @notice Switch a card on or off. Off only stops new stakes: a fight already under way still scores and pays.
@@ -672,16 +670,9 @@ contract KombatRounds {
     function _side(address stock, address pool, address bridge) internal view returns (Side memory s) {
         s = _side(stock, pool);
         if (bridge == address(0)) return s;
-        address q = _quote(s); // the token the pool quotes the stock in
-        uint32[] memory ago = new uint32[](1);
-        try IV3Pool(bridge).observe(ago) returns (int56[] memory, uint160[] memory) {} catch {
-            revert BadPool();
-        }
-        address t0 = IV3Pool(bridge).token0();
-        address t1 = IV3Pool(bridge).token1();
-        if (t0 == q && t1 == address(token)) s.binv = false;
-        else if (t1 == q && t0 == address(token)) s.binv = true;
-        else revert BadPool(); // the bridge must pair the quote token with USDC
+        Side memory b = _side(_quote(s), bridge); // the bridge prices the pool's quote token (e.g. WETH)...
+        if (_quote(b) != address(token)) revert BadPool(); // ...in USDC
+        s.binv = b.inv;
         s.bridge = bridge;
     }
 
