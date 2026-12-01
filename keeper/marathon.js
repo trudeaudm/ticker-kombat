@@ -22,14 +22,15 @@ function startMarathonKeeper({ marathon, key, rpc = 'https://mainnet.base.org', 
       const due = await c.dueRaces();
       if (due.length) {
         const ids = [...due];
-        const tx = await c.checkpoint(ids, { gasLimit: 150000n + 220000n * BigInt(ids.length) });
+        const est = await c.checkpoint.estimateGas(ids); // sized from a simulation; a fixed limit can run out
+        const tx = await c.checkpoint(ids, { gasLimit: (est * 3n) / 2n + 50000n });
         log(`[marathon] checkpoint ${ids.map((x) => `${x >> 64n}:${x & ((1n << 64n) - 1n)}`).join(',')} tx ${tx.hash}`);
         await tx.wait(1, 30000);
       }
       fails = 0;
     } catch (e) {
       fails++;
-      if (fails <= 3 || fails % 50 === 0) log('[marathon] error:', (e && (e.shortMessage || e.message)) || e);
+      if (fails <= 3 || fails % 10 === 0) log(`[marathon] error (${fails} in a row):`, (e && (e.shortMessage || e.message)) || e);
     } finally {
       busy = false;
     }

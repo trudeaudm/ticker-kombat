@@ -88,7 +88,8 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
     log(`[house] ${label} is one-sided, backing the other side`);
     try {
       await ensureApproval(c);
-      const tx = await c.back(...args, { gasLimit: 400000n });
+      const est = await c.back.estimateGas(...args); // a bet in a break may also score the round that just ended
+      const tx = await c.back(...args, { gasLimit: (est * 3n) / 2n + 50000n });
       seeded.set(idKey, { c, id, at: Date.now() });
       spent += seed;
       log(`[house] seeded ${label} with $${Number(seed) / 1e6} tx ${tx.hash}`);

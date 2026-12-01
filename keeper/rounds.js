@@ -12,23 +12,30 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = new ethers.Contract(rounds, ABI, wallet);
-  let busy = false, fails = 0;
+  let busy = false, fails = 0, quietUntil = 0;
   log(`[keeper] ${wallet.address} watching rounds at ${rounds}`);
   const tick = async () => {
-    if (busy) return;
+    if (busy || Date.now() < quietUntil) return;
     busy = true;
     try {
       const due = await c.dueRounds();
       if (due.length) {
         const ids = [...due];
-        const tx = await c.checkpoint(ids, { gasLimit: 120000n + 90000n * BigInt(ids.length) });
+        // Size the gas from a simulation: a round-ending checkpoint (score, settle, open the next window) costs
+        // far more than a plain snapshot, and a fixed limit ran out of gas and reverted.
+        const est = await c.checkpoint.estimateGas(ids);
+        const tx = await c.checkpoint(ids, { gasLimit: (est * 3n) / 2n + 50000n });
         log(`[keeper] checkpoint ${ids.map(String).join(',')} tx ${tx.hash}`);
         await tx.wait(1, 30000);
+        // A load-balanced RPC can answer the next dueRounds() from a node that hasn't seen this block yet,
+        // which used to send a duplicate (no-op) checkpoint. Give the nodes a moment to catch up.
+        quietUntil = Date.now() + 6000;
       }
       fails = 0;
     } catch (e) {
       fails++;
-      if (fails <= 3 || fails % 50 === 0) log('[keeper] error:', (e && (e.shortMessage || e.message)) || e);
+      // Never go quiet on a failing checkpoint: a run of silent reverts once let a fight run out its grace and void.
+      if (fails <= 3 || fails % 10 === 0) log(`[keeper] error (${fails} in a row):`, (e && (e.shortMessage || e.message)) || e);
     } finally {
       busy = false;
     }
