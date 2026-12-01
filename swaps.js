@@ -90,6 +90,7 @@ async function setup(id, P) {
     const s = await call(id, '0x3850c7bd');
     P.kind = 'v3';
     P.p = price3(BigInt('0x' + word(s, 0)), P);
+    P.tk = stockTick(sInt(word(s, 1)), P);
   } catch (e) { // v2: getReserves()
     const s = await call(id, '0x0902f1ac');
     P.kind = 'v2';
@@ -99,6 +100,8 @@ async function setup(id, P) {
 }
 // raw quote-per-stock ratio (token decimals are a constant factor, so relative moves are exact)
 function price3(sqrtP, P) { const r = (Number(sqrtP) / Q96) ** 2; return P.stock0 ? r : 1 / r; }
+// the pool's tick turned so that up = the stock got dearer (the contract negates it the same way for inverted pools)
+function stockTick(t, P) { const n = Number(t); return P.stock0 ? n : -n; }
 function price2(r0, r1, P) { const a = Number(r0), b = Number(r1); return P.stock0 ? b / a : a / b; }
 
 async function getLogs(filter) {
@@ -138,10 +141,11 @@ async function poll() {
       if (l.topics[0] === T_SWAP3 || l.topics[0] === T_SWAP_PCS || l.topics[0] === T_SWAP4) {
         const a0 = sInt(word(l.data, 0)), a1 = sInt(word(l.data, 1));
         P.p = price3(BigInt('0x' + word(l.data, 2)), P);
+        if (l.topics[0] !== T_SWAP4) P.tk = stockTick(sInt(word(l.data, 4)), P);
         // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
         const stockAmt = P.stock0 ? a0 : a1, quoteAmt = P.stock0 ? a1 : a0;
         const stockIn = P.kind === 'v4' ? stockAmt < 0n : stockAmt > 0n; // stock went into the pool = someone sold it
-        push(P, { pool: a, k, tx: l.transactionHash, p: P.p, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
+        push(P, { pool: a, k, tx: l.transactionHash, p: P.p, tk: P.tk, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
       } else if (l.topics[0] === T_SYNC || l.topics[0] === T_SYNC_AERO) {
         P.p = price2(BigInt('0x' + word(l.data, 0)), BigInt('0x' + word(l.data, 1)), P);
         pend.set(l.transactionHash + a, { pool: a, k, tx: l.transactionHash, p: P.p });
@@ -189,7 +193,7 @@ function swaps(spec, after) {
   const out = { head, cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined };
   for (const a of list) {
     const P = pools.get(a);
-    out.pools[a] = P.ready ? { p: P.p, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
+    out.pools[a] = P.ready ? { p: P.p, tk: P.tk, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
     if (aft !== null) for (const e of P.events) if (e.s > aft) out.events.push(e);
   }
   out.events.sort((x, y) => x.s - y.s);

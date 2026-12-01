@@ -197,8 +197,8 @@ function score(w){
 function winner(w){return w.result==='A'?w.A:w.result==='B'?w.B:''}
 function rounds(w){
  if(!w.rounds||!w.rounds.length)return '';
- return '<div class="rounds">'+w.rounds.map(r=>{const a=r.scoreA>r.scoreB;
-  return `<div class="rd"><b>ROUND ${r.round+1}</b><span class="${a?'w1':''}">${esc(w.A)} ${pct(r.scoreA)}</span><br><span class="${a?'':'w1'}">${esc(w.B)} ${pct(r.scoreB)}</span></div>`}).join('')+'</div>';
+ return '<div class="rounds">'+w.rounds.map(r=>{const a=r.scoreA>r.scoreB,b=r.scoreB>r.scoreA;
+  return `<div class="rd"><b>ROUND ${r.round}${a||b?'':' · LEVEL'}</b><span class="${a?'w1':''}">${esc(w.A)} ${pct(r.scoreA)}</span><br><span class="${b?'w1':''}">${esc(w.B)} ${pct(r.scoreB)}</span></div>`}).join('')+'</div>';
 }
 function payLine(w){
  if(w.outcome==='won'){
