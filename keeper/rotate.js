@@ -4,8 +4,9 @@
 // it can add cards and switch idle ones on/off, nothing else, and the contract refuses to retire a card whose
 // current fight has stakes.
 //
-// Candidates come from the roster: each stock's ONE pool (its busiest stock/USDC Uniswap v3 / Slipstream pool,
-// the same pool the arena and points fights use). A main card pairs two main-tier stocks (best of three, KO at
+// Candidates come from the roster: each stock's ONE pool (its busiest Uniswap v3 / Slipstream pool, quoted in USDC
+// or in WETH / cbBTC with that token's USDC pool as a "bridge" so the contract scores it in dollars; the same pool
+// the arena and points fights use). A main card pairs two main-tier stocks (best of three, KO at
 // 1%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
 // rotated out can't come back for COOLDOWN_MIN minutes.
 //
@@ -22,6 +23,8 @@ const ABI = [
   'function maxLive() view returns (uint256)',
   'function liveCount() view returns (uint256)',
   'function addCard(address,address,address,address,bytes8,bytes8,uint8,uint64) returns (uint256)',
+  'function addCardVia(address[2],address[2],address[2],bytes8[2],uint8,uint64) returns (uint256)',
+  'function getBridges(uint256) view returns (address,address)',
   'function setCardLive(uint256,bool)',
 ];
 const POOL_ABI = [
@@ -134,14 +137,26 @@ function startRotation({ rounds, key, roster, rpc = 'https://mainnet.base.org', 
       }
       // reuse a retired card with the same two pools, else add a new one
       const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
-      const old = cards.find((k) => !k.live && k.bo === next.bo && ((k.poolA === pa && k.poolB === pb) || (k.poolA === pb && k.poolB === pa)));
+      const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
+      const bridgesOf = async (i) => { try { return (await c.getBridges(i)).map((x) => x.toLowerCase()); } catch (e) { return [ethers.ZeroAddress, ethers.ZeroAddress]; } };
+      let old = null;
+      for (const k of cards) {
+        if (k.live || k.bo !== next.bo) continue;
+        const [xa, xb] = await bridgesOf(k.i);
+        if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
+      }
+      const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'})`;
       if (old) {
         await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
-      } else {
+      } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
         await prepPool(pa);
         await prepPool(pb);
-        await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, next.bo === 3 ? KO_MAIN : 0n],
-          `add card ${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'})`);
+        await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, next.bo === 3 ? KO_MAIN : 0n], `add card ${what}`);
+      } else {
+        // a side quoted in WETH / cbBTC is scored in dollars through its bridge pool, which needs price history too
+        for (const x of new Set([pa, pb, ba, bb])) if (x !== ethers.ZeroAddress) await prepPool(x);
+        await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, next.bo === 3 ? KO_MAIN : 0n],
+          `add card ${what}, priced in dollars via ${[ba, bb].filter((x) => x !== ethers.ZeroAddress).join(' and ')}`);
       }
     } catch (e) {
       log('[rotate] error:', (e && (e.shortMessage || e.message)) || e);

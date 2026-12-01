@@ -72,7 +72,8 @@ async function setup(id, P) {
   const pair = (d.pairs || [d.pair]).filter(Boolean)[0];
   if (!pair) throw new Error('unknown pool');
   const b0 = pair.baseToken.address.toLowerCase(), q0 = String((pair.quoteToken || {}).address || '').toLowerCase();
-  const base = P.stock && q0 === P.stock ? q0 : b0;
+  // the caller names the priced token, or (for a bridge pool such as WETH/USDC) the stablecoin it is priced in
+  const base = P.stock && STABLES.includes(P.stock) ? (b0 === P.stock ? q0 : b0) : P.stock && q0 === P.stock ? q0 : b0;
   P.sym = base === b0 ? pair.baseToken.symbol : (pair.quoteToken || {}).symbol;
   if (isV4(id)) {
     // v4 sorts currencies by address; native ETH is address(0)

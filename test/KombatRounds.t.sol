@@ -513,4 +513,53 @@ contract KombatRoundsTest {
         kr.setCardLive(bo3, false);
         _eq(kr.liveCount(), 3, "owner retired the busy card");
     }
+
+    /// A pool that quotes the stock in WETH is scored in dollars: its tick in WETH plus WETH's tick in USDC,
+    /// read from both pools' price history at the same seconds. Covers both orientations of pool and bridge.
+    function test_bridgedSidesScoreInDollars() public {
+        address WETH = address(0xE7);
+        MockV3Pool np = new MockV3Pool(NVDA, WETH, 500); // NVDA is token0, quoted in WETH
+        MockV3Pool tp = new MockV3Pool(WETH, TSLA, 700); // TSLA is token1, quoted in WETH
+        MockV3Pool wb = new MockV3Pool(address(usdc), WETH, -3000); // WETH/USDC with WETH as token1
+        uint256 c = kr.addCardVia([NVDA, TSLA], [address(np), address(tp)], [address(wb), address(wb)], [bytes8("NVDA"), bytes8("TSLA")], 1, 0);
+        (address ba, address bb) = kr.getBridges(c);
+        require(ba == address(wb) && bb == address(wb), "bridges stored");
+        uint256 id = _bet(alice, c, 0, 1e6);
+        _bet(bob, c, 1, 1e6);
+        uint256 s = kr.roundStart(id, 0);
+        vm.warp(s + 50);
+        np.setTick(502); // NVDA +2 ticks against WETH
+        wb.setTick(-2997); // WETH -3 ticks against USDC (token1, so the tick rises)
+        vm.warp(s + 60);
+        _cp(id);
+        require(kr.getFight(id).lastA == -1e8, "NVDA: +2 in WETH, -3 for WETH = -1 tick in dollars");
+        require(kr.getFight(id).lastB == -3e8, "TSLA: flat in WETH = -3 ticks in dollars");
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 1, "NVDA fell less in dollars");
+    }
+
+    function test_bridgeMustPairTheQuoteTokenWithUsdc() public {
+        address WETH = address(0xE7);
+        MockV3Pool np = new MockV3Pool(NVDA, WETH, 500);
+        MockV3Pool tp = new MockV3Pool(address(usdc), TSLA, -2000);
+        MockV3Pool notUsd = new MockV3Pool(WETH, USD, 3000); // WETH against some other token
+        MockV3Pool wrongQuote = new MockV3Pool(META, address(usdc), 3000); // USDC, but not WETH
+        vm.expectRevert(KombatRounds.BadPool.selector);
+        kr.addCardVia([NVDA, TSLA], [address(np), address(tp)], [address(notUsd), address(0)], [bytes8("NVDA"), bytes8("TSLA")], 1, 0);
+        vm.expectRevert(KombatRounds.BadPool.selector);
+        kr.addCardVia([NVDA, TSLA], [address(np), address(tp)], [address(wrongQuote), address(0)], [bytes8("NVDA"), bytes8("TSLA")], 1, 0);
+        vm.expectRevert(KombatRounds.BadPool.selector);
+        kr.addCardVia([NVDA, TSLA], [address(np), address(tp)], [address(np), address(0)], [bytes8("NVDA"), bytes8("TSLA")], 1, 0);
+        // the curator may list a WETH pool only with its bridge
+        address cur = address(0xC0FFEE);
+        kr.setCurator(cur);
+        vm.prank(cur);
+        vm.expectRevert(KombatRounds.BadPool.selector);
+        kr.addCardVia([NVDA, TSLA], [address(np), address(tp)], [address(0), address(0)], [bytes8("NVDA"), bytes8("TSLA")], 1, 0);
+        MockV3Pool wb = new MockV3Pool(WETH, address(usdc), 3000);
+        vm.prank(cur);
+        uint256 c = kr.addCardVia([NVDA, TSLA], [address(np), address(tp)], [address(wb), address(0)], [bytes8("NVDA"), bytes8("TSLA")], 1, 0);
+        (address ba, address bb) = kr.getBridges(c);
+        require(ba == address(wb) && bb == address(0), "only side A bridged");
+    }
 }

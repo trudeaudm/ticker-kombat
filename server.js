@@ -15,8 +15,8 @@ const WILD_LIQ = +process.env.WILD_LIQ || 25000;
 const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; kept for /api/roster)
 // Activity on the stock's one pool, in trades over the last hour: below MIN_TX1H a stock doesn't fight (a round
 // needs trades at both ends of its minute to move), and a main card needs MAIN_TX1H as well as MAIN_LIQ.
-const MIN_TX1H = +process.env.MIN_TX1H || 60; // about one a minute
-const MAIN_TX1H = +process.env.MAIN_TX1H || 180; // about three a minute
+const MIN_TX1H = +process.env.MIN_TX1H || 120; // about two a minute
+const MAIN_TX1H = +process.env.MAIN_TX1H || 300; // about five a minute: main cards should look busy
 const UA = 'ticker-kombat/1.0';
 const cache = new Map();
 
@@ -44,33 +44,67 @@ function cardStocks() {
     if (!process.env.ROUNDS) return [];
     const { ethers } = require('ethers');
     const prov = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true });
-    const c = new ethers.Contract(process.env.ROUNDS, ['function cardCount() view returns (uint256)', 'function getCard(uint256) view returns (address,address,bytes8,bytes8,bool,uint8,uint64)'], prov);
+    const c = new ethers.Contract(process.env.ROUNDS, ['function cardCount() view returns (uint256)', 'function getCard(uint256) view returns (address,address,bytes8,bytes8,bool,uint8,uint64)',
+      'function getBridges(uint256) view returns (address,address)'], prov);
     const tok = (a) => new ethers.Contract(a, ['function token0() view returns (address)', 'function token1() view returns (address)'], prov);
     const b8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
     const out = [];
     const n = Number(await c.cardCount());
     for (let i = 0; i < n; i++) {
       const k = await c.getCard(i);
-      for (const [pool, tick] of [[k[0], k[2]], [k[1], k[3]]]) {
-        const [t0, t1] = await Promise.all([tok(pool).token0(), tok(pool).token1()]);
-        const stock = STABLES.includes(t0.toLowerCase()) ? t1 : t0;
-        out.push({ symbol: b8(tick), contract_address: stock, name: b8(tick), pool: String(pool).toLowerCase(), live: k[4] });
+      let br = [ethers.ZeroAddress, ethers.ZeroAddress];
+      try { br = await c.getBridges(i); } catch (e) { /* contract from before bridged pools */ }
+      for (const [pool, tick, bridge] of [[k[0], k[2], br[0]], [k[1], k[3], br[1]]]) {
+        const [t0, t1] = (await Promise.all([tok(pool).token0(), tok(pool).token1()])).map((x) => x.toLowerCase());
+        let quote = STABLES.includes(t0) ? t0 : t1;
+        if (bridge !== ethers.ZeroAddress) { // the stock is quoted in the bridge's non-USDC token (e.g. WETH)
+          const [b0, b1] = (await Promise.all([tok(bridge).token0(), tok(bridge).token1()])).map((x) => x.toLowerCase());
+          quote = b0 === USDC ? b1 : b0;
+        }
+        const stock = quote === t0 ? t1 : t0;
+        out.push({ symbol: b8(tick), contract_address: stock, name: b8(tick), pool: String(pool).toLowerCase(), live: k[4],
+          bridge: bridge !== ethers.ZeroAddress ? String(bridge).toLowerCase() : null, quote });
       }
     }
     return out;
   });
 }
 
-// USD price of the stock in a DexScreener pair, whichever side of the pair it is on (priceUsd is the base token's).
+// USD price of the stock in a DexScreener pair, whichever side of the pair it is on (priceUsd is the base token's;
+// priceNative is the base priced in the quote, so the quote's dollar price is priceUsd / priceNative).
 function stockUsd(p, stock) {
   const base = String((p.baseToken || {}).address || '').toLowerCase();
   if (!base || !stock || base === stock) return +p.priceUsd;
-  return +p.priceNative > 0 ? 1 / +p.priceNative : NaN; // stock is the quote, the base is a stablecoin
+  return +p.priceNative > 0 ? +p.priceUsd / +p.priceNative : NaN;
+}
+
+// A stock may be scored on a pool that quotes it in another token, if that token has a deep USDC pool to turn
+// prices into dollars (the "bridge"). The contract adds the two pools' ticks (log prices), so a stock that is flat in
+// dollars stays flat even while ETH moves. Only these quote tokens are used (BRIDGE_TOKENS overrides): WETH, cbBTC.
+const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const BRIDGE_TOKENS = (process.env.BRIDGE_TOKENS || '0x4200000000000000000000000000000000000006,0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf')
+  .toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+const BRIDGE_LIQ = +process.env.BRIDGE_LIQ || 1e6; // a bridge pool needs at least this much liquidity
+const isCL = (p) => String(p.pairAddress || '').length === 42 && !(p.labels || []).some((l) => /^v[24]$/i.test(l)); // has observe
+// The bridge for a quote token: its busiest token/USDC concentrated-liquidity pool.
+function bridgePool(token) {
+  return cached('bridge' + token, 10 * 60 * 1000, async () => {
+    const j = await getJSON('https://api.dexscreener.com/token-pairs/v1/base/' + token);
+    const L = (Array.isArray(j) ? j : j.pairs || []).filter((p) => {
+      const b = String((p.baseToken || {}).address || '').toLowerCase(), q = String((p.quoteToken || {}).address || '').toLowerCase();
+      return ((b === token && q === USDC) || (q === token && b === USDC)) && isCL(p) && ((p.liquidity || {}).usd || 0) >= BRIDGE_LIQ;
+    }).sort((x, y) => (+((y.volume || {}).h1) || 0) - (+((x.volume || {}).h1) || 0));
+    const p = L[0];
+    if (!p) return null;
+    const b = String(p.baseToken.address).toLowerCase();
+    return { pair: String(p.pairAddress).toLowerCase(), sym: b === token ? p.baseToken.symbol : p.quoteToken.symbol, usd: b === token ? +p.priceUsd : stockUsd(p, token) };
+  });
 }
 
 // Coinbase tokenized stocks on Base, each with ONE pool: the same pool the USDC fights score it on. For a stock on
-// a live fight card that is the card's pool (read from the contract); otherwise the busiest stock/USDC
-// concentrated-liquidity pool (Uniswap v3 / Slipstream). Points fights, the arena and the tiers all use it.
+// a live fight card that is the card's pool (read from the contract); otherwise the stock's busiest
+// concentrated-liquidity pool (Uniswap v3 / Slipstream) by dollar volume in the last hour, quoted in USDC or in a
+// bridge token (WETH, cbBTC) whose USDC pool turns it into dollars. Points fights, the arena and the tiers all use it.
 // (It used to take the deepest pool of any kind and judge activity by its last-5-minute volume, so a stock
 // whose deep pool sat idle was dropped even while its scored USDC pool was trading.)
 // Card stocks missing from Coinbase's list are added from the contract (cardStocks).
@@ -83,8 +117,10 @@ function roster() {
       const have = new Set(toks.map((t) => t.symbol.replace(/c$/, '')));
       for (const t of await cardStocks()) if (t.symbol && !have.has(t.symbol)) { toks.push(t); have.add(t.symbol); }
     } catch (e) { console.log('[roster] card stocks unavailable:', e.shortMessage || e.message); }
-    const cardPool = {};
-    try { for (const t of await cardStocks()) if (t.pool && (t.live || !cardPool[t.symbol])) cardPool[t.symbol] = t.pool; } catch (e) { /* no cards */ }
+    const cardPool = {}, cardBridge = {};
+    try { for (const t of await cardStocks()) if (t.pool && (t.live || !cardPool[t.symbol])) { cardPool[t.symbol] = t.pool; cardBridge[t.symbol] = t.bridge || null; } } catch (e) { /* no cards */ }
+    const bridges = {};
+    for (const b of BRIDGE_TOKENS) { try { bridges[b] = await bridgePool(b); } catch (e) { bridges[b] = null; } }
     const out = [];
     for (let i = 0; i < toks.length; i += 30) {
       const chunk = toks.slice(i, i + 30);
@@ -92,13 +128,17 @@ function roster() {
       for (const t of chunk) {
         const a = t.contract_address.toLowerCase(), sym = t.symbol.replace(/c$/, '');
         const tx = (p, k) => ((p.txns || {})[k] || {}).buys + ((p.txns || {})[k] || {}).sells || 0;
-        const usdcl = (pairs || []).filter((p) => {
+        const quoteOf = (p) => {
           const b = String((p.baseToken || {}).address || '').toLowerCase(), q = String((p.quoteToken || {}).address || '').toLowerCase();
-          return (b === a ? STABLES.includes(q) : q === a && STABLES.includes(b)) && String(p.pairAddress || '').length === 42 && !(p.labels || []).some((l) => /^v[24]$/i.test(l));
-        });
+          return b === a ? q : q === a ? b : null;
+        };
+        // scoreable pools: the stock against USDC, or against a bridge token that has a deep USDC pool
+        const cands = (pairs || []).filter((p) => { const q = quoteOf(p); return q && isCL(p) && (q === USDC || (bridges[q] && bridges[q].pair)); });
         const want = cardPool[sym];
-        const best = (want && usdcl.find((p) => String(p.pairAddress).toLowerCase() === want)) ||
-          usdcl.sort((x, y) => (+((y.volume || {}).h1) || 0) - (+((x.volume || {}).h1) || 0) || tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0]; // most dollar volume in the last hour
+        const best = (want && cands.find((p) => String(p.pairAddress).toLowerCase() === want)) ||
+          cands.sort((x, y) => (+((y.volume || {}).h1) || 0) - (+((x.volume || {}).h1) || 0) || tx(y, 'h1') - tx(x, 'h1') || ((y.liquidity || {}).usd || 0) - ((x.liquidity || {}).usd || 0))[0]; // most dollar volume in the last hour
+        const quote = best ? quoteOf(best) : null;
+        const bridge = !best ? null : want && String(best.pairAddress).toLowerCase() === want ? cardBridge[sym] : quote === USDC ? null : bridges[quote].pair;
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
         const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
         const tx5 = best ? tx(best, 'm5') : 0, tx1h = best ? tx(best, 'h1') : 0;
@@ -107,6 +147,8 @@ function roster() {
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
           logo: t.logo_url || t.image_url || t.icon_url || t.logo || t.image || (best && best.info && best.info.imageUrl) || null,
           pair: best ? String(best.pairAddress).toLowerCase() : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), tx5, tx1h, onCard,
+          quote, quoteSym: best ? (quoteOf(best) === String(best.baseToken.address).toLowerCase() ? best.baseToken.symbol : (best.quoteToken || {}).symbol) : null,
+          bridge, // the quote token's USDC pool when the stock's pool isn't stock/USDC (dollars = price in quote x quote's dollar price)
           p: best ? stockUsd(best, a) : t.nav_price ? +t.nav_price : null,
           // a card stock is always fightable on its card pool; others need some trading in the last hour
           tier: !best ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
@@ -260,12 +302,16 @@ async function api(url, res) {
       // Live price of one specific Base pool (the exact pool a KombatRounds card reads onchain).
       const addr = (url.searchParams.get('addr') || '').toLowerCase();
       if (!/^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(addr)) return json(res, 400, { error: 'bad pool address' });
-      return json(res, 200, await cached('pair' + addr, 2000, async () => {
+      const stock = (url.searchParams.get('stock') || '').toLowerCase();
+      if (stock && !/^0x[0-9a-f]{40}$/.test(stock)) return json(res, 400, { error: 'bad stock address' });
+      return json(res, 200, await cached('pair' + addr + stock, 2000, async () => {
         const j = await getJSON(`https://api.dexscreener.com/latest/dex/pairs/base/${addr}`, 5000);
         const p = (j.pairs || [j.pair]).filter(Boolean)[0];
         if (!p || !(+p.priceUsd > 0)) throw new Error('pool not found');
-        const stable = STABLES.includes(String((p.baseToken || {}).address || '').toLowerCase());
-        return { addr, p: stable && +p.priceNative > 0 ? 1 / +p.priceNative : +p.priceUsd, sym: stable ? p.quoteToken && p.quoteToken.symbol : p.baseToken && p.baseToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
+        const base = String((p.baseToken || {}).address || '').toLowerCase(), quote = String((p.quoteToken || {}).address || '').toLowerCase();
+        // the token priced: the given stock, else the side that isn't a stablecoin or a bridge token (WETH, cbBTC)
+        const which = stock && (stock === base || stock === quote) ? stock : STABLES.includes(base) || BRIDGE_TOKENS.includes(base) ? quote : base;
+        return { addr, p: stockUsd(p, which), sym: which === base ? p.baseToken && p.baseToken.symbol : p.quoteToken && p.quoteToken.symbol, dex: p.dexId, t: Math.floor(Date.now() / 1000) };
       }));
     }
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H, stocks: await roster() });

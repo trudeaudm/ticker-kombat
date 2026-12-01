@@ -20,6 +20,7 @@ const DIR = () => path.join(process.env.DATA_DIR || path.join(__dirname, '..', '
 const ABI = [
   'function cardCount() view returns (uint256)',
   'function getCard(uint256) view returns (address poolA, address poolB, bytes8 tickA, bytes8 tickB, bool live, uint8 bo, uint64 ko)',
+  'function getBridges(uint256) view returns (address, address)',
   'function status(uint256) view returns (uint256 id, uint256 bell, bool open, uint256 wA, uint256 wB)',
   'function getFight(uint256) view returns (tuple(uint128 amtA, uint128 amtB, uint128 shA, uint128 shB, uint8 round, uint8 stage, uint8 winsA, uint8 winsB, uint8 result, bool ko, uint64 bell, int256 lastA, int256 lastB))',
   'event Backed(uint256 indexed id, address indexed who, uint8 side, uint256 amount, uint256 shares)',
@@ -77,10 +78,12 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const [poolA, poolB, tA, tB, , bo, ko] = await c.getCard(card);
     const A = b8(tA), B = b8(tB);
     const [sa, sb] = await Promise.all([sidePools(A, poolA), sidePools(B, poolB)]);
+    let br = [null, null]; // a side quoted in WETH / cbBTC is priced in dollars through its bridge pool
+    try { br = (await c.getBridges(card)).map((x) => (/^0x0+$/.test(x) ? null : x.toLowerCase())); } catch (e) { /* contract from before bridges */ }
     const rec = {
       id: id.toString(), file: fileOf(id), card: Number(card), index: Number(id & ((1n << 64n) - 1n)), contract: rounds,
       A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12,
-      stocks: { A: sa.stock, B: sb.stock }, watched: { A: sa.ids, B: sb.ids }, startedAt: new Date().toISOString(), startBlock: await provider.getBlockNumber(),
+      stocks: { A: sa.stock, B: sb.stock }, watched: { A: sa.ids, B: sb.ids }, bridges: { A: br[0], B: br[1] }, startedAt: new Date().toISOString(), startBlock: await provider.getBlockNumber(),
       rules: 'Arena moves use web/index.html tick(): jab if |gap change| <= min(KO/130, 0.35 x recent avg), special if > 17% of KO or a 3.5x spike, else punch. Each side watches only its scored pool (the card poolA/poolB), the same pool the contract scores.',
       states: [], trades: [], chain: [], final: null,
     };
@@ -106,27 +109,40 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const spec = [...rec.watched.A.map((p) => ({ p, k: 0 })), ...rec.watched.B.map((p) => ({ p, k: 1 }))];
     const side = new Map(spec.map((x) => [x.p, x.k]));
     const stockOf = [rec.stocks && rec.stocks.A, rec.stocks && rec.stocks.B];
-    const r = swapsFn(spec.map((x) => (stockOf[x.k] ? x.p + '~' + stockOf[x.k] : x.p)), F.cursor);
+    const brs = [rec.bridges && rec.bridges.A, rec.bridges && rec.bridges.B];
+    const bside = new Map();
+    brs.forEach((b, k) => { if (b) bside.set(b, [...(bside.get(b) || []), k]); });
+    const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+    const r = swapsFn([...spec.map((x) => (stockOf[x.k] ? x.p + '~' + stockOf[x.k] : x.p)), ...[...bside.keys()].map((b) => b + '~' + USDC)], F.cursor);
     const first = !F.cursor;
     F.cursor = r.cursor;
-    for (const [p, info] of Object.entries(r.pools)) if (info && info.usdq) F.hasUsd[side.get(p)] = true;
+    for (const [p, info] of Object.entries(r.pools)) if (info && info.usdq && side.has(p)) F.hasUsd[side.get(p)] = true;
     if (first) return; // start from now; nothing before the recorder joined
     const bell = s.bell;
     for (const e of r.events) {
+      if (!(e.p > 0)) continue;
+      const bs = bside.get(e.pool);
+      if (bs) { // a bridge trade: the quote token's dollar price moved; it scales that side's move, no punch of its own
+        if (!F.b0) F.b0 = new Map();
+        if (!F.b0.has(e.pool)) F.b0.set(e.pool, e.p);
+        F.rb = F.rb || [1, 1];
+        for (const k of bs) F.rb[k] = e.p / F.b0.get(e.pool);
+        continue;
+      }
       const k = side.get(e.pool);
-      if (k === undefined || !(e.p > 0)) continue;
+      if (k === undefined) continue;
       const now = Date.now() / 1000;
       const ri = bell ? Math.floor((now - bell) / (2 * leg + brk)) : -1;
       const inRound = bell && now >= bell && ri < rec.bo && now - bell - ri * (2 * leg + brk) < 2 * leg;
-      if (inRound && ri !== F.round) { F.round = ri; F.p0 = new Map(); F.ret = [0, 0]; F.gap = 0; F.vol = 0; F.nmv = 0; }
+      if (inRound && ri !== F.round) { F.round = ri; F.p0 = new Map(); F.b0 = new Map(); F.rb = [1, 1]; F.ret = [0, 0]; F.gap = 0; F.vol = 0; F.nmv = 0; }
       if (!inRound) continue; // only trades inside a round move the fight
       const t = { t: new Date().toISOString(), round: ri + 1,
         side: k ? rec.B : rec.A, pool: e.pool, block: +e.k.split(':')[0], logIndex: +e.k.split(':')[1], tx: e.tx || null,
         buy: e.buy, usd: e.usd, price: e.p, stablePool: !!e.usdq };
       {
-        const moves = e.usdq || !F.hasUsd[k];
+        const moves = e.usdq || !F.hasUsd[k] || !!brs[k];
         if (!F.p0.has(e.pool)) F.p0.set(e.pool, e.p);
-        if (moves) F.ret[k] = e.p / F.p0.get(e.pool) - 1;
+        if (moves) F.ret[k] = (e.p / F.p0.get(e.pool)) * ((F.rb || [1, 1])[k]) - 1; // in dollars when bridged
         const gap = F.ret[0] - F.ret[1], d = gap - F.gap;
         F.gap = gap;
         Object.assign(t, { retA: +F.ret[0].toFixed(8), retB: +F.ret[1].toFixed(8), gap: +gap.toFixed(8), damage: +d.toFixed(8),
