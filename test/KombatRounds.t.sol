@@ -173,7 +173,7 @@ contract KombatRoundsTest {
         _cp(id);
         (,,, uint8 res,) = _f(id);
         _eq(res, 1, "NVDA wins on the scheduled minute");
-        KombatRounds.Snap memory sn = kr.getSnap(id, 2);
+        KombatRounds.Snap memory sn = kr.getSnap(id, 3);
         _eq(sn.t, s + 60, "snapshot at the scheduled end");
     }
 
@@ -206,6 +206,35 @@ contract KombatRoundsTest {
         _eq(round, 3, "three rounds");
         _eq(wa + wb, 0, "all drawn");
         _eq(res, 3, "refund");
+    }
+
+    /// Start-to-end scoring: a move in the last seconds of the minute counts in full.
+    function test_lateMoveInTheMinuteCounts() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 1e6);
+        uint256 s = kr.roundStart(id, 0);
+        vm.warp(s + 50);
+        nvdaPool.setTick(1002); // NVDA +2 ticks with 10s to go
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 1, "NVDA wins on its end price");
+        require(kr.getFight(id).lastA == 2e8, "score = 2 ticks = 2e8");
+    }
+
+    /// 1-1 and a drawn third round: the larger total margin takes the fight instead of a refund.
+    function test_levelOnRoundsGoesToTotalMargin() public {
+        uint256 id = _bet(alice, bo3, 0, 1e6);
+        _bet(bob, bo3, 1, 1e6);
+        _round(id, 0, 1005, -2000); // R1 NVDA by 5 ticks
+        _round(id, 1, 1005, -2002); // R2 TSLA by 2 ticks (token1: tick down = TSLA up)
+        _round(id, 2, 1005, -2002); // R3 nothing moves: drawn
+        (uint8 round, uint8 wa, uint8 wb, uint8 res,) = _f(id);
+        _eq(round, 3, "three rounds");
+        _eq(wa, 1, "1");
+        _eq(wb, 1, "1");
+        require(kr.margin(id) == 3e8, "margin +3 ticks to NVDA");
+        _eq(res, 1, "NVDA on margin");
     }
 
     function test_voidWhenHistoryGone() public {

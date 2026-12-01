@@ -64,14 +64,12 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
   } catch (e) { /* no records yet */ }
 
   async function sidePools(tick, main) {
-    let stock = null, list = [];
+    let stock = null;
     try {
       const r = (await roster()).find((x) => x.t === tick);
       stock = r && r.addr ? String(r.addr).toLowerCase() : null;
-      const sp = await stockPools(tick);
-      list = (sp.pools || []).map((p) => p.id);
-    } catch (e) { /* main pool only */ }
-    const ids = [main.toLowerCase(), ...list.filter((x) => x !== main.toLowerCase())].slice(0, 8);
+    } catch (e) { /* stock address unknown */ }
+    const ids = [main.toLowerCase()]; // one pool per stock: the one the contract scores
     return { stock, ids };
   }
 
@@ -83,7 +81,7 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
       id: id.toString(), file: fileOf(id), card: Number(card), index: Number(id & ((1n << 64n) - 1n)), contract: rounds,
       A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12,
       stocks: { A: sa.stock, B: sb.stock }, watched: { A: sa.ids, B: sb.ids }, startedAt: new Date().toISOString(), startBlock: await provider.getBlockNumber(),
-      rules: 'Arena moves use web/index.html tick(): jab if |gap change| <= min(KO/130, 0.35 x recent avg), special if > 17% of KO or a 3.5x spike, else punch. Price moves come from stablecoin-quoted pools; other pools still count as trades.',
+      rules: 'Arena moves use web/index.html tick(): jab if |gap change| <= min(KO/130, 0.35 x recent avg), special if > 17% of KO or a 3.5x spike, else punch. Each side watches only its scored pool (the card poolA/poolB), the same pool the contract scores.',
       states: [], trades: [], chain: [], final: null,
     };
     log(`[records] recording ${A} vs ${B} fight ${rec.file}`);

@@ -15,9 +15,9 @@ interface IV3Pool {
 ///
 ///   Every round is scored on its exact scheduled minute, however late the keeper is: round r covers
 ///   [bell + 120r, bell + 120r + 60). Once that minute is over, one checkpoint reads each pool's
-///   oracle history (`observe`) at the start, the half and the end of the minute. A stock's round
-///   score is its return from the first 30-second TWAP to the second, so a single-block push of a
-///   pool barely moves anything. Higher score wins the round; equal scores are a drawn round.
+///   oracle history (`observe`). A stock's round score is its return from the price at the start of
+///   the minute to the price at the end, each a 5-second average (SPOT), so a single block can't fake
+///   it. Higher score wins the round; equal scores are a drawn round.
 ///   Only concentrated-liquidity pools (Uniswap v3 / Aerodrome Slipstream) qualify, because only
 ///   they can be read at a past time. Each pool needs enough oracle slots to cover MAX_LATE
 ///   (`increaseObservationCardinalityNext`, done by the deploy script).
@@ -33,13 +33,15 @@ interface IV3Pool {
 ///   Best-of-three cards (bo = 3, main card):
 ///     wagers 5:00 | R1 1:00 | break 1:00 (wagers) | R2 1:00 | break 1:00 (wagers) | R3 1:00
 ///   First to two round wins takes it. A round won by `ko` or more is a knockout and ends the fight.
+///   A fight that ends level on rounds (e.g. 1-1 and a drawn round) goes to the side with the larger
+///   total margin across all its rounds; only an exact tie is refunded.
 ///
 ///   Fair late bets: a stake buys shares at the odds of the moment. weight = 0.5 / P(side wins),
 ///   with P from the current round score assuming each remaining round is a coin flip.
 ///   Before the fight (and at 1-1) both sides are 1.0x. Backing a 1-0 leader is 0.67x, the
 ///   trailer 2.0x. Winners split the pot pro rata to shares, minus the fee.
 ///
-///   Refunds: nobody on one side at the first bell, a fight that ends level, or a round whose minute
+///   Refunds: nobody on one side at the first bell, a fight level on rounds and on margin, or a round whose minute
 ///   can't be read back (the pool's oracle history no longer reaches it, or the keeper is more than
 ///   MAX_LATE late). A fight nobody finishes becomes refundable on its own.
 ///   Fights with no bets never touch the chain.
@@ -52,6 +54,7 @@ contract KombatRounds {
     uint256 public constant SWEEP_DELAY = 24 hours; // winnings unclaimed this long may be sent by claimForMany
     uint256 public constant WINDOW = 300; // pre-fight wager window
     uint256 public constant BREAK = 60; // between rounds
+    uint256 public constant SPOT = 5; // seconds averaged for the start and end price of a round
     uint256 public constant MAX_LATE = 900; // a round can still be scored (on its own minute) this long after it ends
     uint256 public constant W1 = 10_000; // weight 1.0x in bps
     uint256 constant ONE = 1e12; // scores are returns in units of 1e-12
@@ -108,7 +111,8 @@ contract KombatRounds {
 
     Card[] internal cards;
     mapping(uint256 => Fight) internal fights;
-    mapping(uint256 => Snap[3]) internal snaps;
+    mapping(uint256 => Snap[4]) internal snaps; // start, start + SPOT, end - SPOT, end of the last scored minute
+    mapping(uint256 => int256) public margin; // sum over scored rounds of (score A - score B): the tie-break
     mapping(uint256 => mapping(address => uint256)) public amtA;
     mapping(uint256 => mapping(address => uint256)) public amtB;
     mapping(uint256 => mapping(address => uint256)) public shA;
@@ -483,11 +487,12 @@ contract KombatRounds {
             if (block.timestamp > s + 2 * LEG + MAX_LATE) return _finish(id, 3, false); // too late to read back
             Card storage c = cards[id >> 64];
             uint32 ago = uint32(block.timestamp - s);
-            (bool okA, int256[3] memory xa) = _read(c.a, ago);
-            (bool okB, int256[3] memory xb) = _read(c.b, ago);
+            (bool okA, int256[4] memory xa) = _read(c.a, ago);
+            (bool okB, int256[4] memory xb) = _read(c.b, ago);
             if (!okA || !okB) return _finish(id, 3, false); // the pool's history no longer reaches this minute
-            for (uint8 i; i < 3; i++) {
-                uint64 t = uint64(s + LEG * i);
+            uint256[4] memory at = [uint256(0), SPOT, 2 * LEG - SPOT, 2 * LEG];
+            for (uint8 i; i < 4; i++) {
+                uint64 t = uint64(s + at[i]);
                 snaps[id][i] = Snap(t, xa[i], 0, xb[i], 0);
                 emit Snapped(id, f.round, i, t);
             }
@@ -501,6 +506,7 @@ contract KombatRounds {
         f.lastA = sa;
         f.lastB = sb;
         f.round += 1;
+        margin[id] += sa - sb;
         if (sa > sb) f.winsA += 1;
         else if (sb > sa) f.winsB += 1;
         emit RoundDone(id, f.round, sa, sb, f.winsA, f.winsB);
@@ -511,7 +517,11 @@ contract KombatRounds {
         uint256 need = c.bo / 2 + 1;
         if (f.winsA >= need) return _finish(id, 1, false);
         if (f.winsB >= need) return _finish(id, 2, false);
-        if (f.round >= c.bo) return _finish(id, f.winsA > f.winsB ? 1 : f.winsB > f.winsA ? 2 : 3, false);
+        if (f.round >= c.bo) {
+            if (f.winsA != f.winsB) return _finish(id, f.winsA > f.winsB ? 1 : 2, false);
+            int256 m = margin[id]; // level on rounds: the larger total margin wins
+            return _finish(id, m > 0 ? 1 : m < 0 ? 2 : 3, false);
+        }
         // Can the trailer still win? If not (e.g. 1-0 with one round left), keep going: they can still draw it level.
     }
 
@@ -531,28 +541,30 @@ contract KombatRounds {
         emit Settled(id, res, ko);
     }
 
-    /// @dev tickCumulatives at the start, half and end of the minute that began `ago` seconds ago.
-    function _read(Side storage s, uint32 ago) internal view returns (bool ok, int256[3] memory x) {
-        uint32[] memory q = new uint32[](3);
+    /// @dev tickCumulatives at start, start + SPOT, end - SPOT and end of the minute that began `ago` seconds ago.
+    function _read(Side storage s, uint32 ago) internal view returns (bool ok, int256[4] memory x) {
+        uint32[] memory q = new uint32[](4);
         q[0] = ago;
-        q[1] = ago - uint32(LEG);
-        q[2] = ago - uint32(2 * LEG);
+        q[1] = ago - uint32(SPOT);
+        q[2] = ago - uint32(2 * LEG - SPOT);
+        q[3] = ago - uint32(2 * LEG);
         try IV3Pool(s.pool).observe(q) returns (int56[] memory tc, uint160[] memory) {
-            if (tc.length != 3) return (false, x);
-            return (true, [int256(tc[0]), int256(tc[1]), int256(tc[2])]);
+            if (tc.length != 4) return (false, x);
+            return (true, [int256(tc[0]), int256(tc[1]), int256(tc[2]), int256(tc[3])]);
         } catch {
             return (false, x);
         }
     }
 
-    /// @dev Return from the round's first 30s TWAP to its second, in units of 1e-12.
-    function _score(Side storage s, Snap[3] storage sn, bool isA) internal view returns (int256) {
+    /// @dev Return from the start price (first SPOT seconds) to the end price (last SPOT seconds), in 1e-12 units.
+    function _score(Side storage s, Snap[4] storage sn, bool isA) internal view returns (int256) {
         int256 x0 = isA ? sn[0].a0 : sn[0].b0;
         int256 x1 = isA ? sn[1].a0 : sn[1].b0;
         int256 x2 = isA ? sn[2].a0 : sn[2].b0;
-        // average tick per leg, scaled by 1e6; one tick is a 1e-4 move, so 1e-6 tick = 100 score units
-        int256 l1 = ((x1 - x0) * 1e6) / int256(uint256(sn[1].t - sn[0].t));
-        int256 l2 = ((x2 - x1) * 1e6) / int256(uint256(sn[2].t - sn[1].t));
+        int256 x3 = isA ? sn[3].a0 : sn[3].b0;
+        // average tick at each end, scaled by 1e6; one tick is a 1e-4 move, so 1e-6 tick = 100 score units
+        int256 l1 = ((x1 - x0) * 1e6) / int256(SPOT);
+        int256 l2 = ((x3 - x2) * 1e6) / int256(SPOT);
         int256 d = (l2 - l1) * 100;
         return s.inv ? -d : d;
     }
