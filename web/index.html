@@ -253,11 +253,12 @@ function sig(m){const t=[...m.keys()].sort((a,b)=>a-b),r=[];for(let i=1;i<t.leng
 function volKO(ma,mb,minutes,fallback){const a=sig(ma),b=sig(mb);if(!a||!b)return fallback;return Math.min(.08,Math.max(.0008,1.25*Math.sqrt(a*a+b*b)*Math.sqrt(minutes)))}
 const histKO=async(A,B,minutes,fb)=>{try{const [ma,mb]=await Promise.all([hist(A),hist(B)]);return volKO(ma,mb,minutes,fb)}catch(e){return fb}};
 /* every swap in the two pools, from Base logs via /api/swaps; one trade per arena tick */
-/* each side watches every active pool of its stock (all DEXes, fee tiers, v4); the main pool sets the price */
+/* each side watches ONE pool: the stock's deepest USDC pool, the same one the contract scores. It is the only
+   source of truth for punches, the % move, the lead and the trade feed; other pools are ignored. */
 async function sidePools(t,main){
  let L=[];try{const r=await fetchT('/api/pools?sym='+encodeURIComponent(t),6000);if(r.ok){const j=await r.json();L=(j.pools||[]).map(p=>({id:p.id,stock:j.stock,usdq:p.usdq}))}}catch(e){}
  const m=main?main.toLowerCase():L[0]?.id;if(!m)throw new Error('no pools for '+t);
- const st=L[0]?.stock;const all=[{id:m,stock:st,usdq:true},...L.filter(p=>p.id!==m)].slice(0,8);return all}
+ const st=L[0]?.stock;return [{id:m,stock:st,usdq:true}]}
 async function swapSource(tA,tB,opt,mainA,mainB){
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const SP=await Promise.all([sidePools(tA,mainA),sidePools(tB,mainB)]);
