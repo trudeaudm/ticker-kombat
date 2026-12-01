@@ -272,12 +272,20 @@ async function swapSource(tA,tB,opt,mainA,mainB){
  /* price: each stablecoin pool moves its side relative to its own first price; other pools still throw jabs */
  const p0=new Map(),cur=[...usd],Q=[];let cursor=j.cursor,on=true;
  const hasUsd=[0,1].map(k=>SP[k].some(p=>j.pools[p.id]?.usdq));
+ /* the contract's view: each side's pool tick over time (up = the stock rose). A round scores
+    (average tick over its last 5s) - (average tick over its first 5s); 1 tick is about 0.01% */
+ const TK=[0,1].map(k=>{const t=j.pools[SP[k][0].id]?.tk;return Number.isFinite(t)?[[Date.now()/1000,t]]:[]});
+ const tkAvg=(k,t0,t1)=>{const L=TK[k];if(!L.length||t1<=t0)return null;let s=0;for(let i=0;i<L.length;i++){const a=Math.max(t0,L[i][0]),b=Math.min(t1,i+1<L.length?L[i+1][0]:Infinity);if(b>a)s+=L[i][1]*(b-a)}
+  const first=L[0][0];if(first>t0)s+=L[0][1]*(Math.min(t1,first)-t0);return s/(t1-t0)};
  const rate=n=>pools.reduce((s,a)=>s+(n.pools[a]?.rate||0),0);
  (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
   next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift(),k=side.get(e.pool);if(k===undefined||!(e.p>0))continue;
    if(!p0.has(e.pool)){p0.set(e.pool,e.p);if(!hasUsd[k]||e.usdq)continue}
-   if(e.usdq||!hasUsd[k])cur[k]=usd[k]*e.p/p0.get(e.pool);src.ev={...e,side:k?'b':'a'}}return[...cur]},
+   if(e.usdq||!hasUsd[k])cur[k]=usd[k]*e.p/p0.get(e.pool);if(Number.isFinite(e.tk)&&e.pool===SP[k][0].id){const L=TK[k],n=Date.now()/1000;if(!L.length||L[L.length-1][1]!==e.tk)L.push([n,e.tk])}src.ev={...e,side:k?'b':'a'}}return[...cur]},
+  /* contract-style score so far for a round [S, S+60]: ticks moved per side, or null without tick data */
+  ticks(S){const n=Date.now()/1000,E=Math.min(n,S+60);if(!TK[0].length||!TK[1].length||E<=S)return null;
+   const st=k=>tkAvg(k,S,Math.min(S+5,E)),en=k=>tkAvg(k,Math.max(S,E-5),E);const a=en(0)-st(0),b=en(1)-st(1);return Number.isFinite(a)&&Number.isFinite(b)?{a,b}:null},
   close(){on=false}};
  return src;
 }
@@ -741,11 +749,12 @@ function endWatched(w,ko){
   setTimeout(()=>{if(G.t0!==t0||S.watch!==W_)return;if(fin||W_.r+1>=W_.bo)result(ow,oko,{label,fin});else nextWatched(label)},ow?(oko?5200:fin?4600:3800):2200)};
  const id=W_.id,ask=async()=>{if(G.t0!==t0||S.watch!==W_)return;
   try{if(RADDR){const f=words(await call(RADDR,'0x46d8090e'+id.toString(16).padStart(64,'0'))),n=Number(u(f[4])),res=Number(u(f[8]));
-   if(res===1||res===2||(res===3&&n>W_.r)){const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
+   if(res===1||res===2||(res===3&&n>W_.r)){if(n>W_.r)G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
     const lvl=!kk&&u(f[6])===u(f[7]);return done(ow,kk,ow?`${G[ow].t} WINS ${kk?'BY KO':lvl?'ON TOTAL MARGIN':'THE FIGHT'}`:'NO CONTEST',true)}
    if(res===3)return done(null,false,'NO CONTEST',true);
    if(n>W_.r){const rw=rwin(sgn(u(f[11])),sgn(u(f[12]))),ow=rw==='A'?'a':rw==='B'?'b':null;
-    return done(ow,false,ow?`${G[ow].t} WINS ROUND ${W_.r+1}`:`ROUND ${W_.r+1} DRAWN`,false)}}}catch(e){}
+    G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};
+    return done(ow,false,ow?`${G[ow].t} WINS ROUND ${W_.r+1}`:`ROUND ${W_.r+1} LEVEL ONCHAIN`,false)}}}catch(e){}
   if(W_.r+1<W_.bo&&Date.now()>(W_.start+120-14)*1000)return done(null,false,`ROUND ${W_.r+1} · SCORING…`,false); /* don't hold up the next round */
   if(performance.now()-G.endAt>150000)return done(null,false,null,false);
   setTimeout(ask,2000)};
@@ -755,7 +764,10 @@ function nextWatched(label){const W_=S.watch;if(!W_)return;
  const r=W_.r+1,st=W_.start+120;Object.assign(W_,{r,start:st,end:st+60});
  G.over=null;G.cel=null;G.sp=null;G.slow=1;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
  for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,combo:0,punch:0,hit:0,st:0});
- G.brk={label,r};launchRound()}
+ G.brk={label,r,sub:oncTxt()};G.onc=null;launchRound()}
+/* the contract's numbers for the round it just scored: each stock's start-to-end move (1 tick is about 0.01%) */
+function oncTxt(){const o=G.onc;if(!o)return '';const p=x=>(x>=0?'+':'−')+Math.abs(x*100).toFixed(3)+'%';
+ return `ONCHAIN · ${G.a.t} ${p(o.a)} · ${G.b.t} ${p(o.b)}${o.a===o.b?' · LEVEL':''}`}
 function result(w,ko,on){
  S.phase='res';$('#hud').hidden=true;
  const pl=pools(),mine=S.side==='a'?pl.a:pl.b,tot=pl.a+pl.b+S.stake;
@@ -776,7 +788,7 @@ function result(w,ko,on){
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
   <div class="big">${watching&&on&&on.label?on.label:watching?(last?'SCORING…':close?'TOO CLOSE':W_?`${W_.t} ${ko?'KO?':'AHEAD'}`:'LEVEL'):W_?(G.mar?(ko?'LAPPED':'CLOSING BELL'):`${W_.t} WINS${ko?' BY KO':''}`):'DRAW'}</div>
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
-  <div class="line">${W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
+  <div class="line">${watching&&G.onc?esc(oncTxt()).replace('ONCHAIN · ',`ROUND ${G.onc.r+1} ONCHAIN · `):W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
   <div id="brk"></div>
   <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
@@ -945,11 +957,14 @@ function drawHUD(t){
   const hg=cx.createLinearGradient(0,22,0,48);hg.addColorStop(0,'#fff36b');hg.addColorStop(1,'#ffb800');cx.fillStyle=f.hp<30?'#ff3b5c':hg;
   cx.fillRect(al>0?x:x+bw-hw,22,hw,26);
   cx.fillStyle='#00113d';cx.font='12px "Press Start 2P"';cx.textAlign=al>0?'left':'right';
-  const r=(f.p/f.p0-1)*100;
+  const tq=S.watch&&S.phase==='fight'&&G.src&&G.src.ticks?G.src.ticks(S.watch.start):null;
+  const r=tq?(1.0001**(f===G.a?tq.a:tq.b)-1)*100:(f.p/f.p0-1)*100;
   cx.fillStyle='#fff';cx.font='20px Bungee';cx.fillText(f.t,al>0?x:x+bw,80);
   if(POOL[f.t]?.pair){const tw=cx.measureText(f.t).width;cx.font='9px "Press Start 2P"';cx.fillStyle=HOVER===f?'#ffd60a':'#7f8fd6';cx.fillText('↗',al>0?x+tw+3:x+bw-tw-3,66);HIT.push({f,x0:al>0?x:x+bw-tw-14,x1:al>0?x+tw+14:x+bw})}
   cx.font='10px "Press Start 2P"';cx.fillStyle=r>=0?'#00e58f':'#ff3b5c';
-  cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(2)}%`,al>0?x:x+bw,98);
+  cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(tq?3:2)}%`,al>0?x:x+bw,98);
+  if(tq&&f===G.a){const d=Math.round((tq.a-tq.b)*100)/100;cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillStyle=d?'#ffd60a':'#c9d3ff';
+   cx.fillText(d?`ONCHAIN SCORE SO FAR · ${d>0?G.a.t:G.b.t} BY ${Math.abs(d).toFixed(2)} TICKS`:'ONCHAIN SCORE SO FAR · LEVEL (UNDER 1 TICK)',VW/2,154);cx.textAlign=al>0?'left':'right'}
   {cx.font='20px Bungee';const tw=cx.measureText(f.t).width+18;cx.font='10px "Press Start 2P"';let nk=f.f.nick.toUpperCase();const room=bw-tw-4;
    while(nk.length>3&&cx.measureText(nk).width>room)nk=nk.slice(0,-2).trim()+'…';
    if(room>60&&cx.measureText(nk).width<=room){cx.fillStyle='#b9c6ff';cx.fillText(nk,al>0?x+tw:x+bw-tw,80)}}
@@ -1007,7 +1022,7 @@ function frame(now){
  if(G.banner){G.banner.t+=dt;const k=G.banner.t;const sc=k<200?.6+k/500:1;if(k>=0){const al=k>1200?Math.max(0,1-(k-1200)/400):1;bigText(G.banner.s,G.banner.c,250,Math.round(44*sc),al);if(G.banner.sub){cx.save();cx.globalAlpha=al;cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.lineWidth=5;cx.strokeStyle='#00113d';cx.strokeText(G.banner.sub,VW/2,286);cx.fillStyle='#fff';cx.fillText(G.banner.sub,VW/2,286);cx.restore()}}if(k>1600)G.banner=null}
  if(S.phase==='intro'){const left=G.waitUntil?(G.waitUntil-now)/1000:0;
   if(left>2.1&&left<=10&&S.watch)bigText('SECONDS OUT!','#ff3b5c',170,26);
-  else if(left>2.1&&G.brk&&G.brk.label)bigText(G.brk.label,'#fff',170,26);
+  else if(left>2.1&&G.brk&&G.brk.label){bigText(G.brk.label,'#fff',158,24);if(G.brk.sub){cx.save();cx.textAlign='center';cx.font='11px "Press Start 2P"';cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(G.brk.sub,VW/2,192);cx.fillStyle="#c9d3ff";cx.fillText(G.brk.sub,VW/2,192);cx.restore()}}
   if(left>2.1){bigText(S.watch.r?'ROUND '+(S.watch.r+1)+' IN':'BELL IN',S.watch.r?'#ffd60a':'#fff',250,60);bigText(mmss(left-2.1+1),'#ffd60a',330,90);cx.save();cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.fillStyle='#fff';if($('#wbet').hidden||innerWidth<=600)cx.fillText(S.watch.r?'BREAK · WAGERS OPEN AT LIVE ODDS':'WAGERS STILL OPEN · REAL USDC',VW/2,390);cx.restore()}
   else{const k=(2.1-Math.max(0,left))/.7|0;const kk=G.waitUntil?k:(now-G.t0)/700|0;bigText(['3','2','1'][kk]||'FIGHT!',kk>2?'#ffd60a':'#fff',290,90)}}
  if(S.phase==='sel'){bigText(G.mar?`${G.a.t}  RACE  ${G.b.t}`:`${G.a.t}  VS  ${G.b.t}`,'#fff',G.mar?250:300,54)}
@@ -1188,7 +1203,7 @@ function noteRounds(c,s,f){const k=s.id.toString();let h=RH[k];const n=s.round;
  return h}
 function roundsLine(c,id,upto){const h=RH[id.toString()]||[];if(c.bo!==3&&!h.length)return '';
  const out=[];for(let r=0;r<Math.max(h.length,upto||0)&&r<c.bo;r++){const w=h[r];
-  out.push(`R${r+1} `+(w==='A'?esc(c.A)+' ✓':w==='B'?esc(c.B)+' ✓':w==='D'?'DRAWN':w==='?'?'?':'…'))}
+  out.push(`R${r+1} `+(w==='A'?esc(c.A)+' ✓':w==='B'?esc(c.B)+' ✓':w==='D'?'LEVEL':w==='?'?'?':'…'))}
  return out.join(' · ')}
 /* Where a fight is, by the clock (the contract scores each round on its own minute and takes bets only
    before the bell and in the one-minute breaks): pre | live (round r scoring now) | break (before round r) | end */
@@ -1430,7 +1445,7 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
   if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='FIGHT OVER',big=null,you='';
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
     {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))))}
-    if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN FIGHT · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS, SO EVERY STAKE GOES BACK`:'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK');big='NO CONTEST'}
+    if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN FIGHT · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS AND LEVEL ON TOTAL MARGIN, SO EVERY STAKE GOES BACK`:'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK');big='NO CONTEST'}
     else if(res===1||res===2){const wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}`:'',tb=c.bo===3&&!ko&&wa===wb;
      m=tb?`ONCHAIN RESULT · LEVEL ${wa}–${wb} ON ROUNDS, SO THE TIE-BREAK DECIDED IT: ${wn} HAD THE BIGGER TOTAL PRICE LEAD ACROSS ALL ROUNDS`:`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}`:''}`;big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`}
     const mine=myR.filter(r=>BigInt(r.id)===fid&&raddrOf(r)===RADDR.toLowerCase());
@@ -1441,7 +1456,7 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
    el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p>${RLf?`<p class="mono" style="color:#fff">${RLf}</p>`:''}${you?`<p class="mono" style="color:var(--grn)">${you}</p>`:''}<p class="note">The next fight on this card is already taking wagers on the fight cards.</p>`;return}
   /* the contract has scored the round we watched: replace the arena's guess with the onchain call */
   const wr=S.watch?.r??null;if(wr!=null&&s.round>wr&&!el.__scored){el.__scored=1;const bg=$('#rescard .big');
-   if(bg)bg.textContent=s.round===wr+1?(s.lastA>s.lastB?`${c.A} WINS ROUND ${wr+1}`:s.lastB>s.lastA?`${c.B} WINS ROUND ${wr+1}`:`ROUND ${wr+1} DRAWN`):bg.textContent.replace('?','')}
+   if(bg)bg.textContent=s.round===wr+1?(s.lastA>s.lastB?`${c.A} WINS ROUND ${wr+1}`:s.lastB>s.lastA?`${c.B} WINS ROUND ${wr+1}`:`ROUND ${wr+1} LEVEL ONCHAIN`):bg.textContent.replace('?','')}
   const lead=leadOf(c,s).toUpperCase();myStake(s.id);
   const RL=c.bo===3?`<p class="mono" style="color:#fff">${roundsLine(c,s.id,(S.watch?.r??0)+1)}</p>`:'';
   if(!s.open){el.innerHTML=`<p class="mono" style="color:var(--y)">${s.round>(S.watch?.r??0)?'NEXT ROUND IS LIVE':'SCORING THE ROUND ONCHAIN…'} · ${lead}</p>${RL}`;return}
