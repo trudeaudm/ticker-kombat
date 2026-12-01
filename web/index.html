@@ -791,10 +791,11 @@ function drawBG(t){
    bx: body knockback (px)   hd: head snap-back (px)   wr: torso wobble (rad)   lu: attacker's lunge (px)
    Each is a damped spring, x'' = -k x - c x', so impacts overshoot and settle like a toy on a coil. */
 const SPR={bx:[.0009,.035],hd:[.0016,.03],wr:[.0011,.028],lu:[.0022,.05]};
+const SPRING_AMT=.4; /* overall spring strength (1 = the original rock-em-sock-em wobble; toned down 60%) */
 function stepSprings(f,dt){const S_=f.spr||(f.spr={bx:0,vbx:0,hd:0,vhd:0,wr:0,vwr:0,lu:0,vlu:0,ph:0,pp:0});
  const dir=G.mar?(f.face||1):f.dir;
- if(f.hit>S_.ph+.2){const k=f.hit*(f.ko?1.6:1);S_.vbx-=dir*.55*k;S_.vhd-=dir*1.1*k;S_.vwr-=dir*.005*k;if(!G.mar)G.shake=Math.max(G.shake||0,6*k)}
- if(f.punch>S_.pp+.4&&!(f.ia&&f.ia.k==='feint'))S_.vlu+=dir*.45*f.punch;
+ if(f.hit>S_.ph+.2){const k=f.hit*(f.ko?1.6:1)*SPRING_AMT;S_.vbx-=dir*.55*k;S_.vhd-=dir*1.1*k;S_.vwr-=dir*.005*k;if(!G.mar)G.shake=Math.max(G.shake||0,6*k)}
+ if(f.punch>S_.pp+.4&&!(f.ia&&f.ia.k==='feint'))S_.vlu+=dir*.45*f.punch*SPRING_AMT;
  S_.ph=f.hit;S_.pp=f.punch;
  const n=Math.max(1,Math.ceil(dt/8)),h=dt/n;
  for(let i=0;i<n;i++)for(const k of ['bx','hd','wr','lu']){const [kk,c]=SPR[k],v='v'+k;S_[v]+=(-kk*S_[k]-c*S_[v]*(1/8))*h;S_[k]+=S_[v]*h}
@@ -802,7 +803,7 @@ function stepSprings(f,dt){const S_=f.spr||(f.spr={bx:0,vbx:0,hd:0,vhd:0,wr:0,vw
 /* punch reach: the fist shoots out on a spring and snaps back with a little overshoot */
 function springReach(p){if(p<=0)return 0;const u=1-p;
  if(u<.18)return Math.sqrt(u/.18);
- const v=u-.18;return Math.exp(-v*5.5)*Math.cos(v*13)}
+ const v=u-.18,w=Math.exp(-v*5.5)*Math.cos(v*13);return v<Math.PI/26?w:w*SPRING_AMT} /* overshoot past rest scaled down */
 /* Two-bone legs with knees. Feet stay planted while the body shifts, bobs and recoils over them (so the
    knees bend and the weight visibly moves), the lead foot steps in with a punch, and the legs tuck in the air. */
 /* Two-bone limb: elbow (or knee) placed so the bend points to `bend` (y-down = +1). Past full reach the
@@ -1166,7 +1167,7 @@ function stakeLine(c,s){const m=MY[s.id.toString()];if(!m||m.aA+m.aB===0n)return
 const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${x.toFixed(2)}x`:''};
 const inFight=(c,s)=>{const k=phaseOf(c,s).k;return(k==='live'||k==='break')&&s.amtA>0n&&s.amtB>0n};
 function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
- if(P.k==='pre')return `Wagers close in ${mmss(P.left)}`;
+ if(P.k==='pre')return `wagers open until its bell`; /* each card shows its own countdown */
  const RL=c.bo===3&&s.round?'<br><span style="color:var(--mute)">'+roundsLine(c,s.id)+'</span>':'';
  if(P.k==='live')return `<span style="color:#ff3b5c">● ROUND ${P.r+1} LIVE</span>${lead} · break in ${mmss(P.left)} · tap WATCH${RL}`;
  if(P.k==='break')return `<span style="color:var(--y)">BREAK</span>${s.round<P.r?` · scoring round ${P.r}…`:lead} · round ${P.r+1} in ${mmss(P.left)} · wagers open${RL}`;
@@ -1175,7 +1176,7 @@ function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
 const RS={card:null,side:0,v:1};
 const setHTML=(el,h)=>{if(el.__h!==h){el.__h=h;el.innerHTML=h}};
 function chipState(c,s){const P=phaseOf(c,s),sc=c.bo===3&&P.k!=='pre'?` ${s.winsA}-${s.winsB}`:'';
- if(P.k==='pre')return `<i>${mmss(P.left)}</i>`;
+ if(P.k==='pre')return `<i>BELL ${mmss(P.left)}</i>`;
  if(P.k==='break')return `<i style="color:var(--y)">BREAK${sc} · ${mmss(P.left)}</i>`;
  if(P.k==='live')return `<i style="color:#ff3b5c">● R${P.r+1} LIVE${sc} · ${mmss(P.left)}</i>`;
  return '<i style="color:#ff3b5c">● SCORING</i>'}
@@ -1185,7 +1186,7 @@ function renderRounds(){
  if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
- $('#rclock').innerHTML=`${c.bo===3?'BEST OF 3':'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
+ $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3':'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  const late=c.bo===3&&s.round>0&&!(phaseOf(c,s).k==='break'&&s.round<phaseOf(c,s).r);
  setHTML($('#rsides'),[[0,c.A,s.amtA,s.wA],[1,c.B,s.amtB,s.wB]].map(([k,t,amt,w])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}${late?` · ${w.toFixed(2)}x`:''}</em></button>`).join(''));
