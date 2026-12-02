@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { ethers } = require('ethers');
 const { swaps } = require('../swaps');
+const { cardBook } = require('./cards');
 
 const DIR = () => path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'fights');
 const ABI = [
@@ -50,9 +51,11 @@ function move(F, d) {
   return big ? 'special' : 'punch';
 }
 
-function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, roster, everyMs = 3000, log = console.log, provider: prov, contract, swapsFn = swaps, leg = LEG, brk = BREAK }) {
+function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, roster, everyMs = 3000, findEveryMs = 9000, log = console.log, provider: prov, contract, book: cards, swapsFn = swaps, leg = LEG, brk = BREAK }) {
   const provider = prov || new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const c = contract || new ethers.Contract(rounds, ABI, provider);
+  const book = cards || cardBook(rounds, provider);
+  let foundAt = 0;
   const live = new Map(); // fight id (bigint) -> { rec, F }
   let busy = false, fails = 0;
 
@@ -78,8 +81,7 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const [poolA, poolB, tA, tB, , bo, ko] = await c.getCard(card);
     const A = b8(tA), B = b8(tB);
     const [sa, sb] = await Promise.all([sidePools(A, poolA), sidePools(B, poolB)]);
-    let br = [null, null]; // a side quoted in WETH / cbBTC is priced in dollars through its bridge pool
-    try { br = (await c.getBridges(card)).map((x) => (/^0x0+$/.test(x) ? null : x.toLowerCase())); } catch (e) { /* contract from before bridges */ }
+    const br = await book.bridges(Number(card)); // a side quoted in WETH / cbBTC is priced in dollars through its bridge pool
     const rec = {
       id: id.toString(), file: fileOf(id), card: Number(card), index: Number(id & ((1n << 64n) - 1n)), contract: rounds,
       A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12,
@@ -173,13 +175,18 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     if (busy) return;
     busy = true;
     try {
-      const n = Number(await c.cardCount());
-      for (let card = 0; card < n; card++) {
-        const st = await c.status(card);
-        const id = st.id;
-        if (live.has(id)) continue;
-        const f = await c.getFight(id);
-        if (f.amtA + f.amtB > 0n && Number(f.result) === 0) live.set(id, { rec: await begin(id, card), F: null });
+      // Look for newly staked fights on the live cards only (a retired card can't hold one), every few ticks:
+      // wagers open 5 minutes before the bell, so a few seconds' delay never misses a round. Fights already
+      // being recorded are followed by id below on every tick.
+      if (Date.now() - foundAt >= findEveryMs) {
+        foundAt = Date.now();
+        for (const { i: card } of await book.live()) {
+          const st = await c.status(card);
+          const id = st.id;
+          if (live.has(id)) continue;
+          const f = await c.getFight(id);
+          if (f.amtA + f.amtB > 0n && Number(f.result) === 0) live.set(id, { rec: await begin(id, card), F: null });
+        }
       }
       for (const [id, L] of live) {
         const f = await c.getFight(id);

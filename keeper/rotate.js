@@ -20,6 +20,7 @@
 // empty 5-minute windows before a card rotates out. ROTATE_AFTER_FIGHTS (default 3, 0 = never) fights before a card
 // rotates out anyway.
 const { ethers } = require('ethers');
+const { cardBook } = require('./cards');
 
 const ABI = [
   'function cardCount() view returns (uint256)',
@@ -45,7 +46,6 @@ const OBS = 500; // oracle slots a scored pool needs (about 15 minutes of histor
 const KO_BPS = Math.max(1, Math.min(10000, Number(process.env.KO_BPS) || 10));
 const KO_MAIN = BigInt(Math.round(KO_BPS)) * 10n ** 8n;
 const b8 = (s) => ethers.zeroPadBytes(ethers.toUtf8Bytes(String(s).slice(0, 8)), 8);
-const s8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
 
 // Pick the next pair from the roster: two stocks not on a live card and not cooling down.
 // Wildcard when no wildcard is live (and there are thin stocks to use), else a main pair. Among allowed pairs the
@@ -78,6 +78,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = new ethers.Contract(rounds, ABI, wallet);
+  const book = cardBook(rounds, provider); // every card's fixed details read once, live flags in one call
   const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)
   const recent = new Map(); // "A/B" -> when it was last live (card index for ones retired before this run)
   const cooling = new Map(); // "A/B" -> until (ms)
@@ -88,6 +89,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     const tx = await c[fn](...args, { gasLimit: (est * 3n) / 2n + 30000n });
     log(`[rotate] ${what} tx ${tx.hash}`);
     await tx.wait(1, 60000);
+    book.invalidate();
   };
   const prepPool = async (addr) => {
     const p = new ethers.Contract(addr, POOL_ABI, wallet);
@@ -118,12 +120,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       warned = false;
       const now = Date.now();
       for (const [k, t] of cooling) if (t < now) cooling.delete(k);
-      const n = Number(await c.cardCount());
-      const cards = [];
-      for (let i = 0; i < n; i++) {
-        const g = await c.getCard(i);
-        cards.push({ i, poolA: g[0].toLowerCase(), poolB: g[1].toLowerCase(), A: s8(g[2]), B: s8(g[3]), live: g[4], bo: Number(g[5]) });
-      }
+      const cards = await book.all();
       const live = cards.filter((k) => k.live);
       const pk = (A, B) => [A, B].sort().join('/');
       for (const k of cards) { const q = pk(k.A, k.B); if (k.live) recent.set(q, now); else if (!recent.has(q)) recent.set(q, k.i); }
@@ -183,7 +180,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         // reuse a retired card with the same two pools, else add a new one
         const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
         const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
-        const bridgesOf = async (i) => { try { return (await c.getBridges(i)).map((x) => x.toLowerCase()); } catch (e) { return [ethers.ZeroAddress, ethers.ZeroAddress]; } };
+        const bridgesOf = async (i) => (await book.bridges(i)).map((x) => x || ethers.ZeroAddress);
         let old = null;
         for (const k of cards) {
           if (k.live || k.bo !== next.bo || P.outs.some((o) => o.k.i === k.i)) continue;
