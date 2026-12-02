@@ -18,7 +18,13 @@ const path = require('path');
 const crypto = require('crypto');
 
 const KEY = () => process.env.ELEVENLABS_API_KEY || '';
-const VOICE = () => process.env.ELEVENLABS_VOICE_ID || 'pNInz6obpgDQGcFmaJgB'; // "Adam", a deep premade voice; set your own
+// ELEVENLABS_VOICE_ID: one voice id, or several separated by commas (each may carry a label, "Name:id"); with
+// several, the site rotates announcers fight by fight. Each voice renders and caches its own clips.
+const VOICES = () => {
+  const L = String(process.env.ELEVENLABS_VOICE_ID || '').split(',').map((x) => x.trim().split(':').pop().trim()).filter((x) => /^[A-Za-z0-9]{8,40}$/.test(x));
+  return L.length ? L : ['pNInz6obpgDQGcFmaJgB']; // "Adam", a deep premade voice; set your own
+};
+const VOICE = (a = 0) => { const L = VOICES(); return L[((Math.floor(+a) || 0) % L.length + L.length) % L.length]; };
 const MODEL = () => process.env.ELEVENLABS_MODEL || 'eleven_v4_turbo';
 const DAILY = () => +process.env.VOICE_DAILY_CHARS || 20000;
 const DIR = path.join(process.env.DATA_DIR || path.join(__dirname, '.data'), 'voice');
@@ -70,7 +76,7 @@ function refuse(s) {
   return null;
 }
 
-const keyOf = (s, v) => crypto.createHash('sha1').update([MODEL(), VOICE(), v, s].join('|')).digest('hex');
+const keyOf = (s, v, a = 0) => crypto.createHash('sha1').update([MODEL(), VOICE(a), v, s].join('|')).digest('hex');
 function remember(k, buf) {
   mem.delete(k); mem.set(k, buf);
   if (mem.size > MEM_MAX) mem.delete(mem.keys().next().value);
@@ -93,9 +99,9 @@ function budget(ip, chars) {
   return null;
 }
 
-async function render(s, v) {
+async function render(s, v, a) {
   const p = PACE[v];
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(VOICE())}?output_format=mp3_44100_128`, {
+  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(VOICE(a))}?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'xi-api-key': KEY(), 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({ text: s, model_id: MODEL(),
@@ -111,7 +117,7 @@ async function render(s, v) {
 }
 
 /** the clip for a line, from memory, disk or ElevenLabs: { buf } or { code, error } */
-async function clip(text, pace, ip, roster) {
+async function clip(text, pace, ip, roster, announcer = 0) {
   if (!enabled()) return { code: 404, error: 'voice off' };
   const s = norm(text), v = Math.max(0, Math.min(PACE.length - 1, Math.round(+pace) || 0));
   let why = refuse(s);
@@ -120,14 +126,15 @@ async function clip(text, pace, ip, roster) {
     why = refuse(s);
   }
   if (why) { stats.refused++; return { code: 400, error: why }; }
-  const k = keyOf(s, v);
+  const a = Math.max(0, Math.floor(+announcer) || 0) % VOICES().length;
+  const k = keyOf(s, v, a);
   let buf = mem.get(k);
   if (buf) { stats.hits++; remember(k, buf); return { buf }; }
   if ((buf = readDisk(k))) { stats.disk++; remember(k, buf); return { buf }; }
   if (!pending.has(k)) {
     const over = budget(ip, s.length);
     if (over) { stats.refused++; return { code: 429, error: over }; }
-    pending.set(k, render(s, v).then(
+    pending.set(k, render(s, v, a).then(
       (b) => { stats.rendered++; remember(k, b); writeDisk(k, b); pending.delete(k); return b; },
       (e) => { stats.failed++; stats.lastErr = String(e.message || e); pending.delete(k); throw e; },
     ));
@@ -139,10 +146,10 @@ async function handle(req, res, url, json, { roster } = {}) {
   if (url.pathname === '/api/voice/status') {
     let files = 0;
     try { files = fs.readdirSync(DIR).length; } catch (e) {}
-    return json(res, 200, { on: enabled(), model: MODEL(), voice: VOICE(), dailyChars: DAILY(), cachedClips: files, ...stats });
+    return json(res, 200, { on: enabled(), model: MODEL(), voice: VOICE(), voices: VOICES().length, dailyChars: DAILY(), cachedClips: files, ...stats });
   }
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-  const out = await clip(url.searchParams.get('s'), url.searchParams.get('v'), ip, roster);
+  const out = await clip(url.searchParams.get('s'), url.searchParams.get('v'), ip, roster, url.searchParams.get('a'));
   if (!out.buf) return json(res, out.code, { error: out.error });
   res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': out.buf.length, 'Cache-Control': 'public, max-age=31536000, immutable' });
   res.end(out.buf);

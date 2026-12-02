@@ -501,14 +501,16 @@ function annVoice(){if(ANN.voice)return ANN.voice;const vs=(window.speechSynthes
   if(/enhanced|premium|natural/i.test(v.name))s+=8;if(/en[-_](us|gb)/i.test(v.lang))s+=2;if(s>bs){bs=s;best=v}}
  return ANN.voice=best}
 if(window.speechSynthesis)try{speechSynthesis.addEventListener('voiceschanged',()=>{ANN.voice=null})}catch(e){}
-const VOX={on:null,cache:new Map(),out:null};
-fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on}).catch(()=>{VOX.on=false});
+const VOX={on:null,n:1,cache:new Map(),out:null};
+fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on;VOX.n=Math.max(1,j.voices|0)}).catch(()=>{VOX.on=false});
+/* with several announcer voices, each fight gets one, picked from the fight itself so every viewer hears the same one */
+const vWho=()=>{const W_=S.watch;return VOX.n<2?0:((W_?(W_.card|0)*7+(W_.id|0):VOX.f|0)%VOX.n+VOX.n)%VOX.n};
 const vPace=r=>r<=.75?0:r<=.88?1:2; /* drawn out, hype, quick: the server renders each pace once */
 /** the beat's clip as a promise of an AudioBuffer (null = use browser speech), fetched once per page */
 function vClip(B){
  if(!VOX.on||!AC||!B||!B.s)return null;
- const v=vPace(B.r??.92),k=v+'|'+B.s;let p=VOX.cache.get(k);
- if(!p){p=fetch('/api/voice?v='+v+'&s='+encodeURIComponent(B.s)).then(r=>r.ok?r.arrayBuffer():null)
+ const v=vPace(B.r??.92),a=vWho(),k=a+'|'+v+'|'+B.s;let p=VOX.cache.get(k);
+ if(!p){p=fetch('/api/voice?v='+v+'&a='+a+'&s='+encodeURIComponent(B.s)).then(r=>r.ok?r.arrayBuffer():null)
    .then(a=>a&&new Promise((ok,no)=>AC.decodeAudioData(a,ok,no))).catch(()=>null);
   p.then(b=>{if(!b)VOX.cache.delete(k)});VOX.cache.set(k,p);if(VOX.cache.size>300)VOX.cache.delete(VOX.cache.keys().next().value)}
  return p}
@@ -958,6 +960,7 @@ function start(){
 function launchRound(){
  S.phase='intro';G.t0=performance.now();
  const [A,B]=curPair(),W_=S.watch,t0=G.t0;
+ if(!W_)VOX.f=(VOX.f|0)+1; /* practice fights take turns on the announcers too */
  const wait=W_?Math.max(0,W_.start*1000-Date.now()):0;G.waitUntil=W_?performance.now()+wait:0;
  const srcP=W_?cardSource(W_):prepFeed(A,B);
  [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
