@@ -7,7 +7,8 @@
 //
 // Who bet is learned from Backed logs. Progress (last scanned block + open bets) is saved in
 // DATA_DIR/payouts.json so a restart doesn't rescan. Runs inside server.js when
-// KEEPER_PRIVATE_KEY and ROUNDS and/or MARATHON are set. PAYOUTS=off disables it.
+// KEEPER_PRIVATE_KEY and ROUNDS and/or MARATHON are set. PAYOUTS=off disables it. ROUNDS_DRAIN (comma-separated)
+// lists earlier Rounds contracts to keep paying out after a redeploy, until their last bets are settled and paid.
 // Contracts deployed before claimForMany existed are detected and skipped.
 //
 // Logs: "[payouts] sent N refunds/winnings …" when it pays, "[payouts] … error" when something fails.
@@ -66,12 +67,13 @@ function save(saved) {
   try { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(saved)); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { /* best effort */ }
 }
 
-function startPayouts({ key, rounds, marathon, rpc = 'https://mainnet.base.org', everyMs = 20000, log = console.log }) {
+function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainnet.base.org', everyMs = 20000, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const me = wallet.address.toLowerCase();
   const saved = load();
-  const books = [['rounds', rounds], ['marathon', marathon]].filter(([, a]) => a).map(([name, addr]) => {
+  // drain: earlier Rounds contracts (paused) whose open bets still need refunds and sweeps after a redeploy
+  const books = [['rounds', rounds], ['marathon', marathon], ...drain.map((d) => [`rounds-old ${d.slice(0, 8)}`, d])].filter(([, a]) => a).map(([name, addr]) => {
     addr = addr.toLowerCase();
     const s = saved[addr] || {};
     // pending: "id:who" -> { id, who, wait } (wait = unix time before which winnings can't be swept)

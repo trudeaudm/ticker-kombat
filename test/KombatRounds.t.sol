@@ -248,7 +248,7 @@ contract KombatRoundsTest {
         _eq(res, 3, "void: minute can't be read back");
     }
 
-    function test_bestOfThreeWithWeightedBreakBets() public {
+    function test_bestOfThreeBreakBetsAreEqualShares() public {
         uint256 id = _bet(alice, bo3, 0, 4e6); // NVDA, 1.0x
         _bet(bob, bo3, 1, 4e6); // TSLA, 1.0x
         _round(id, 0, 1005, -2000); // NVDA wins R1 (+5 ticks, under the KO line)
@@ -257,11 +257,11 @@ contract KombatRoundsTest {
         _eq(wa, 1, "1-0");
         require(kr.bettingOpen(id), "break is open");
         (uint256 wA, uint256 wB) = kr.weights(id);
-        _eq(wA, 6666, "leader 0.67x");
-        _eq(wB, 20000, "trailer 2x");
+        _eq(wA, 10000, "leader 1x");
+        _eq(wB, 10000, "trailer 1x: every dollar is one share");
         vm.prank(carol);
-        kr.back(bo3, 0, 1, 2e6); // TSLA at 2x -> 4e6 shares
-        _eq(kr.getFight(id).shB, 8e6, "bob 4 + carol 4 shares");
+        kr.back(bo3, 0, 1, 2e6); // TSLA, 2e6 shares
+        _eq(kr.getFight(id).shB, 6e6, "bob 4 + carol 2 shares");
         _round(id, 1, 1005, -2010); // TSLA (token1) +10 ticks: TSLA wins R2 -> 1-1
         (round, wa,,,) = _f(id);
         _eq(round, 2, "two rounds");
@@ -271,9 +271,9 @@ contract KombatRoundsTest {
         (,,, uint8 res, bool ko) = _f(id);
         _eq(res, 2, "TSLA wins 2-1");
         require(!ko, "no ko");
-        // pot 10, net 9.7; bob 4/8 shares, carol 4/8
-        _eq(kr.claimable(id, bob), 4_850000, "bob");
-        _eq(kr.claimable(id, carol), 4_850000, "carol");
+        // pot 10, net 9.7; bob 4/6 shares, carol 2/6
+        _eq(kr.claimable(id, bob), 6_466666, "bob");
+        _eq(kr.claimable(id, carol), 3_233333, "carol");
         _eq(kr.claimable(id, alice), 0, "alice");
     }
 
@@ -321,11 +321,11 @@ contract KombatRoundsTest {
         vm.warp(s + 60);
         require(kr.bettingOpen(id), "break open by the clock");
         vm.prank(carol);
-        kr.back(bo3, 0, 1, 1e6); // TSLA, the trailer: 2x
+        kr.back(bo3, 0, 1, 1e6); // TSLA, the trailer: still 1 share per dollar
         (uint8 round, uint8 wa,,,) = _f(id);
         _eq(round, 1, "R1 scored by the bet");
         _eq(wa, 1, "1-0");
-        _eq(kr.shB(id, carol), 2e6, "2x shares");
+        _eq(kr.shB(id, carol), 1e6, "1x shares");
         vm.warp(s + 119);
         require(kr.bettingOpen(id), "still open at the end of the break");
         vm.warp(s + 120);

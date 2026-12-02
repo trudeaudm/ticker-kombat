@@ -434,6 +434,18 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY) {
     console.log('[keeper] not started:', e.message);
   }
 }
+// After a Rounds redeploy, ROUNDS_DRAIN lists the earlier contract(s) (paused, so no new bets): the keeper keeps
+// scoring their fights that were already staked, and payouts keeps refunding and sweeping them. Remove it once drained.
+const ROUNDS_DRAIN = require('./contracts').drainRounds();
+if (ROUNDS_DRAIN.length && process.env.KEEPER_PRIVATE_KEY) {
+  for (const old of ROUNDS_DRAIN) {
+    try {
+      require('./keeper/rounds').startKeeper({ rounds: old, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined, everyMs: 8000 });
+    } catch (e) {
+      console.log('[keeper] drain not started:', e.message);
+    }
+  }
+}
 
 // Fight records: a permanent log of every real-money fight's trades, moves, rounds and result (keeper/records.js).
 if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
@@ -468,7 +480,7 @@ if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
 // winner's wallet (see keeper/payouts.js). Players still collect wins themselves first.
 if (process.env.KEEPER_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON) && process.env.PAYOUTS !== 'off') {
   try {
-    require('./keeper/payouts').startPayouts({ key: process.env.KEEPER_PRIVATE_KEY, rounds: process.env.ROUNDS, marathon: process.env.MARATHON, rpc: process.env.BASE_RPC || undefined });
+    require('./keeper/payouts').startPayouts({ key: process.env.KEEPER_PRIVATE_KEY, rounds: process.env.ROUNDS, marathon: process.env.MARATHON, drain: ROUNDS_DRAIN, rpc: process.env.BASE_RPC || undefined });
   } catch (e) {
     console.log('[payouts] not started:', e.message);
   }
