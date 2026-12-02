@@ -240,13 +240,21 @@ function payLine(w){
  if(w.outcome==='open')return `<span class="note">Waiting for the bell.</span>`;
  return '';
 }
+/* every Rounds fight has its own page: /fight/<contract tag>/<card>/<fight> */
+const fightLink=w=>{try{const id=BigInt(w.id);return `/fight/${String(w.contract).toLowerCase().slice(2,8)}/${id>>64n}/${id&((1n<<64n)-1n)}`}catch(e){return null}};
+async function shareW(w,btn){const p=fightLink(w);if(!p)return;const url=location.origin+p;
+ const side=w.stakeA>0&&w.stakeB>0?'':w.stakeA>0?w.A:w.B;
+ const text=(w.outcome==='live'||w.outcome==='open')?(side?`I backed ${side} in ${w.A} vs ${w.B} on Ticker Kombat. Think you can beat me?`:`${w.A} vs ${w.B} on Ticker Kombat. Who you got?`):`${w.A} vs ${w.B} on Ticker Kombat.`;
+ if(navigator.share){try{await navigator.share({title:'Ticker Kombat',text,url});return}catch(e){if(e&&e.name==='AbortError')return}}
+ try{await navigator.clipboard.writeText(text+' '+url);btn.textContent='Link copied ✓';setTimeout(()=>{btn.textContent='Share ↗'},2500)}catch(e){btn.outerHTML=`<span class="note" style="user-select:all;word-break:break-all">${esc(url)}</span>`}}
 function links(w){
  const out=[];
  if(canClaim(w))out.push(`<button data-claim="${esc(w.contract+':'+w.id)}">${w.outcome==='won'?'🏆 Collect '+money(w.claimable):'Claim refund '+money(w.claimable)}</button>`);
  if((w.outcome==='live'||w.outcome==='open')&&w.liveContract){
-  if(w.kind==='rounds')out.push(`<a class="btn" href="/?watch=${w.card}">Watch ▶</a>`);
+  if(w.kind==='rounds')out.push(`<a class="btn" href="${esc(fightLink(w)||'/?watch='+w.card)}">Watch ▶</a>`);
   if(w.kind==='marathon'&&MARATHON_ON)out.push(`<a class="btn" href="/marathon.html">Watch the race ▶</a>`);
  }
+ if(w.kind==='rounds'&&fightLink(w))out.push(`<button class="line" data-share="${esc(w.contract+':'+w.id)}">Share ↗</button>`);
  if(w.record)out.push(`<button class="line" data-log="${esc(w.record)}" aria-expanded="false">Fight log</button>`);
  if(w.tx)out.push(`<a class="btn line" href="${SCAN}/tx/${esc(w.tx)}" target="_blank" rel="noopener">Bet on Basescan ↗</a>`);
  return out.join('');
@@ -382,6 +390,7 @@ async function collect(list,btn){
 $('#cbtn').onclick=()=>collect(DATA?DATA.wagers:[],$('#cbtn'));
 $('#list').onclick=e=>{
  const c=e.target.closest('[data-claim]');if(c){const w=DATA.wagers.find(x=>x.contract+':'+x.id===c.dataset.claim);if(w)collect([w],c);return}
+ const sh=e.target.closest('[data-share]');if(sh){const w=DATA.wagers.find(x=>x.contract+':'+x.id===sh.dataset.share);if(w)shareW(w,sh);return}
  const l=e.target.closest('[data-log]');if(l)toggleLog(l);
 };
 
