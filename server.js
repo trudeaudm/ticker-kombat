@@ -381,7 +381,8 @@ async function api(url, res) {
       });
     }
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
-      fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any', stocks: await roster() });
+      fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any',
+      koBps: (({ main, pairs }) => ({ main, wild: 'none (one round)', pairs: Object.fromEntries(pairs) }))(require('./keeper/rotate').koConfig()), stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));

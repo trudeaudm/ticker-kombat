@@ -1225,7 +1225,7 @@ function drawHUD(t){
  const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
  if(G.src){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
   cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
-  cx.font='8px "Press Start 2P"';const k='KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
+  cx.font='8px "Press Start 2P"';const k=S.watch&&S.watch.bo!==3?'ONE ROUND · LEAD AT THE BELL WINS':S.watch&&!S.watch.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
  cx.textAlign='left';
 }
 function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;
@@ -1514,7 +1514,7 @@ function renderRounds(){
  if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;setTimeout(lobbyArena,0);
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
- $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3':'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
+ $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  const late=c.bo===3&&s.round>0&&!(phaseOf(c,s).k==='break'&&s.round<phaseOf(c,s).r);
  setHTML($('#rsides'),[[0,c.A,s.amtA,s.wA],[1,c.B,s.amtB,s.wB]].map(([k,t,amt,w])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}${late?` · ${w.toFixed(2)}x`:''}</em></button>`).join(''));
@@ -1690,7 +1690,7 @@ function watchCard(i,minR=0,fid=null){const c=RC.cards.find(x=>x.i===i),s=RC.st[
  if(fid!=null&&s.id!==fid){setW('That fight is over. The next fight on this card is taking wagers.');return}
  const nr=nextRound(c,s,minR);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,bridgeA:c.bridgeA,bridgeB:c.bridgeB,...nr};start();watchBet();$('#leave').hidden=false;
+ S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,koOn:c.ko>0,poolA:c.poolA,poolB:c.poolB,bridgeA:c.bridgeA,bridgeB:c.bridgeB,...nr};start();watchBet();$('#leave').hidden=false;
  try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){window.scrollTo(0,0)}
  if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
