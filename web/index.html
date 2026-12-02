@@ -493,8 +493,12 @@ function hudAt(e){const r=cv.getBoundingClientRect(),ox=(W-VW*SC)/2,oy=(H-VH*SC)
 cv.addEventListener('mousemove',e=>{const h=hudAt(e);HOVER=h?h.f:null;cv.style.cursor=h?'pointer':''});
 cv.addEventListener('click',e=>{const h=hudAt(e);if(!h)return;const pr=POOL[h.f.t]?.pair;if(pr)window.open('https://dexscreener.com/base/'+pr,'_blank','noopener')});
 
+/* in the lobby, the arena previews the selected real-money card's fighters (points mode: the selected bout) */
+function lobbyPair(){try{if(!S.watch&&S.phase==='sel'&&HERO==='usdc'&&RC.cards){const c=RC.cards.find(x=>x.i===RS.card);
+ if(c){for(const t of [c.A,c.B])if(!F[t])addFighter({t});return[c.A,c.B]}}}catch(e){/* still loading */}return curPair()}
+let lobbyKey='';function lobbyArena(){if(S.phase!=='sel'||S.watch||!G)return;const P=lobbyPair();if(!P||!P[0])return;const [A,B]=P,k=A+'/'+B;if(k===lobbyKey)return;lobbyKey=k;resetScene()}
 let G;function resetScene(){
- const [A,B]=curPair();
+ const [A,B]=lobbyPair();lobbyKey=A+'/'+B;
  G={a:mk(A,1),b:mk(B,-1),t0:0,ticks:0,gap:0,hist:[[0,0]],fx:[],txt:[],shake:0,flash:0,banner:null,slow:1,over:null,elapsed:0,crowd:0,mar:S.mode==='marathon',scroll:0,log:[],obs:[],spawn:{a:500,b:900}};
  Object.assign(G.a,{rx:400,ry:408,sc:.74});Object.assign(G.b,{rx:400,ry:482,sc:.88});
 }
@@ -800,7 +804,7 @@ function launchRound(){
 }
 $('#go').onclick=start;
 let HERO=store.hero||'pts';
-function setHero(h){HERO=h;store.hero=h;save();$('#heropts').hidden=h!=='pts';$('#heroreal').hidden=h!=='usdc';
+function setHero(h){HERO=h;store.hero=h;save();$('#heropts').hidden=h!=='pts';$('#heroreal').hidden=h!=='usdc';setTimeout(lobbyArena,0);
  [...$('#herotabs').children].forEach(b=>b.classList.toggle('on',b.dataset.h===h))}
 $('#herotabs').onclick=e=>{const b=e.target.closest('[data-h]');if(b){audioInit();play('select');setHero(b.dataset.h)}};
 setHero(HERO);
@@ -1507,7 +1511,7 @@ function chipState(c,s){const P=phaseOf(c,s),sc=c.bo===3&&P.k!=='pre'?` ${s.wins
 function renderRounds(){
  if(!RC.cards.length)return;
  const cards=RC.cards.filter(c=>RC.st[c.i]);if(!cards.length)return;
- if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;
+ if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;setTimeout(lobbyArena,0);
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
  $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3':'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
@@ -1523,7 +1527,7 @@ function renderRounds(){
  $('#rodds').textContent=dis?'':other>0?`PAYS ~${(((mine+other+RS.v)*.97*(RS.v*(w||1))/(mine+RS.v*(w||1)))/RS.v).toFixed(2)}x`:'PAYS ~1.94x IF MATCHED';
  const g=$('#rgo');g.disabled=dis||!w;g.textContent=dis?(s.open?'CLOSING…':'WAGERS CLOSED'):`BACK ${c[RS.side?'B':'A']} · $${RS.v<1?RS.v.toFixed(2):RS.v}`;
 }
-$('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(!b)return;RS.card=Number(b.dataset.rb);play('select');renderRounds();
+$('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(!b)return;RS.card=Number(b.dataset.rb);play('select');renderRounds();lobbyArena();
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[RS.card];if(c&&s&&inFight(c,s)){audioInit();watchCard(RS.card)}};
 $('#rsides').onclick=e=>{const b=e.target.closest('[data-rside]');if(b){RS.side=Number(b.dataset.rside);play('select');renderRounds()}};
 $('#rstakes').onclick=e=>{const b=e.target.closest('[data-rv]');if(b){RS.v=Number(b.dataset.rv);play('select');renderRounds()}};
