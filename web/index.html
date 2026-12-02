@@ -440,6 +440,7 @@ const fmt=n=>Math.round(n).toLocaleString('en-US');
 let AC=null,OUT=null,NOISE=null,CROWD=null,MUTE=!!store.mute;
 function audioInit(){
  if(AC)return;try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){return}
+ try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){} /* iPhone: play the announcer even with the ring switch on silent, like browser speech does */
  const comp=AC.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=6;comp.attack.value=.003;comp.release.value=.2;
  OUT=AC.createGain();OUT.gain.value=MUTE?0:.9;OUT.connect(comp).connect(AC.destination);
  const len=AC.sampleRate*2;NOISE=AC.createBuffer(1,len,AC.sampleRate);const d=NOISE.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
@@ -501,7 +502,7 @@ function annVoice(){if(ANN.voice)return ANN.voice;const vs=(window.speechSynthes
   if(/enhanced|premium|natural/i.test(v.name))s+=8;if(/en[-_](us|gb)/i.test(v.lang))s+=2;if(s>bs){bs=s;best=v}}
  return ANN.voice=best}
 if(window.speechSynthesis)try{speechSynthesis.addEventListener('voiceschanged',()=>{ANN.voice=null})}catch(e){}
-const VOX={on:null,n:1,cache:new Map(),out:null};
+const VOX={on:null,n:1,cache:new Map(),out:null,miss:0};
 fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on;VOX.n=Math.max(1,j.voices|0)}).catch(()=>{VOX.on=false});
 /* with several announcer voices, each fight gets one, picked from the fight itself so every viewer hears the same one */
 const vWho=()=>{const W_=S.watch;return VOX.n<2?0:((W_?(W_.card|0)*7+(W_.id|0):VOX.f|0)%VOX.n+VOX.n)%VOX.n};
@@ -533,12 +534,17 @@ function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=
  if(B.fx==='roar')play('cheer',1.3);else if(B.fx)play(B.fx);
  if(!B.s){ANN.timer=setTimeout(()=>annNext(g),B.pause||300);return}
  const cp=vClip(B);if(!cp)return annTalk(B,g);
- let done=false;const go=buf=>{if(done||g!==ANN.gen)return;done=true;clearTimeout(ANN.timer);
-  if(!buf)return annTalk(B,g);
+ let done=false;const go=(buf,got)=>{if(done||g!==ANN.gen)return;done=true;clearTimeout(ANN.timer);
+  /* several clips in a row not arriving: the voice server is down or over budget, so stop waiting on it this visit */
+  if(!buf){if(got&&++VOX.miss>=4)VOX.on=false;return annTalk(B,g)}
+  VOX.miss=0;
+  if(AC.state!=='running'){try{AC.resume()}catch(e){}return annTalk(B,g)} /* audio asleep (phone switched apps): use speech, never stall */
   const src=AC.createBufferSource();src.buffer=buf;src.connect(vOut());ANN.src=src;
-  src.onended=()=>{if(g!==ANN.gen)return;ANN.src=null;ANN.timer=setTimeout(()=>annNext(g),(B.pause??140)*.6)}; /* clips carry their own breath */
-  try{if(AC.state==='suspended')AC.resume();src.start()}catch(e){annTalk(B,g)}};
- ANN.timer=setTimeout(()=>go(null),2500);cp.then(go)}
+  let fin=false;const end=()=>{if(fin||g!==ANN.gen)return;fin=true;clearTimeout(ANN.timer);ANN.src=null;ANN.timer=setTimeout(()=>annNext(g),(B.pause??140)*.6)}; /* clips carry their own breath */
+  src.onended=end;
+  try{src.start()}catch(e){fin=true;return annTalk(B,g)}
+  ANN.timer=setTimeout(end,buf.duration*1000+1200)}; /* a clip that never reports its end can't hold up the announcer */
+ ANN.timer=setTimeout(()=>go(null,false),2500);cp.then(b=>go(b,true))}
 /* one beat in the browser's own voice */
 function annTalk(B,g){
  if(!window.speechSynthesis){ANN.timer=setTimeout(()=>annNext(g),B.pause??140);return}
