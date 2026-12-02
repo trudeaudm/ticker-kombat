@@ -96,11 +96,11 @@ function pickPair(roster, live, cooling, pairs = null, recent = null) {
   return first(main, 3) || first([...main, ...wild], 1);
 }
 
-function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log }) {
+function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000 }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
-  const c = new ethers.Contract(rounds, ABI, wallet);
-  const book = cardBook(rounds, provider); // every card's fixed details read once, live flags in one call
+  const c = contract || new ethers.Contract(rounds, ABI, wallet); // contract / book / prep are injectable for tests
+  const book = book0 || cardBook(rounds, provider); // every card's fixed details read once, live flags in one call
   const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)
   const recent = new Map(); // "A/B" -> when it was last live (card index for ones retired before this run)
   const cooling = new Map(); // "A/B" -> until (ms)
@@ -113,7 +113,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     await tx.wait(1, 60000);
     book.invalidate();
   };
-  const prepPool = async (addr) => {
+  const prepPool = prep || (async (addr) => {
     const p = new ethers.Contract(addr, POOL_ABI, wallet);
     const s = await p.slot0();
     if (Number(s[4]) >= OBS) return;
@@ -121,7 +121,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     const tx = await p.increaseObservationCardinalityNext(OBS, { gasLimit: (est * 6n) / 5n + 20000n });
     log(`[rotate] growing oracle history of ${addr} tx ${tx.hash}`);
     await tx.wait(1, 60000);
-  };
+  });
 
   const tick = async () => {
     if (busy) return;
@@ -200,6 +200,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       }
       for (const next of P.adds) {
         // reuse a retired card with the same two pools and the KO wanted now, else add a new one
+        const koNext = koFor(ko, next.A.t, next.B.t, next.bo);
         const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
         const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
         const bridgesOf = async (i) => (await book.bridges(i)).map((x) => x || ethers.ZeroAddress);
@@ -209,7 +210,6 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
           const [xa, xb] = await bridgesOf(k.i);
           if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
         }
-        const koNext = koFor(ko, next.A.t, next.B.t, next.bo);
         const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? `best of three, KO at ${(Number(koNext) / 1e8 / 100).toFixed(2)}%` : 'wildcard, one round'})`;
         if (old) {
           await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
@@ -233,7 +233,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   };
   log(`[rotate] KO on new main cards ${ko.main} bp${ko.pairs.size ? `; per pair ${[...ko.pairs].map(([k, v]) => `${k} ${v} bp`).join(', ')}` : ''}; wildcards have no KO`);
   log(`[rotate] ${wallet.address} rotating cards on ${rounds} (out after ${idleWindows} empty window${idleWindows === 1 ? '' : 's'}${afterFights > 0 ? ` or ${afterFights} fights` : ''})`);
-  setTimeout(tick, 15000);
+  setTimeout(tick, firstMs);
   return setInterval(tick, everyMs);
 }
 
