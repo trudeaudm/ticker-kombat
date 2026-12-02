@@ -1751,6 +1751,17 @@ async function backRound(ci,side){
  try{
   const tok='0x'+words(await call(RADDR,'0xfc0c546a'))[0].slice(-40);
   const al=u(words(await call(tok,'0xdd62ed3e'+pad(acct)+pad(RADDR)))[0]);
+  const cp=await sponsorCaps();
+  if(cp){/* gas-free: approval (if needed) and the stake go as one sponsored batch, one tap */
+   await loadStatus();const s=RC.st[ci];if(!s||!s.open){setW('Wagers just closed for this fight. Try the next window.','bad');renderRounds();return}
+   const idx=s.id&MASK,cap=amt>100000000n?amt:100000000n,calls=[];
+   if(al<amt)calls.push({to:tok,data:'0x095ea7b3'+pad(RADDR)+pad(hx(cap))});
+   calls.push({to:RADDR,data:'0xdfdf7ca7'+pad(hx(ci))+pad(hx(idx))+pad(hx(side))+pad(hx(amt)),need:al<amt?1:0});
+   setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)} in your wallet (no gas fee)…`);
+   const res=await sendBatch(calls,cp),ok=res[res.length-1];
+   if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w:1});saveR();play('select')}
+   setW(ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).',ok?'ok':'bad');
+   loadStatus().then(renderRounds);renderMine();return}
   if(al<amt){setW('Approve USDC in your wallet (up to $100, so later bets need no approval)…');const cap=amt>100000000n?amt:100000000n;if(!(await waitTx(await send(tok,'0x095ea7b3'+pad(RADDR)+pad(hx(cap)))))){setW('Approval failed.','bad');return}}
   await loadStatus();const s=RC.st[ci];if(!s||!s.open){setW('Wagers just closed for this fight. Try the next window.','bad');renderRounds();return}
   const w=side?s.wB:s.wA,idx=s.id&MASK;
@@ -1784,10 +1795,21 @@ async function stockLeg(card,side,amt){
  return{tick,pool,stock,amt,min,exp};
 }
 const caps=()=>window.TKWallet&&TKWallet.provider===eth?TKWallet.caps():undefined;
-async function sendBatch(calls){
+/* Free gas for any wallet that supports EIP-5792 paymasterService, not just Base Account picked through our button:
+   the Base app's (and Coinbase Wallet's) in-app browser injects its own provider, which plain eth_sendTransaction
+   can't sponsor, so those players were paying gas. Asked once per account. */
+let SPON=null;
+async function sponsorCaps(){const c=caps();if(c)return c;if(!eth||!acct)return undefined;
+ if(SPON&&SPON.acct===acct)return SPON.c;let out;
+ try{const cf=await fetch('/api/wallet/config').then(r=>r.ok?r.json():{});
+  if(cf&&cf.paymaster){const k=await eth.request({method:'wallet_getCapabilities',params:[acct]});const m=k&&(k['0x2105']||k[8453]||k['8453']);
+   if(m&&m.paymasterService&&m.paymasterService.supported)out={paymasterService:{url:location.origin+'/api/paymaster'}}}}catch(e){}
+ SPON={acct,c:out};return out}
+async function sendBatch(calls,cp){
+ cp=cp||await sponsorCaps();
  /* One tap in smart wallets (EIP-5792); otherwise one transaction at a time. */
  try{
-  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(caps()?{capabilities:caps()}:{})}]});
+  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(cp?{capabilities:cp}:{})}]});
   const id=typeof r==='string'?r:r&&r.id;
   for(let i=0;i<60;i++){await new Promise(x=>setTimeout(x,1500));let st;try{st=await eth.request({method:'wallet_getCallsStatus',params:[id]})}catch(e){continue}
    const s=st&&st.status;if(s==='CONFIRMED'||s===200)return calls.map((_,k)=>!st.receipts||!st.receipts[k]||st.receipts[k].status==='0x1'||st.receipts[k].status===1);if(s==='FAILED'||(typeof s==='number'&&s>=400))return calls.map(()=>false)}
