@@ -15,6 +15,10 @@
 // a card) one retired card could only be replaced by the same pair, so two due cards swap partners instead
 // (A/B + C/D -> A/C + B/D). The next pair is the one used least recently (never-seen pairs first), then the busiest.
 //
+// Dollar-volume floor: a stock whose scoring pool trades under MIN_VOL5M_USD per 5 minutes (roster field volOk; see
+// server.js) never rotates in, and a live card with such a stock retires as soon as its next fight has no stakes,
+// even if nothing can replace it. Cards with stakes are never touched.
+//
 // Only stocks in FIGHTERS (when set) are in the roster, and when PAIRS is set only those pairs rotate in.
 // Env: KO_BPS / KO_BPS_MAIN / KO_BPS_PAIRS set the KO lead on new main cards (see koConfig). ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1)
 // empty 5-minute windows before a card rotates out. ROTATE_AFTER_FIGHTS (default 3, 0 = never) fights before a card
@@ -74,7 +78,7 @@ const b8 = (s) => ethers.zeroPadBytes(ethers.toUtf8Bytes(String(s).slice(0, 8)),
 // least recently used one wins (recent: "A/B" -> last time it was live; never used = first), then the busiest.
 function pickPair(roster, live, cooling, pairs = null, recent = null) {
   const busy = new Set(live.flatMap((c) => [c.A, c.B]));
-  const ok = (x) => x.pair && x.addr && x.tier !== 'none' && !busy.has(x.t);
+  const ok = (x) => x.pair && x.addr && x.tier !== 'none' && x.volOk !== false && !busy.has(x.t);
   const main = roster.filter((x) => ok(x) && x.tier === 'main').sort((a, b) => (b.tx1h || 0) - (a.tx1h || 0) || b.liq - a.liq);
   const wild = roster.filter((x) => ok(x) && x.tier === 'wild').sort((a, b) => (b.tx1h || 0) - (a.tx1h || 0) || b.liq - a.liq);
   const key = (a, b) => [a.t, b.t].sort().join('/');
@@ -148,6 +152,8 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       for (const k of cards) { const q = pk(k.A, k.B); if (k.live) recent.set(q, now); else if (!recent.has(q)) recent.set(q, k.i); }
       // which live cards are due to rotate: idle for idleWindows empty windows, or run afterFights fights
       const due = [];
+      const list = await roster();
+      const thinOf = (k) => [k.A, k.B].filter((t) => { const r = list.find((x) => x.t === t); return r && r.volOk === false; });
       for (const k of live) {
         const [fi, bell] = await c.current(k.i);
         const f = await c.getFight((BigInt(k.i) << 64n) | fi);
@@ -160,6 +166,8 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         idle.set(k.i, s);
         const ran = Number(fi - s.fi0); // fights finished on this card since we started watching it
         if (staked) continue; // the contract won't retire a card whose fight has stakes; try again next window
+        const thin = thinOf(k);
+        if (thin.length) { due.push({ k, thin: true, why: `${thin.join(' and ')} under the $ volume floor`, score: 1e9 }); continue; }
         const why = s.empty >= idleWindows ? `no wagers for ${s.empty} window${s.empty === 1 ? '' : 's'}` : afterFights > 0 && ran >= afterFights ? `ran ${ran} fights` : null;
         if (why) due.push({ k, why, score: s.empty * 100 + ran });
       }
@@ -167,7 +175,6 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       const max = Number(await c.maxLive());
       const room = live.length < max;
       if (!due.length && !room) return;
-      const list = await roster();
       // plan: retire one due card and bring in a different pair; if the only pair left is the same one (every
       // fighter is already on a card), retire two due cards and re-pair their four fighters
       const plan = (outs) => {
@@ -191,6 +198,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         if (!P && due.length > 1) P = plan([due[0], due[1]]);
         if (P && P.outs.length === 2 && P.adds.length < 2) P = null; // never leave a slot empty for a swap that half-worked
       }
+      if (!P && due[0] && due[0].thin) P = { outs: [due[0]], adds: [] }; // a thin card goes even with nothing to replace it
       if (!P) return; // nothing new to bring in: leave the cards up
       for (const o of P.outs) {
         await send('setCardLive', [o.k.i, false], `retire card ${o.k.i} ${o.k.A} vs ${o.k.B} (${o.why})`);
