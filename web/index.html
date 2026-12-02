@@ -1613,15 +1613,23 @@ const mmss=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%6
 const sgn=w=>w>=2n**255n?w-2n**256n:w;
 let myR=[];try{myR=JSON.parse(localStorage.getItem('tkf')||'[]')}catch(e){}
 const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}catch(e){}};
+/* The keeper rotates cards while the page is open (retires idle ones, adds new matchups, re-pairs fighters as new
+   card ids), so the card list is re-read every few seconds, not just on load. A card that left takes its status
+   with it, and a selection on it moves to a live card. */
+const cardsKey=cs=>cs.map(c=>c.i+':'+c.A+'/'+c.B).join(',');
+function setCards(out){const was=cardsKey(RC.cards),now=cardsKey(out);RC.cards=out;if(was===now)return false;
+ const keep=new Set(out.map(c=>c.i));for(const k of Object.keys(RC.st))if(!keep.has(+k))delete RC.st[k];
+ if(RS.card!=null&&!keep.has(RS.card)){const gone=RS.card;RS.card=null;if(was&&!S.watch)setW(`That card just rotated out. Pick another fight below.`);console.info('[rounds] card',gone,'retired')}
+ loadRoster();return true}
 async function loadCards(){
  /* the server keeps the live cards cached (one read for everyone); read the chain directly only if it can't answer */
  try{const r=await fetch('/api/cards',{cache:'no-store',signal:AbortSignal.timeout(6000)});const j=r.ok?await r.json():null;
-  if(j&&j.rounds&&j.rounds===RADDR.toLowerCase()&&Array.isArray(j.cards)){RC.cards=j.cards;loadRoster();return}}catch(e){}
+  if(j&&j.rounds&&j.rounds===RADDR.toLowerCase()&&Array.isArray(j.cards)){return setCards(j.cards)}}catch(e){}
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
  for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),ko:Number(u(w[6]))/1e12,poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
  /* a side whose pool quotes the stock in WETH/cbBTC is scored in dollars through a bridge pool (contracts before bridges: none) */
  await Promise.all(out.map(async c=>{try{const b=words(await call(RADDR,'0x6b23cb93'+pad(hx(c.i))));const z=x=>/^0+$/.test(x)?null:'0x'+x.slice(-40);c.bridgeA=z(b[0]);c.bridgeB=z(b[1])}catch(e){}}));
- RC.cards=out;loadRoster(); /* points mode offers the same pairs */
+ return setCards(out); /* points mode offers the same pairs */
 }
 async function loadStatus(){
  await Promise.all(RC.cards.map(async c=>{try{const w=words(await call(RADDR,'0x42d21ef7'+pad(hx(c.i))));const f=words(await call(RADDR,'0x46d8090e'+w[0]));
@@ -1698,7 +1706,7 @@ function chipState(c,s){const P=phaseOf(c,s),sc=c.bo===3&&P.k!=='pre'?` ${s.wins
 function renderRounds(){
  if(!RC.cards.length)return;
  const cards=RC.cards.filter(c=>RC.st[c.i]);if(!cards.length)return;
- if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;setTimeout(lobbyArena,0);
+ if(RS.card==null||!cards.some(k=>k.i===RS.card))RS.card=cards[0].i;setTimeout(lobbyArena,0);
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}${potChip(k,st)}</button>`}).join(''));
  $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
@@ -1874,9 +1882,24 @@ function nextRound(c,s,minR=0){
  for(let r=Math.max(s.round,minR);r<c.bo;r++){const st=bell+120*r;if(t<st+60-8)return{r,start:st,end:st+60}} /* under 8s left: wait for the next round */
  return null;
 }
-function leaveWatch(){try{G.src&&G.src.close&&G.src.close()}catch(e){}clearInterval(WB);clearInterval(BRK);
+function leaveWatch(quiet){try{G.src&&G.src.close&&G.src.close()}catch(e){}clearInterval(WB);clearInterval(BRK);
  S.watch=null;S.phase='sel';G.over=null;$('#hud').hidden=true;$('#wbet').hidden=true;$('#resv').hidden=true;$('#sel').hidden=false;
- renderSel();resetScene();loadStatus().catch(()=>{}).then(renderRounds);($('#stage')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}
+ renderSel();resetScene();if(quiet)return;loadStatus().catch(()=>{}).then(renderRounds);($('#stage')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}
+/* Back from another app or tab mid-fight. While hidden, the browser pauses the arena's animation and slows or
+   freezes its timers, so the round-by-round flow (countdown, round, scoring, break) falls behind the real fight.
+   Rebuild the watch from the onchain clock instead of replaying what was missed: rejoin the round that is live
+   now, or count down to the next one, or show the result if the fight finished while away. */
+function resyncWatch(){const W_=S.watch;if(!W_)return;
+ const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
+ if(!c||!s||s.id!==W_.id){ /* the fight finished (or its card left) while away */
+  if(S.phase==='res')return; /* its result card is up and reads the onchain result itself */
+  leaveWatch(true);renderRounds();openFightLink({c:RADDR,card:W_.card,idx:(W_.id&MASK).toString()}).catch(()=>{});return}
+ const P=phaseOf(c,s);
+ /* on a round's result card, stay put unless the next round is already under way */
+ if(S.phase==='res'&&!(P.k==='live'&&P.r>W_.r))return;
+ if(P.k==='end'&&S.phase!=='fight'&&S.phase!=='intro')return;
+ leaveWatch(true);renderRounds();watchCard(c.i,0,s.id);
+ if(!S.watch)renderRounds()}
 $('#leave').onclick=()=>{play('select');leaveWatch()};
 let WB=null;
 function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
@@ -2059,6 +2082,16 @@ $('#rclaim').onclick=claimRounds;
  else if(window.TKFIGHT)openFightLink(window.TKFIGHT).catch(e=>console.warn('[fightlink]',e));
  setInterval(renderRounds,1000);
  setInterval(()=>loadStatus().then(renderRounds),4000);
+ /* pick up rotated cards: new ones get their status read before they show, retired ones drop off */
+ let cardsBusy=false;setInterval(async()=>{if(cardsBusy||document.hidden)return;cardsBusy=true;
+  try{if(await loadCards()){await loadStatus();renderRounds()}}catch(e){console.warn('[rounds] cards',e)}finally{cardsBusy=false}},10000);
+ /* back on the page: re-read cards and status at once, and put a watched fight back where the real one is */
+ let hidAt=0;
+ document.addEventListener('visibilitychange',async()=>{if(document.hidden){hidAt=Date.now();return}
+  const away=hidAt?Date.now()-hidAt:0;hidAt=0;
+  if(S.watch&&away>3000){last=performance.now();acc_=0} /* don't fast-forward the stale round on the first frame back; it is rebuilt below */
+  try{await loadCards();await loadStatus()}catch(e){}
+  renderRounds();if(S.watch&&away>3000){try{resyncWatch()}catch(e){console.warn('[resync]',e)}}});
  setInterval(renderMine,15000);
 })();
 $('#wbtn').onclick=connect;
