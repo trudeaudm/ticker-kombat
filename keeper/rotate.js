@@ -7,11 +7,11 @@
 // Candidates come from the roster: each stock's ONE pool (its busiest Uniswap v3 / Slipstream pool, quoted in USDC
 // or in WETH / cbBTC with that token's USDC pool as a "bridge" so the contract scores it in dollars; the same pool
 // the arena and points fights use). A main card pairs two main-tier stocks (best of three, KO at
-// 1%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
+// KO_BPS, default 0.10%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
 // rotated out can't come back for COOLDOWN_MIN minutes.
 //
 // Only stocks in FIGHTERS (when set) are in the roster, and when PAIRS is set only those pairs rotate in.
-// Env: ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1) empty 5-minute windows before a card rotates out.
+// Env: KO_BPS (default 10) sets the KO lead on new main cards. ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1) empty 5-minute windows before a card rotates out.
 const { ethers } = require('ethers');
 
 const ABI = [
@@ -33,7 +33,10 @@ const POOL_ABI = [
   'function increaseObservationCardinalityNext(uint16)',
 ];
 const OBS = 500; // oracle slots a scored pool needs (about 15 minutes of history), as in DeployRounds
-const KO_MAIN = 10n ** 10n; // 1% round lead = KO on best-of-three cards
+// Round lead that is a KO on best-of-three cards, in basis points (env KO_BPS, default 10 = 0.10%).
+// Contract units: 1e12 = 100%, so 1 bp = 1e8. Typical one-minute leads are 2-5 bp, so 10 bp fires on the big swings.
+const KO_BPS = Math.max(1, Math.min(10000, Number(process.env.KO_BPS) || 10));
+const KO_MAIN = BigInt(Math.round(KO_BPS)) * 10n ** 8n;
 const b8 = (s) => ethers.zeroPadBytes(ethers.toUtf8Bytes(String(s).slice(0, 8)), 8);
 const s8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
 
