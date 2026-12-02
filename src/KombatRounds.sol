@@ -323,7 +323,7 @@ contract KombatRounds {
     }
 
     function setFee(uint16 bps, address _treasury) external onlyOwner {
-        if (bps > 1000) revert BadParams();
+        if (bps > 1500) revert BadParams(); // owner can set 0% to 15%
         feeBps = bps;
         treasury = _treasury;
     }

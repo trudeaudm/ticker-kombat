@@ -30,6 +30,7 @@ interface IPair {
 ///   TICKS=NVDA,TSLA,META,GOOGL
 ///   BOS=3,1                                         (rounds per card: 3 = best of three main card, 1 = wildcard)
 ///   KO_BPS=100                                      (optional: round lead that is a KO on best-of-three cards, default 1%)
+///   FEE_BPS=500                                     (optional: house fee on a settled fight's pot, default 5%, owner can set 0-15%)
 ///   forge script script/DeployRounds.s.sol --rpc-url base --broadcast
 ///
 ///   OBS=500                                         (optional: oracle slots each pool gets, default 500)
@@ -76,7 +77,7 @@ contract DeployRounds {
         KombatRounds kr = KombatRounds(vm.envOr("ROUNDS", address(0)));
         if (address(kr) == address(0)) {
             kr = new KombatRounds(IERC20(USDC_BASE), address(0xdead));
-            kr.setFee(300, kr.owner()); // fees go to the deployer
+            kr.setFee(uint16(vm.envOr("FEE_BPS", uint256(500))), kr.owner()); // fees go to the deployer; 500 = 5%
         }
         for (uint256 i; i < stocks.length; i += 2) {
             uint8 bo = uint8(bos[i / 2]);

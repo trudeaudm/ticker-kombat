@@ -1492,10 +1492,12 @@ async function myStake(id){if(!acct||!RADDR)return null;const k=id.toString(),m=
  try{const q=sel=>call(RADDR,sel+pad(hx(id))+pad(acct)).then(r=>u(words(r)[0]));
   const [aA,aB,sA,sB]=await Promise.all(['0x878cf8c0','0xccd47623','0x63d7b5b6','0x7ab86399'].map(q));MY[k]={aA,aB,sA,sB,at:Date.now()}}catch(e){}
  return MY[k]||null}
-/* What a winning side pays per dollar: the whole pot after the 3% fee, shared by that side's shares. */
-function paysX(s,k,v){const w=(k?s.wB:s.wA)||1,pot=(Number(s.amtA)+Number(s.amtB))/1e6+v,sh=Number((k?s.shB:s.shA)||0n)/1e6+v*w;return sh>0?pot*.97*(v*w)/sh/v:0}
+/* The contract's fee (feeBps), read on load; KEEP = the share of the pot winners split. */
+let KEEP=.97;
+/* What a winning side pays per dollar: the whole pot after the fee, shared by that side's shares. */
+function paysX(s,k,v){const w=(k?s.wB:s.wA)||1,pot=(Number(s.amtA)+Number(s.amtB))/1e6+v,sh=Number((k?s.shB:s.shA)||0n)/1e6+v*w;return sh>0?pot*KEEP*(v*w)/sh/v:0}
 function stakeLine(c,s){const m=MY[s.id.toString()];if(!m||m.aA+m.aB===0n)return '';
- const net=(Number(s.amtA)+Number(s.amtB))/1e6*.97,win=k=>{const tot=Number((k?s.shB:s.shA)||0n);return tot?net*Number(k?m.sB:m.sA)/tot:0};
+ const net=(Number(s.amtA)+Number(s.amtB))/1e6*KEEP,win=k=>{const tot=Number((k?s.shB:s.shA)||0n);return tot?net*Number(k?m.sB:m.sA)/tot:0};
  const parts=[[0,c.A,m.aA],[1,c.B,m.aB]].filter(x=>x[2]>0n).map(([k,t,a])=>`${esc(t)} ${usd(a)} → ${usd(BigInt(Math.floor(win(k)*1e6)))} if ${esc(t)} wins (right now)`);
  return `<p class="mono" style="color:var(--grn);margin:4px 0 0">YOUR STAKE · ${parts.join(' · ')}</p>`}
 /* Button text: what this stake returns if its side wins, right now (same shared-pool math as the contract's claimable). */
@@ -1567,7 +1569,7 @@ async function renderMine(){
    const res=Number(u(words(await call(ca,'0x71bfabca'+pad(hx(r.id))))[0]));
    const cl=acct?u(words(await call(ca,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0]):0n;
    if(res===3)back+=cl;else if(res)won+=cl;
-   let now='';if(res===0){try{const f=words(await call(ca,'0x46d8090e'+pad(hx(r.id)))),tot=Number(u(f[0])+u(f[1]))*.97,sh=Number(u(f[r.side?3:2]));
+   let now='';if(res===0){try{const f=words(await call(ca,'0x46d8090e'+pad(hx(r.id)))),tot=Number(u(f[0])+u(f[1]))*KEEP,sh=Number(u(f[r.side?3:2]));
     if(sh>0&&u(f[r.side?0:1])>0n)now=` · pays ~${usd(BigInt(Math.floor(tot*r.amt*(r.w||1)*1e6/sh)))} if ${esc(r.side?r.B:r.A)} wins (right now)`}catch(e){}}
    st=res===0?`<span style="color:var(--y)">in progress…${now}</span>`
     :res===3?(cl>0n?`<span style="color:#00e58f">REFUND ${usd(cl)}${autoPays(ca)?' · on its way to your wallet':' · claim it below'}</span>`:'<span style="color:#00e58f">refunded</span>')
@@ -1767,6 +1769,7 @@ function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').
 $('#rclaim').onclick=claimRounds;
 (async()=>{
  if(!RQ)try{const k=await(await fetch('/api/contracts')).json();if(/^0x[0-9a-fA-F]{40}$/.test(k?.rounds?.live||''))RADDR=k.rounds.live}catch(e){}
+ try{const b=Number(u(words(await call(RADDR,'0x24a9d853'))[0]));if(b>=0&&b<=1500)KEEP=1-b/1e4}catch(e){}
  if(!/^0x[0-9a-fA-F]{40}$/.test(RADDR)){$('#rclock').textContent='Live fights open as soon as the fights contract is deployed.';return}
  try{await loadCards()}catch(e){$('#rclock').textContent='Could not read fights on Base right now.';console.warn('[rounds]',e);return}
  if(!RC.cards.length){$('#rclock').textContent='No live cards yet.';return}

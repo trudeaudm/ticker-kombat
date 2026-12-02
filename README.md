@@ -88,7 +88,7 @@ cast send $ARENA "settle(uint256)" 1 ...                                        
 - **Rounds:** each round lasts one minute. The keeper snapshots each stock's pool price accumulator at the bell, then about 30s and about 60s later (`observe` on Uniswap v3 / Aerodrome Slipstream pools, `currentCumulativePrices` on Aerodrome v2 pools). A stock's round score is its return from the first 30-second TWAP to the second. The higher score wins the round.
 - **Main card, best of three:** 5:00 wagers, R1, a 1:00 break with wagers open, R2, another break, then R3. First to two round wins takes the fight. A round won by the card's KO line (default 1%) is a **knockout** and ends it immediately.
 - **Wildcards:** a 5:00 window, then a single round.
-- **Shared pool, equal shares:** every dollar is one share, before the fight and in the breaks alike. Winners split the pot pro rata to their stakes, minus 3%, so the payout shown on a bet button is a snapshot that changes as bets come in. (Matched fixed-odds bets backed by the house may come later.)
+- **Shared pool, equal shares:** every dollar is one share, before the fight and in the breaks alike. Winners split the pot pro rata to their stakes, minus the fee (5%; the owner can change it any time with `setFee`, 0-15% from the next deploy, 0-10% on the current one), so the payout shown on a bet button is a snapshot that changes as bets come in. (Matched fixed-odds bets backed by the house may come later.)
 - **Stakes:** $0.10 to $10 per player per fight.
 
 **Refunds:** a fight refunds if nobody backed one side at the first bell, if it ends level, if a pool read fails, or if a snapshot lands more than 15s late. A fight nobody finishes becomes refundable by itself, and the card moves on to its next window.
