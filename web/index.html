@@ -541,10 +541,14 @@ function tick(){
   if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
  if(ev){G.log.unshift({t:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
- a.hp=100*(1-Math.min(1,Math.max(0,-ng)/KO));b.hp=100*(1-Math.min(1,Math.max(0,ng)/KO));
+ /* a watched round's health is the contract's own KO measure: the tick lead so far (start-to-end averages on the
+    card's pools, 1 tick = 0.01%) against the card's KO, so a bar only empties on a lead the contract would call a KO.
+    Without tick data it falls back to the true return gap, never the punch-capped running total. */
+ const tq=S.watch&&G.src.ticks?G.src.ticks(S.watch.start):null,lead=S.watch?(tq?(tq.a-tq.b)*1e-4:raw):ng;
+ a.hp=100*(1-Math.min(1,Math.max(0,-lead)/KO));b.hp=100*(1-Math.min(1,Math.max(0,lead)/KO));
  for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp}
  if(Math.abs(ng)>=KO&&!S.watch)end(ng>0?'a':'b',true);
- else if(G.elapsed>=G.len)end(ng>0?'a':ng<0?'b':null,!!S.watch&&Math.abs(ng)>=KO);
+ else if(G.elapsed>=G.len)end(lead>0?'a':lead<0?'b':null,!!S.watch&&Math.abs(lead)>=KO);
 }
 function tickM(pa,pb){
  const {a,b}=G,KO=G.src.ko;
