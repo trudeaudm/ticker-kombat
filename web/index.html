@@ -1490,7 +1490,12 @@ function stakeLine(c,s){const m=MY[s.id.toString()];if(!m||m.aA+m.aB===0n)return
  const net=(Number(s.amtA)+Number(s.amtB))/1e6*.97,win=k=>{const tot=Number((k?s.shB:s.shA)||0n);return tot?net*Number(k?m.sB:m.sA)/tot:0};
  const parts=[[0,c.A,m.aA],[1,c.B,m.aB]].filter(x=>x[2]>0n).map(([k,t,a])=>`${esc(t)} ${usd(a)} → ${usd(BigInt(Math.floor(win(k)*1e6)))} if ${esc(t)} wins`);
  return `<p class="mono" style="color:var(--grn);margin:4px 0 0">YOUR STAKE · ${parts.join(' · ')}</p>`}
-const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${x.toFixed(2)}x`:''};
+/* Button text: what this stake returns if its side wins (same pari-mutuel math as the contract's claimable). */
+const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${usd(BigInt(Math.floor(x*v*1e6)))} (${x.toFixed(2)}x)`:''};
+/* In a best-of-3 break, late stakes buy shares at the odds of the moment (contract weights): say so, so the multiplier isn't a mystery. */
+function lateNote(c,s){if(c.bo!==3||!s.round||!s.wA||!s.wB||(s.wA===1&&s.wB===1))return '';
+ const f=(t,w)=>`${esc(t)} ${w.toFixed(2)}x`;
+ return `<p class="mono" style="color:var(--mute);margin:4px 0 0;font-size:11px">Late wagers buy shares at the current odds: ${f(c.A,s.wA)} · ${f(c.B,s.wB)} per dollar. Winners split the pot by shares.</p>`}
 const inFight=(c,s)=>{const k=phaseOf(c,s).k;return(k==='live'||k==='break')&&s.amtA>0n&&s.amtB>0n};
 function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
  if(P.k==='pre')return `wagers open until its bell`; /* each card shows its own countdown */
@@ -1523,8 +1528,8 @@ function renderRounds(){
  $('#ramt').value=RS.v;
  const P=phaseOf(c,s),closing=s.open&&(P.left||0)<=5,dis=!s.open||closing;
  $('#rwatch').textContent=inFight(c,s)?'● WATCH LIVE ▶':'WATCH ▶';
- const w=RS.side?s.wB:s.wA,mine=Number(RS.side?s.amtB:s.amtA)/1e6,other=Number(RS.side?s.amtA:s.amtB)/1e6;
- $('#rodds').textContent=dis?'':other>0?`PAYS ~${(((mine+other+RS.v)*.97*(RS.v*(w||1))/(mine+RS.v*(w||1)))/RS.v).toFixed(2)}x`:'PAYS ~1.94x IF MATCHED';
+ const w=RS.side?s.wB:s.wA,other=Number(RS.side?s.amtA:s.amtB)/1e6;
+ $('#rodds').textContent=dis?'':other>0?`PAYS ~${paysX(s,RS.side,RS.v).toFixed(2)}x`:'PAYS ~1.94x IF MATCHED';
  const g=$('#rgo');g.disabled=dis||!w;g.textContent=dis?(s.open?'CLOSING…':'WAGERS CLOSED'):`BACK ${c[RS.side?'B':'A']} · $${RS.v<1?RS.v.toFixed(2):RS.v}`;
 }
 $('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(!b)return;RS.card=Number(b.dataset.rb);play('select');renderRounds();lobbyArena();
@@ -1679,7 +1684,7 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
   const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>scored?oddsTxt(c,s,k,RS.v):'';myStake(s.id);
   const RL=P.k==='break'?roundsLine(c,s.id):'';
   const h=`<p class="mono">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>${RL?`<p class="mono" style="color:#fff">${RL}</p>`:''}
-   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>
+   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>${scored?lateNote(c,s):''}
    <div class="row" style="margin-top:6px">${[0.1,1,5,10].map(v=>`<button class="chip${v===RS.v?' on':''}" data-wv="${v}">${amt(v)}</button>`).join('')}</div>${stakeLine(c,s)}`;
   el.hidden=false;
   const key=h.replace(/<span id="wbt">[^<]*<\/span>/,'');if(el.__h!==key){el.__h=key;el.innerHTML=h}else{const t=$('#wbt');if(t)t.textContent=mmss(left)}};
@@ -1728,7 +1733,7 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
   const left=(s.fbell||s.bell)+120*s.round-nowS();
   if(left<=4&&S.watch&&S.watch.r<s.round&&!el.__adv){const ag=$('#again');if(ag&&/NEXT ROUND/.test(ag.textContent)){el.__adv=1;clearInterval(BRK);ag.click();return}}
   const h=`<p class="mono" style="color:var(--y);margin:8px 0">BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}</p>${RL}
-   <div class="row" style="gap:8px;justify-content:center"><button data-bk="0" ${!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,0,RS.v)}</button><button data-bk="1" ${!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,1,RS.v)}</button></div>${stakeLine(c,s)}
+   <div class="row" style="gap:8px;justify-content:center"><button data-bk="0" ${!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,0,RS.v)}</button><button data-bk="1" ${!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,1,RS.v)}</button></div>${lateNote(c,s)}${stakeLine(c,s)}
    <p class="note" id="hstat2"></p>`;
   if(el.__h!==h.replace(/\d+:\d\d/,'')){el.__h=h.replace(/\d+:\d\d/,'');el.innerHTML=h}else el.querySelector('.mono').textContent=`BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}`};
  el.onclick=e=>{const b=e.target.closest('[data-bk]');if(b){audioInit();backRound(ci,Number(b.dataset.bk))}};
