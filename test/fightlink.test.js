@@ -40,9 +40,13 @@ test('render: preview tags, Farcaster button and boot data', () => {
   const j = JSON.parse(fc[1]);
   assert.strictEqual(j.button.action.url, 'https://www.tkombat.com/fight/010dbe/2/17');
   assert.strictEqual(j.button.title, 'Watch the fight');
+  assert.match(out, /<meta property="og:image" content="https:\/\/www\.tkombat\.com\/og\/fight\/010dbe\/2\/17\.png\?v=[\w-]+">/);
+  assert.match(out, /<meta name="twitter:image" content="https:\/\/www\.tkombat\.com\/og\/fight\/010dbe\/2\/17\.png/);
+  assert.match(j.imageUrl, /^https:\/\/www\.tkombat\.com\/og\/fight\/010dbe\/2\/17\.gif\?v=/);
   assert.match(out, /window\.TKFIGHT=\{"c":"0x010dbe[0-9a-f]+","card":2,"idx":17\}/);
   // no chain answer: still a working page for the card's current fight
   const plain = render(html, { rounds: LIVE, card: 2, idx: null }, null);
   assert.match(plain, /og:url" content="https:\/\/www\.tkombat\.com\/fight\/2"/);
   assert.match(plain, /"idx":null/);
+  assert.match(plain, /og:image" content="https:\/\/www\.tkombat\.com\/icons\/og-image\.png"/);
 });
