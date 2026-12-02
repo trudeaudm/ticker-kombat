@@ -332,7 +332,8 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  for(const a of need){const p=j.pools[a]?.p;if(p>0)p0.set(a,p)}
  /* the contract's view: each pool's tick over time (up = the stock, or the bridge's token, rose). A round scores
     (average dollar tick over its last 5s) - (average over its first 5s); 1 tick is about 0.01% */
- const TL=new Map();for(const a of need){const t=j.pools[a]?.tk;TL.set(a,Number.isFinite(t)?[[Date.now()/1000,t]]:[])}
+ const t00=Number.isFinite(j.ts)?j.ts:Date.now()/1000; /* the block time the snapshot is from */
+ const TL=new Map();for(const a of need){const t=j.pools[a]?.tk;TL.set(a,Number.isFinite(t)?[[t00,t]]:[])}
  const tkAvg=(L,t0,t1)=>{if(!L.length||t1<=t0)return null;let s=0;for(let i=0;i<L.length;i++){const a=Math.max(t0,L[i][0]),b=Math.min(t1,i+1<L.length?L[i+1][0]:Infinity);if(b>a)s+=L[i][1]*(b-a)}
   const first=L[0][0];if(first>t0)s+=L[0][1]*(Math.min(t1,first)-t0);return s/(t1-t0)};
  const sideAvg=(k,t0,t1)=>{const a=tkAvg(TL.get(SP[k][0].id),t0,t1);if(a==null||!BR[k])return a;const b=tkAvg(TL.get(BR[k]),t0,t1);return b==null?null:a+b};
@@ -340,11 +341,18 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  (async()=>{while(on){await new Promise(r=>setTimeout(r,1000));try{const n=await sw(cursor);cursor=n.cursor||cursor;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
   next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift();if(!e||!(e.p>0))continue;
-   if(Number.isFinite(e.tk)&&TL.has(e.pool)){const L=TL.get(e.pool),n=Date.now()/1000;if(!L.length||L[L.length-1][1]!==e.tk)L.push([n,e.tk])}
+   /* stamp each tick change with its block's time (not when the feed got here), as the pool's oracle does */
+   if(Number.isFinite(e.tk)&&TL.has(e.pool)){const L=TL.get(e.pool),n=Math.max(Number.isFinite(e.ts)?e.ts:Date.now()/1000,L.length?L[L.length-1][0]:0);if(!L.length||L[L.length-1][1]!==e.tk)L.push([n,e.tk])}
    if(!p0.has(e.pool))p0.set(e.pool,e.p);
+   /* a trade from before the bell that reaches us after it belongs to the round's starting price, not to the round */
+   const pre=opt.bell&&Number.isFinite(e.ts)&&e.ts<opt.bell,old=[...cur];
    const bs=bside.get(e.pool);if(bs)bs.forEach(k=>{rB[k]=e.p/p0.get(e.pool);cur[k]=usd[k]*rS[k]*rB[k]});
-   const k=side.get(e.pool);if(k===undefined)continue; /* a bridge trade moves the price but throws no punch */
-   rS[k]=e.p/p0.get(e.pool);cur[k]=usd[k]*rS[k]*rB[k];src.ev={...e,side:k?'b':'a'}}return[...cur]},
+   const k=side.get(e.pool);if(k!==undefined){rS[k]=e.p/p0.get(e.pool);cur[k]=usd[k]*rS[k]*rB[k]}
+   if(pre){src.rb=src.rb||[1,1];for(const i of [0,1])src.rb[i]*=cur[i]/old[i];continue}
+   if(k===undefined)continue; /* a bridge trade moves the price but throws no punch */
+   src.ev={...e,side:k?'b':'a'}}return[...cur]},
+  /* at the bell: fold every trade from before it into the starting price, without punches */
+  catchUp(){if(!opt.bell)return[...cur];const i=Q.findIndex(e=>!(Number.isFinite(e.ts)&&e.ts<opt.bell)),rest=Q.splice(i<0?Q.length:i);while(Q.length)src.next();Q.push(...rest);src.rb=null;src.ev=null;return[...cur]},
   /* contract-style score so far for a round [S, S+60]: dollar ticks moved per side, or null without tick data */
   ticks(S){const n=Date.now()/1000,E=Math.min(n,S+60);if(E<=S)return null;
    const mv=k=>{const st=sideAvg(k,S,Math.min(S+5,E)),en=sideAvg(k,Math.max(S,E-5),E);return st==null||en==null?NaN:en-st};const a=mv(0),b=mv(1);return Number.isFinite(a)&&Number.isFinite(b)?{a,b}:null},
@@ -498,6 +506,7 @@ function tick(){
  const {a,b}=G,KO=G.src.ko;
  const pa=a.p,pb=b.p;
  const nx=G.src.next();if(nx&&nx[0]>0&&nx[1]>0){a.p=nx[0];b.p=nx[1]}
+ if(G.src.rb){a.p0*=G.src.rb[0];b.p0*=G.src.rb[1];G.src.rb=null} /* late pre-bell trades shift the start, not the score */
  if(G.mar)return tickM(pa,pb);
  const ra=a.p/a.p0-1,rb=b.p/b.p0-1,raw=ra-rb,d=Math.max(-KO*.35,Math.min(KO*.35,raw-(G.raw??0)));G.raw=raw;const ng=G.gap+d;G.gap=ng;G.ticks++;G.hist.push([ra,rb]);
  const ev=G.src.ev;G.src.ev=null;let mv=null; /* what this trade did, for the match stats log */
@@ -784,7 +793,7 @@ function launchRound(){
  const srcP=W_?cardSource(W_):prepFeed(A,B);
  [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
-  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
+  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
 $('#go').onclick=start;
 let HERO=store.hero||'pts';
@@ -1614,7 +1623,7 @@ function watchCard(i,minR=0,fid=null){const c=RC.cards.find(x=>x.i===i),s=RC.st[
  try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){window.scrollTo(0,0)}
  if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
- try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB,W.bridgeA,W.bridgeB)}catch(e){console.warn('[swaps]',e)}
+ try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000,bell:W.start},W.poolA,W.poolB,W.bridgeA,W.bridgeB)}catch(e){console.warn('[swaps]',e)}
  const pq=async a=>{const r=await fetchT('/api/pair?addr='+a,6000);if(!r.ok)throw 0;const j=await r.json();if(!(j.p>0))throw 0;return j.p};
  const cur=await Promise.all([pq(W.poolA),pq(W.poolB)]);let on=true;
  (async()=>{while(on){await new Promise(r=>setTimeout(r,2000));try{const q=await Promise.all([pq(W.poolA),pq(W.poolB)]);cur[0]=q[0];cur[1]=q[1]}catch(e){}}})();

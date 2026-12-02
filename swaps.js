@@ -63,6 +63,11 @@ const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, ev
 const LAG = 1, OVERLAP = 8;
 let seq = 0;
 let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0;
+// Block timestamps: every swap carries the time of its block (Base makes a block every 2 seconds), so the arena can
+// place each price change at the moment the pool's oracle saw it, the same clock the contract scores rounds on.
+let tsRef = null;
+const BLOCK_S = 2;
+const bts = (n) => (tsRef ? tsRef.ts + (n - tsRef.n) * BLOCK_S : Math.floor(Date.now() / 1000));
 const health = { rpc: '', okAt: 0, errs: 0, lastErr: '', head: 0, logs: 0 };
 
 const STABLES = [USDC, '0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca']; // USDC, USDbC
@@ -123,6 +128,9 @@ async function poll() {
         .finally(() => { P.setting = false; });
     }
     head = parseInt(await rpc('eth_blockNumber', []), 16);
+    if (!tsRef || Date.now() - tsRef.at > 60000) {
+      try { const b = await rpc('eth_getBlockByNumber', ['0x' + head.toString(16), false]); if (b && b.timestamp) tsRef = { n: head, ts: parseInt(b.timestamp, 16), at: Date.now() }; } catch (e) { /* keep the old reference */ }
+    }
     if (!from) from = head - 3;
     const to = Math.min(head - LAG, from + 200), lo = Math.max(1, Math.min(from, to + 1) - OVERLAP);
     if (lo > to) return;
@@ -138,7 +146,7 @@ async function poll() {
     for (const l of logs) {
       const a = l.topics[0] === T_SWAP4 ? l.topics[1].toLowerCase() : l.address.toLowerCase(), P = pools.get(a);
       if (!P) continue;
-      const k = parseInt(l.blockNumber, 16) + ':' + parseInt(l.logIndex, 16);
+      const k = parseInt(l.blockNumber, 16) + ':' + parseInt(l.logIndex, 16), ts = bts(parseInt(l.blockNumber, 16));
       if (l.topics[0] === T_SWAP3 || l.topics[0] === T_SWAP_PCS || l.topics[0] === T_SWAP4) {
         const a0 = sInt(word(l.data, 0)), a1 = sInt(word(l.data, 1));
         P.p = price3(BigInt('0x' + word(l.data, 2)), P);
@@ -146,10 +154,10 @@ async function poll() {
         // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
         const stockAmt = P.stock0 ? a0 : a1, quoteAmt = P.stock0 ? a1 : a0;
         const stockIn = P.kind === 'v4' ? stockAmt < 0n : stockAmt > 0n; // stock went into the pool = someone sold it
-        push(P, { pool: a, k, tx: l.transactionHash, p: P.p, tk: P.tk, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
+        push(P, { pool: a, k, ts, tx: l.transactionHash, p: P.p, tk: P.tk, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
       } else if (l.topics[0] === T_SYNC || l.topics[0] === T_SYNC_AERO) {
         P.p = price2(BigInt('0x' + word(l.data, 0)), BigInt('0x' + word(l.data, 1)), P);
-        pend.set(l.transactionHash + a, { pool: a, k, tx: l.transactionHash, p: P.p });
+        pend.set(l.transactionHash + a, { pool: a, k, ts, tx: l.transactionHash, p: P.p });
       } else {
         const e = pend.get(l.transactionHash + a);
         if (!e) continue;
@@ -191,7 +199,8 @@ function swaps(spec, after) {
   }
   if (!timer) { timer = setInterval(poll, 2000); poll(); }
   const aft = /^\d+$/.test(after || '') ? +after : null; // old block:log cursors restart from now
-  const out = { head, cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined };
+  // ts: the block time the pools' current prices are as of (the last block read)
+  const out = { head, ts: from ? bts(from - 1) : Math.floor(now / 1000), cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined };
   for (const a of list) {
     const P = pools.get(a);
     out.pools[a] = P.ready ? { p: P.p, tk: P.tk, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
