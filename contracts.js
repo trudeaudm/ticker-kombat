@@ -6,12 +6,13 @@
 //
 // After a redeploy: set the new address in Render (ROUNDS or MARATHON), update the default here, and
 // move the old address into `retired`. The pages read this list from GET /api/contracts.
-const ROUNDS_DEFAULT = '0x90e3f99a9151aee3f72a23651890991b74dbc8b2';
+const ROUNDS_DEFAULT = '0x010dbe357455a08693b4d13ed6784e7a934b8910'; // equal shares, 5% fee (owner can set 0-15%), deployed Dec 2 2026
 const MARATHON_DEFAULT = '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7';
 const ARENA_DEFAULT = '0x938bc45ef6c0ad5b50a72b6c8528da0b6bcfcb3e';
 
 const RETIRED = {
   rounds: [
+    '0x90e3f99a9151aee3f72a23651890991b74dbc8b2', // rotating cards + WETH bridges, 2x/0.67x late-bet weights, 3% fee (replaced by equal shares; drained via ROUNDS_DRAIN)
     '0xc2e3f3a25e89b09bed63c0c06f8342c9b2868298', // single-pool start-to-end scoring, owner-only cards (replaced by curator card rotation + WETH bridge pools)
     '0x02898c270050efadf610ac041fa01fa87ea87576', // fixed windows, TWAP-halves scoring (replaced by single-pool start-to-end + margin tie-break)
     '0x4a19b861cd2f99fc9662d8154340bb337ef588ed', // auto-payouts, 3-min keeper grace; scored on keeper time (replaced by fixed windows)
