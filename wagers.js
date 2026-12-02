@@ -59,7 +59,7 @@ async function cached(key, ms, fn) {
   cache.set(key, entry);
   try {
     const v = await p;
-    if (v && v.final) entry.forever = true;
+    if (v && v.final && !v.partial) entry.forever = true; // a settled fight never changes, unless a detail is still missing
     return v;
   } catch (e) {
     cache.delete(key);
@@ -83,12 +83,15 @@ async function roundsFight(c, id, fromBlock) {
     let rounds = [];
     if (Number(f.round) > 0 || result) {
       try {
-        const logs = await prov().getLogs({ address: c, topics: [C.interface.getEvent('RoundDone').topicHash, ethers.toBeHex(id, 32)], fromBlock: Math.max(0, fromBlock - 200), toBlock: fromBlock + 3000 });
+        // never ask past the chain head: RPCs reject (or return nothing for) a range that ends in the future, which
+        // hid the round boxes on every fight settled in the last ~100 minutes
+        const head = await cached('head', 2000, () => prov().getBlockNumber());
+        const logs = await prov().getLogs({ address: c, topics: [C.interface.getEvent('RoundDone').topicHash, ethers.toBeHex(id, 32)], fromBlock: Math.max(0, fromBlock - 200), toBlock: Math.min(head, fromBlock + 3000) });
         rounds = logs.map((l) => C.interface.parseLog(l)).filter(Boolean).map((p) => ({
           round: Number(p.args.round), scoreA: Number(p.args.scoreA) / ONE, scoreB: Number(p.args.scoreB) / ONE,
           winsA: Number(p.args.winsA), winsB: Number(p.args.winsB),
         }));
-      } catch (e) { /* round detail is optional */ }
+      } catch (e) { /* round detail is optional; read it again next time */ }
     }
     let settledAt = 0;
     if (result === 1 || result === 2) { try { settledAt = Number(await C.settledAt(id)); } catch (e) { /* old contract */ } }
@@ -97,6 +100,7 @@ async function roundsFight(c, id, fromBlock) {
       ...meta, card: Number(card), index: Number(id & MASK), result: RESULT[result], ko: f.ko,
       winsA: Number(f.winsA), winsB: Number(f.winsB), roundsDone: Number(f.round), bell: Number(f.bell),
       potA: usd(f.amtA), potB: usd(f.amtB), rounds, settledAt,
+      partial: rounds.length < Number(f.round), // round boxes not all read yet: don't cache this for good
     };
   });
 }
@@ -191,7 +195,7 @@ async function wagersOf(addr, { betsOf, claimsOf, records } = {}) {
       }
       const rec = e.kind === 'rounds' && recs.find((r) => r.id === e.id && (!r.contract || r.contract.toLowerCase() === e.c));
       return {
-        ...base, outcome, ...f, final: undefined, staked: +staked.toFixed(6),
+        ...base, outcome, ...f, final: undefined, partial: undefined, staked: +staked.toFixed(6),
         returned: +back.toFixed(6), net: outcome === 'lost' ? -staked : outcome === 'won' || outcome === 'refund' ? +(back - staked).toFixed(6) : 0,
         claimable: o.claimable, claimed: o.claimed,
         autoSendAt: base.autoPay && outcome === 'won' && o.claimable > 0 && f.settledAt ? f.settledAt + SWEEP : 0,
