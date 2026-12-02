@@ -336,6 +336,20 @@ async function api(url, res) {
       return json(res, 200, await require('./wagers').wagers(a, { fresh: url.searchParams.has('fresh') }));
     }
     if (url.pathname === '/api/contracts') return json(res, 200, require('./contracts').contracts());
+    if (url.pathname === '/api/cards') {
+      // The live USDC cards, from the card book the keepers already keep (keeper/cards.js): one cached read for every
+      // visitor instead of each browser reading every card ever created from a public RPC before it shows anything.
+      if (!process.env.ROUNDS) return json(res, 200, { rounds: null, cards: [] });
+      return json(res, 200, await cached('liveCards', 5000, async () => {
+        const book = require('./keeper/cards').cardBook(process.env.ROUNDS, baseProvider());
+        const cards = [];
+        for (const k of await book.live()) {
+          const [bridgeA, bridgeB] = await book.bridges(k.i);
+          cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: Number(k.ko) / 1e12, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB });
+        }
+        return { rounds: process.env.ROUNDS.toLowerCase(), cards };
+      }));
+    }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
     if (url.pathname === '/api/fights') return json(res, 200, { fights: require('./keeper/records').list() });
