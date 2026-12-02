@@ -428,7 +428,8 @@ if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
 if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !== 'off') {
   try {
     require('./keeper/rotate').startRotation({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, roster, rpc: process.env.BASE_RPC || undefined, pairs: PAIRS,
-      idleWindows: +process.env.ROTATE_IDLE_WINDOWS || 1 });
+      idleWindows: +process.env.ROTATE_IDLE_WINDOWS || 1,
+      afterFights: process.env.ROTATE_AFTER_FIGHTS !== undefined && process.env.ROTATE_AFTER_FIGHTS !== '' ? Math.max(0, +process.env.ROTATE_AFTER_FIGHTS || 0) : 3 });
   } catch (e) {
     console.log('[rotate] not started:', e.message);
   }

@@ -10,8 +10,15 @@
 // KO_BPS, default 0.10%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
 // rotated out can't come back for COOLDOWN_MIN minutes.
 //
+// A card also rotates out once it has run ROTATE_AFTER_FIGHTS fights (default 3), as soon as its next fight has no
+// stakes yet, so the matchups keep changing even when every card gets bets. With few fighters (every stock already on
+// a card) one retired card could only be replaced by the same pair, so two due cards swap partners instead
+// (A/B + C/D -> A/C + B/D). The next pair is the one used least recently (never-seen pairs first), then the busiest.
+//
 // Only stocks in FIGHTERS (when set) are in the roster, and when PAIRS is set only those pairs rotate in.
-// Env: KO_BPS (default 10) sets the KO lead on new main cards. ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1) empty 5-minute windows before a card rotates out.
+// Env: KO_BPS (default 10) sets the KO lead on new main cards. ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1)
+// empty 5-minute windows before a card rotates out. ROTATE_AFTER_FIGHTS (default 3, 0 = never) fights before a card
+// rotates out anyway.
 const { ethers } = require('ethers');
 
 const ABI = [
@@ -41,19 +48,23 @@ const b8 = (s) => ethers.zeroPadBytes(ethers.toUtf8Bytes(String(s).slice(0, 8)),
 const s8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
 
 // Pick the next pair from the roster: two stocks not on a live card and not cooling down.
-// Wildcard when no wildcard is live (and there are thin stocks to use), else the best main pair.
-function pickPair(roster, live, cooling, pairs = null) {
+// Wildcard when no wildcard is live (and there are thin stocks to use), else a main pair. Among allowed pairs the
+// least recently used one wins (recent: "A/B" -> last time it was live; never used = first), then the busiest.
+function pickPair(roster, live, cooling, pairs = null, recent = null) {
   const busy = new Set(live.flatMap((c) => [c.A, c.B]));
   const ok = (x) => x.pair && x.addr && x.tier !== 'none' && !busy.has(x.t);
   const main = roster.filter((x) => ok(x) && x.tier === 'main').sort((a, b) => (b.tx1h || 0) - (a.tx1h || 0) || b.liq - a.liq);
   const wild = roster.filter((x) => ok(x) && x.tier === 'wild').sort((a, b) => (b.tx1h || 0) - (a.tx1h || 0) || b.liq - a.liq);
   const key = (a, b) => [a.t, b.t].sort().join('/');
   const first = (list, bo) => {
+    let best = null;
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const k = key(list[i], list[j]);
-      if (!cooling.has(k) && (!pairs || pairs.has(k))) return { A: list[i], B: list[j], bo };
+      if (cooling.has(k) || (pairs && !pairs.has(k))) continue;
+      const age = recent && recent.has(k) ? recent.get(k) : -1, act = (list[i].tx1h || 0) + (list[j].tx1h || 0);
+      if (!best || age < best.age || (age === best.age && act > best.act)) best = { A: list[i], B: list[j], bo, age, act };
     }
-    return null;
+    return best && { A: best.A, B: best.B, bo: best.bo };
   };
   const wildLive = live.some((c) => c.bo === 1);
   if (!wildLive && wild.length) {
@@ -63,11 +74,12 @@ function pickPair(roster, live, cooling, pairs = null) {
   return first(main, 3) || first([...main, ...wild], 1);
 }
 
-function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, cooldownMin = 30, log = console.log }) {
+function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = new ethers.Contract(rounds, ABI, wallet);
-  const idle = new Map(); // card -> { bell, empty }  (consecutive empty windows seen)
+  const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)
+  const recent = new Map(); // "A/B" -> when it was last live (card index for ones retired before this run)
   const cooling = new Map(); // "A/B" -> until (ms)
   let busy = false, warned = false;
 
@@ -113,55 +125,85 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         cards.push({ i, poolA: g[0].toLowerCase(), poolB: g[1].toLowerCase(), A: s8(g[2]), B: s8(g[3]), live: g[4], bo: Number(g[5]) });
       }
       const live = cards.filter((k) => k.live);
-      // count consecutive empty wager windows per live card
-      let out = null;
+      const pk = (A, B) => [A, B].sort().join('/');
+      for (const k of cards) { const q = pk(k.A, k.B); if (k.live) recent.set(q, now); else if (!recent.has(q)) recent.set(q, k.i); }
+      // which live cards are due to rotate: idle for idleWindows empty windows, or run afterFights fights
+      const due = [];
       for (const k of live) {
         const [fi, bell] = await c.current(k.i);
         const f = await c.getFight((BigInt(k.i) << 64n) | fi);
         const staked = f.amtA + f.amtB > 0n;
-        const s = idle.get(k.i) || { fi, bell: Number(bell), empty: 0 };
+        const s = idle.get(k.i) || { fi, bell: Number(bell), empty: 0, fi0: fi };
         if (staked || s.fi !== fi) s.empty = 0; // a staked fight, or a new fight after one finished: start counting again
         else if (Number(bell) !== s.bell) s.empty += 1; // the same empty fight's window rolled over: a cycle with no wagers
         s.fi = fi;
         s.bell = Number(bell);
         idle.set(k.i, s);
-        if (!staked && s.empty >= idleWindows && (!out || s.empty > idle.get(out.i).empty)) out = k;
+        const ran = Number(fi - s.fi0); // fights finished on this card since we started watching it
+        if (staked) continue; // the contract won't retire a card whose fight has stakes; try again next window
+        const why = s.empty >= idleWindows ? `no wagers for ${s.empty} window${s.empty === 1 ? '' : 's'}` : afterFights > 0 && ran >= afterFights ? `ran ${ran} fights` : null;
+        if (why) due.push({ k, why, score: s.empty * 100 + ran });
       }
+      due.sort((x, y) => y.score - x.score);
       const max = Number(await c.maxLive());
       const room = live.length < max;
-      if (!out && !room) return;
+      if (!due.length && !room) return;
       const list = await roster();
-      const keep = out ? live.filter((k) => k.i !== out.i) : live;
-      const next = pickPair(list, keep, cooling, pairs);
-      if (!next) return; // nothing better to bring in: leave the card up
-      if (out && [next.A.t, next.B.t].sort().join('/') === [out.A, out.B].sort().join('/')) return;
-      if (out) {
-        await send('setCardLive', [out.i, false], `retire card ${out.i} ${out.A} vs ${out.B} (no wagers for ${idle.get(out.i).empty} window${idle.get(out.i).empty === 1 ? '' : 's'})`);
-        cooling.set([out.A, out.B].sort().join('/'), now + cooldownMin * 60000);
-        idle.delete(out.i);
+      // plan: retire one due card and bring in a different pair; if the only pair left is the same one (every
+      // fighter is already on a card), retire two due cards and re-pair their four fighters
+      const plan = (outs) => {
+        const keep = live.filter((k) => !outs.some((o) => o.k.i === k.i));
+        const cool = new Map(cooling);
+        for (const o of outs) cool.set(pk(o.k.A, o.k.B), Infinity);
+        const adds = [];
+        const want = outs.length + (room && !outs.length ? 1 : 0);
+        for (let n = 0; n < want; n++) {
+          const nx = pickPair(list, [...keep, ...adds.map((x) => ({ A: x.A.t, B: x.B.t, bo: x.bo }))], cool, pairs, recent);
+          if (!nx) break;
+          adds.push(nx);
+          cool.set(pk(nx.A.t, nx.B.t), Infinity);
+        }
+        return adds.length ? { outs, adds } : null;
+      };
+      let P = null;
+      if (!due.length) P = plan([]);
+      else {
+        P = plan([due[0]]);
+        if (!P && due.length > 1) P = plan([due[0], due[1]]);
+        if (P && P.outs.length === 2 && P.adds.length < 2) P = null; // never leave a slot empty for a swap that half-worked
       }
-      // reuse a retired card with the same two pools, else add a new one
-      const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
-      const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
-      const bridgesOf = async (i) => { try { return (await c.getBridges(i)).map((x) => x.toLowerCase()); } catch (e) { return [ethers.ZeroAddress, ethers.ZeroAddress]; } };
-      let old = null;
-      for (const k of cards) {
-        if (k.live || k.bo !== next.bo) continue;
-        const [xa, xb] = await bridgesOf(k.i);
-        if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
+      if (!P) return; // nothing new to bring in: leave the cards up
+      for (const o of P.outs) {
+        await send('setCardLive', [o.k.i, false], `retire card ${o.k.i} ${o.k.A} vs ${o.k.B} (${o.why})`);
+        cooling.set(pk(o.k.A, o.k.B), now + cooldownMin * 60000);
+        recent.set(pk(o.k.A, o.k.B), now);
+        idle.delete(o.k.i);
       }
-      const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'})`;
-      if (old) {
-        await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
-      } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
-        await prepPool(pa);
-        await prepPool(pb);
-        await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, next.bo === 3 ? KO_MAIN : 0n], `add card ${what}`);
-      } else {
-        // a side quoted in WETH / cbBTC is scored in dollars through its bridge pool, which needs price history too
-        for (const x of new Set([pa, pb, ba, bb])) if (x !== ethers.ZeroAddress) await prepPool(x);
-        await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, next.bo === 3 ? KO_MAIN : 0n],
-          `add card ${what}, priced in dollars via ${[ba, bb].filter((x) => x !== ethers.ZeroAddress).join(' and ')}`);
+      for (const next of P.adds) {
+        // reuse a retired card with the same two pools, else add a new one
+        const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
+        const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
+        const bridgesOf = async (i) => { try { return (await c.getBridges(i)).map((x) => x.toLowerCase()); } catch (e) { return [ethers.ZeroAddress, ethers.ZeroAddress]; } };
+        let old = null;
+        for (const k of cards) {
+          if (k.live || k.bo !== next.bo || P.outs.some((o) => o.k.i === k.i)) continue;
+          const [xa, xb] = await bridgesOf(k.i);
+          if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
+        }
+        const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'})`;
+        if (old) {
+          await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
+        } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
+          await prepPool(pa);
+          await prepPool(pb);
+          await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, next.bo === 3 ? KO_MAIN : 0n], `add card ${what}`);
+        } else {
+          // a side quoted in WETH / cbBTC is scored in dollars through its bridge pool, which needs price history too
+          for (const x of new Set([pa, pb, ba, bb])) if (x !== ethers.ZeroAddress) await prepPool(x);
+          await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, next.bo === 3 ? KO_MAIN : 0n],
+            `add card ${what}, priced in dollars via ${[ba, bb].filter((x) => x !== ethers.ZeroAddress).join(' and ')}`);
+        }
+        recent.set(pk(next.A.t, next.B.t), now);
       }
     } catch (e) {
       log('[rotate] error:', (e && (e.shortMessage || e.message)) || e);
@@ -169,7 +211,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       busy = false;
     }
   };
-  log(`[rotate] ${wallet.address} rotating cards on ${rounds} (idle after ${idleWindows} empty window${idleWindows === 1 ? '' : 's'})`);
+  log(`[rotate] ${wallet.address} rotating cards on ${rounds} (out after ${idleWindows} empty window${idleWindows === 1 ? '' : 's'}${afterFights > 0 ? ` or ${afterFights} fights` : ''})`);
   setTimeout(tick, 15000);
   return setInterval(tick, everyMs);
 }

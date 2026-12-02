@@ -1465,6 +1465,8 @@ function roundsLine(c,id,upto){const h=RH[id.toString()]||[];if(c.bo!==3&&!h.len
    before the bell and in the one-minute breaks): pre | live (round r scoring now) | break (before round r) | end */
 function phaseOf(c,s){const t=nowS(),bell=s.fbell||s.bell;
  if(t<bell)return{k:'pre',left:bell-t};
+ /* nobody (or only one side) backed it by the bell: no fight starts, the contract just opens a fresh window */
+ if(!s.round&&(!s.amtA||!s.amtB)&&t<bell+60)return{k:'roll'};
  const dt=t-bell,r=Math.floor(dt/120),x=dt%120;
  if(r>=c.bo||s.winsA*2>c.bo||s.winsB*2>c.bo)return{k:'end'};
  if(x<60)return{k:'live',r,left:60-x};
@@ -1488,6 +1490,7 @@ const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${x.toFixed
 const inFight=(c,s)=>{const k=phaseOf(c,s).k;return(k==='live'||k==='break')&&s.amtA>0n&&s.amtB>0n};
 function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
  if(P.k==='pre')return `wagers open until its bell`; /* each card shows its own countdown */
+ if(P.k==='roll')return `No fight this time: not both sides were backed at the bell · new wager window opening…`;
  const RL=c.bo===3&&s.round?'<br><span style="color:var(--mute)">'+roundsLine(c,s.id)+'</span>':'';
  if(P.k==='live')return `<span style="color:#ff3b5c">● ROUND ${P.r+1} LIVE</span>${lead} · break in ${mmss(P.left)} · tap WATCH${RL}`;
  if(P.k==='break')return `<span style="color:var(--y)">BREAK</span>${s.round<P.r?` · scoring round ${P.r}…`:lead} · round ${P.r+1} in ${mmss(P.left)} · wagers open${RL}`;
@@ -1497,6 +1500,7 @@ const RS={card:null,side:0,v:1};
 const setHTML=(el,h)=>{if(el.__h!==h){el.__h=h;el.innerHTML=h}};
 function chipState(c,s){const P=phaseOf(c,s),sc=c.bo===3&&P.k!=='pre'?` ${s.winsA}-${s.winsB}`:'';
  if(P.k==='pre')return `<i>BELL ${mmss(P.left)}</i>`;
+ if(P.k==='roll')return `<i>NEW WINDOW…</i>`;
  if(P.k==='break')return `<i style="color:var(--y)">BREAK${sc} · ${mmss(P.left)}</i>`;
  if(P.k==='live')return `<i style="color:#ff3b5c">● R${P.r+1} LIVE${sc} · ${mmss(P.left)}</i>`;
  return '<i style="color:#ff3b5c">● SCORING</i>'}
