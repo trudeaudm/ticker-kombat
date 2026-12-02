@@ -33,12 +33,18 @@ const lc = (a) => String(a || '').trim().toLowerCase();
 const ok = (a) => /^0x[0-9a-f]{40}$/.test(lc(a));
 const uniq = (xs) => [...new Set(xs.filter(ok).map(lc))];
 
+/** Earlier Rounds contracts still being drained after a redeploy (Render env ROUNDS_DRAIN, comma-separated). */
+function drainRounds() {
+  const live = ok(process.env.ROUNDS) ? lc(process.env.ROUNDS) : ROUNDS_DEFAULT;
+  return uniq(String(process.env.ROUNDS_DRAIN || '').split(',')).filter((a) => a !== live);
+}
+
 function contracts() {
   const rounds = ok(process.env.ROUNDS) ? lc(process.env.ROUNDS) : ROUNDS_DEFAULT;
   const marathon = ok(process.env.MARATHON) ? lc(process.env.MARATHON) : MARATHON_DEFAULT;
   const arena = ok(process.env.ARENA) ? lc(process.env.ARENA) : ARENA_DEFAULT;
   return {
-    rounds: { live: rounds, all: uniq([rounds, ROUNDS_DEFAULT, ...RETIRED.rounds]) },
+    rounds: { live: rounds, all: uniq([rounds, ROUNDS_DEFAULT, ...drainRounds(), ...RETIRED.rounds]) },
     marathon: { live: marathon, all: uniq([marathon, MARATHON_DEFAULT, ...RETIRED.marathon]) },
     arena: { live: arena, all: uniq([arena, ARENA_DEFAULT]) },
     manualOnly: uniq(MANUAL_ONLY),
@@ -59,4 +65,4 @@ function allContracts() {
   return uniq([...c.rounds.all, ...c.marathon.all, ...c.arena.all]);
 }
 
-module.exports = { contracts, kindOf, allContracts };
+module.exports = { contracts, kindOf, allContracts, drainRounds };

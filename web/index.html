@@ -1428,7 +1428,8 @@ async function readStocks(){
 }
 /* ---------- live USDC fights (KombatRounds): 5-min wager window, then 1 or 3 one-minute rounds ---------- */
 const ROUNDS_ADDR='0x90e3f99a9151aee3f72a23651890991b74dbc8b2';/* set after deploying KombatRounds (or ?rounds=0x… for testing) */
-const RADDR=(new URLSearchParams(location.search).get('rounds')||ROUNDS_ADDR).trim();
+const RQ=new URLSearchParams(location.search).get('rounds');
+let RADDR=(RQ||ROUNDS_ADDR).trim();/* replaced on load by the live contract from /api/contracts (Render env ROUNDS), so a redeploy needs no page change */
 /* Fights saved before auto-payouts carry no contract address; they live on the first KombatRounds. */
 const ROUNDS_V1='0x06ffab216e0245d12665a8b7a32c706057c92a41';
 const raddrOf=r=>(r.c||ROUNDS_V1).toLowerCase();
@@ -1492,14 +1493,12 @@ async function myStake(id){if(!acct||!RADDR)return null;const k=id.toString(),m=
 function paysX(s,k,v){const w=(k?s.wB:s.wA)||1,pot=(Number(s.amtA)+Number(s.amtB))/1e6+v,sh=Number((k?s.shB:s.shA)||0n)/1e6+v*w;return sh>0?pot*.97*(v*w)/sh/v:0}
 function stakeLine(c,s){const m=MY[s.id.toString()];if(!m||m.aA+m.aB===0n)return '';
  const net=(Number(s.amtA)+Number(s.amtB))/1e6*.97,win=k=>{const tot=Number((k?s.shB:s.shA)||0n);return tot?net*Number(k?m.sB:m.sA)/tot:0};
- const parts=[[0,c.A,m.aA],[1,c.B,m.aB]].filter(x=>x[2]>0n).map(([k,t,a])=>`${esc(t)} ${usd(a)} → ${usd(BigInt(Math.floor(win(k)*1e6)))} if ${esc(t)} wins`);
+ const parts=[[0,c.A,m.aA],[1,c.B,m.aB]].filter(x=>x[2]>0n).map(([k,t,a])=>`${esc(t)} ${usd(a)} → ${usd(BigInt(Math.floor(win(k)*1e6)))} if ${esc(t)} wins (right now)`);
  return `<p class="mono" style="color:var(--grn);margin:4px 0 0">YOUR STAKE · ${parts.join(' · ')}</p>`}
-/* Button text: what this stake returns if its side wins (same pari-mutuel math as the contract's claimable). */
-const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${usd(BigInt(Math.floor(x*v*1e6)))} (${x.toFixed(2)}x)`:''};
-/* In a best-of-3 break, late stakes buy shares at the odds of the moment (contract weights): say so, so the multiplier isn't a mystery. */
-function lateNote(c,s){if(c.bo!==3||!s.round||!s.wA||!s.wB||(s.wA===1&&s.wB===1))return '';
- const f=(t,w)=>`${esc(t)} ${w.toFixed(2)}x`;
- return `<p class="mono" style="color:var(--mute);margin:4px 0 0;font-size:11px">Late wagers buy shares at the current odds: ${f(c.A,s.wA)} · ${f(c.B,s.wB)} per dollar. Winners split the pot by shares.</p>`}
+/* Button text: what this stake returns if its side wins, right now (same shared-pool math as the contract's claimable). */
+const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${usd(BigInt(Math.floor(x*v*1e6)))} (${x.toFixed(2)}x) now`:''};
+/* Shared pool: say plainly that the multiplier is a snapshot. */
+const poolNote=()=>`<p class="mono" style="color:var(--mute);margin:4px 0 0;font-size:11px">Shared pool: winners split the pot by stake. Payouts shown are right now and change as bets come in.</p>`;
 const inFight=(c,s)=>{const k=phaseOf(c,s).k;return(k==='live'||k==='break')&&s.amtA>0n&&s.amtB>0n};
 function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
  if(P.k==='pre')return `wagers open until its bell`; /* each card shows its own countdown */
@@ -1525,15 +1524,14 @@ function renderRounds(){
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
  $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- const late=c.bo===3&&s.round>0&&!(phaseOf(c,s).k==='break'&&s.round<phaseOf(c,s).r);
- setHTML($('#rsides'),[[0,c.A,s.amtA,s.wA],[1,c.B,s.amtB,s.wB]].map(([k,t,amt,w])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}${late?` · ${w.toFixed(2)}x`:''}</em></button>`).join(''));
+ setHTML($('#rsides'),[[0,c.A,s.amtA],[1,c.B,s.amtB]].map(([k,t,amt])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}</em></button>`).join(''));
  const opts=[0.1,1,5,10];
  setHTML($('#rstakes'),'<span class="mono" style="color:var(--mute)">USDC</span>'+opts.map(v=>`<button class="chip${v===RS.v?' on':''}" data-rv="${v}">${v<1?Math.round(v*100)+'¢':'$'+v}</button>`).join(''));
  $('#ramt').value=RS.v;
  const P=phaseOf(c,s),closing=s.open&&(P.left||0)<=5,dis=!s.open||closing;
  $('#rwatch').textContent=inFight(c,s)?'● WATCH LIVE ▶':'WATCH ▶';
  const w=RS.side?s.wB:s.wA,other=Number(RS.side?s.amtA:s.amtB)/1e6;
- $('#rodds').textContent=dis?'':other>0?`PAYS ~${paysX(s,RS.side,RS.v).toFixed(2)}x`:'PAYS ~1.94x IF MATCHED';
+ $('#rodds').textContent=dis?'':other>0?`PAYS ~${paysX(s,RS.side,RS.v).toFixed(2)}x RIGHT NOW · CHANGES AS BETS COME IN`:'SHARED POOL · PAYOUT SET BY BETS ON BOTH SIDES';
  const g=$('#rgo');g.disabled=dis||!w;g.textContent=dis?(s.open?'CLOSING…':'WAGERS CLOSED'):`BACK ${c[RS.side?'B':'A']} · $${RS.v<1?RS.v.toFixed(2):RS.v}`;
 }
 $('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(!b)return;RS.card=Number(b.dataset.rb);play('select');renderRounds();lobbyArena();
@@ -1566,7 +1564,9 @@ async function renderMine(){
    const res=Number(u(words(await call(ca,'0x71bfabca'+pad(hx(r.id))))[0]));
    const cl=acct?u(words(await call(ca,'0xa0c7f71c'+pad(hx(r.id))+pad(acct)))[0]):0n;
    if(res===3)back+=cl;else if(res)won+=cl;
-   st=res===0?'<span style="color:var(--y)">in progress…</span>'
+   let now='';if(res===0){try{const f=words(await call(ca,'0x46d8090e'+pad(hx(r.id)))),tot=Number(u(f[0])+u(f[1]))*.97,sh=Number(u(f[r.side?3:2]));
+    if(sh>0&&u(f[r.side?0:1])>0n)now=` · pays ~${usd(BigInt(Math.floor(tot*r.amt*(r.w||1)*1e6/sh)))} if ${esc(r.side?r.B:r.A)} wins (right now)`}catch(e){}}
+   st=res===0?`<span style="color:var(--y)">in progress…${now}</span>`
     :res===3?(cl>0n?`<span style="color:#00e58f">REFUND ${usd(cl)}${autoPays(ca)?' · on its way to your wallet':' · claim it below'}</span>`:'<span style="color:#00e58f">refunded</span>')
     :(res-1===r.side?(cl>0n?`<span style="color:#00e58f">WON ${usd(cl)} · collect it!</span>`:'<span style="color:#00e58f">won · paid</span>'):'<span style="color:#ff3b5c">lost</span>');
   }catch(e){}
@@ -1688,7 +1688,7 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
   const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>scored?oddsTxt(c,s,k,RS.v):'';myStake(s.id);
   const RL=P.k==='break'?roundsLine(c,s.id):'';
   const h=`<p class="mono">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>${RL?`<p class="mono" style="color:#fff">${RL}</p>`:''}
-   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>${scored?lateNote(c,s):''}
+   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>${poolNote()}
    <div class="row" style="margin-top:6px">${[0.1,1,5,10].map(v=>`<button class="chip${v===RS.v?' on':''}" data-wv="${v}">${amt(v)}</button>`).join('')}</div>${stakeLine(c,s)}`;
   el.hidden=false;
   const key=h.replace(/<span id="wbt">[^<]*<\/span>/,'');if(el.__h!==key){el.__h=key;el.innerHTML=h}else{const t=$('#wbt');if(t)t.textContent=mmss(left)}};
@@ -1737,7 +1737,7 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
   const left=(s.fbell||s.bell)+120*s.round-nowS();
   if(left<=4&&S.watch&&S.watch.r<s.round&&!el.__adv){const ag=$('#again');if(ag&&/NEXT ROUND/.test(ag.textContent)){el.__adv=1;clearInterval(BRK);ag.click();return}}
   const h=`<p class="mono" style="color:var(--y);margin:8px 0">BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}</p>${RL}
-   <div class="row" style="gap:8px;justify-content:center"><button data-bk="0" ${!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,0,RS.v)}</button><button data-bk="1" ${!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,1,RS.v)}</button></div>${lateNote(c,s)}${stakeLine(c,s)}
+   <div class="row" style="gap:8px;justify-content:center"><button data-bk="0" ${!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,0,RS.v)}</button><button data-bk="1" ${!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} $${RS.v<1?RS.v.toFixed(2):RS.v}${oddsTxt(c,s,1,RS.v)}</button></div>${poolNote()}${stakeLine(c,s)}
    <p class="note" id="hstat2"></p>`;
   if(el.__h!==h.replace(/\d+:\d\d/,'')){el.__h=h.replace(/\d+:\d\d/,'');el.innerHTML=h}else el.querySelector('.mono').textContent=`BREAK · ${lead} · WAGERS CLOSE IN ${mmss(left)}`};
  el.onclick=e=>{const b=e.target.closest('[data-bk]');if(b){audioInit();backRound(ci,Number(b.dataset.bk))}};
@@ -1763,6 +1763,7 @@ setInterval(renderStats,700);
 function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
 $('#rclaim').onclick=claimRounds;
 (async()=>{
+ if(!RQ)try{const k=await(await fetch('/api/contracts')).json();if(/^0x[0-9a-fA-F]{40}$/.test(k?.rounds?.live||''))RADDR=k.rounds.live}catch(e){}
  if(!/^0x[0-9a-fA-F]{40}$/.test(RADDR)){$('#rclock').textContent='Live fights open as soon as the fights contract is deployed.';return}
  try{await loadCards()}catch(e){$('#rclock').textContent='Could not read fights on Base right now.';console.warn('[rounds]',e);return}
  if(!RC.cards.length){$('#rclock').textContent='No live cards yet.';return}

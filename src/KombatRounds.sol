@@ -36,10 +36,9 @@ interface IV3Pool {
 ///   A fight that ends level on rounds (e.g. 1-1 and a drawn round) goes to the side with the larger
 ///   total margin across all its rounds; only an exact tie is refunded.
 ///
-///   Fair late bets: a stake buys shares at the odds of the moment. weight = 0.5 / P(side wins),
-///   with P from the current round score assuming each remaining round is a coin flip.
-///   Before the fight (and at 1-1) both sides are 1.0x. Backing a 1-0 leader is 0.67x, the
-///   trailer 2.0x. Winners split the pot pro rata to shares, minus the fee.
+///   Equal shares: every dollar staked is one share, before the fight and in the breaks alike.
+///   Winners split the pot pro rata to their stakes, minus the fee, so a later bet on the same
+///   side shares the pot with the earlier ones and the payout multiplier moves as bets come in.
 ///
 ///   Refunds: nobody on one side at the first bell, a fight level on rounds and on margin, or a round whose minute
 ///   can't be read back (the pool's oracle history no longer reaches it, or the keeper is more than
@@ -213,28 +212,16 @@ contract KombatRounds {
         return dt % (LEG * 2 + BREAK) >= LEG * 2 ? r : 0;
     }
 
-    /// @notice Current share weights (bps, 10000 = 1.0x) for backing A and B. 0 = that side can no longer win.
+    /// @notice Share weights (bps, 10000 = 1.0x) for backing A and B: every dollar is one share.
+    ///         0 = that side can no longer win the fight, so it takes no more wagers.
     function weights(uint256 id) public view returns (uint256 wA, uint256 wB) {
         Fight storage f = fights[id];
         uint256 bo = cards[id >> 64].bo;
         if (bo != 3) return (W1, W1);
         uint256 n = bo - f.round; // rounds left
-        uint256 total = 2 << n; // 2 * 2^n
-        uint256 pA;
-        uint256 pB;
-        for (uint256 x; x <= n; x++) {
-            uint256 ways = _choose(n, x);
-            uint256 a = f.winsA + x;
-            uint256 b = f.winsB + (n - x);
-            if (a > b) pA += 2 * ways;
-            else if (b > a) pB += 2 * ways;
-            else {
-                pA += ways;
-                pB += ways;
-            }
-        }
-        wA = pA == 0 ? 0 : _cap((W1 * total) / (2 * pA));
-        wB = pB == 0 ? 0 : _cap((W1 * total) / (2 * pB));
+        // a side can still win if winning every remaining round puts it level or ahead (a level fight goes to margin)
+        wA = f.winsA + n >= f.winsB ? W1 : 0;
+        wB = f.winsB + n >= f.winsA ? W1 : 0;
     }
 
     // ---------------------------------------------------------------- admin
@@ -651,16 +638,6 @@ contract KombatRounds {
         int256 l1 = ((x1 - x0) * 1e6) / int256(SPOT);
         int256 l2 = ((x3 - x2) * 1e6) / int256(SPOT);
         return (l2 - l1) * 100; // the cumulatives were already turned to dollars-up in _read
-    }
-
-    function _choose(uint256 n, uint256 k) internal pure returns (uint256) {
-        if (k == 0 || k == n) return 1;
-        if (n == 2) return 2; // k == 1
-        return 3; // n == 3, k == 1 or 2
-    }
-
-    function _cap(uint256 w) internal pure returns (uint256) {
-        return w > 4 * W1 ? 4 * W1 : w;
     }
 
     function _quote(Side memory s) internal view returns (address) {
