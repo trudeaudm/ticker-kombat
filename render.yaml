@@ -29,6 +29,10 @@ services:
         sync: false
       - key: KO_BPS_PAIRS # optional: per-matchup KO in basis points, e.g. META/GOOGL:15,NVDA/SNDK:20 (beats KO_BPS_MAIN)
         sync: false
+      - key: ELEVENLABS_API_KEY # optional: ring announcer voice from ElevenLabs (unset = browser speech); clips cache in DATA_DIR/voice
+        sync: false
+      - key: ELEVENLABS_VOICE_ID # optional: the announcer's voice (Voice ID from ElevenLabs' voice page)
+        sync: false
       - key: DATA_DIR
         value: /var/data
       - key: ADMIN_TOKEN
