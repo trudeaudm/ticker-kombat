@@ -7,7 +7,7 @@
 // Candidates come from the roster: each stock's ONE pool (its busiest Uniswap v3 / Slipstream pool, quoted in USDC
 // or in WETH / cbBTC with that token's USDC pool as a "bridge" so the contract scores it in dollars; the same pool
 // the arena and points fights use). A main card pairs two main-tier stocks (best of three, KO at
-// KO_BPS, default 0.10%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
+// KO_BPS_MAIN or a KO_BPS_PAIRS override, default 0.10%); a wildcard pairs thinner stocks for a single round. At most one card rotates per check, and a pair that
 // rotated out can't come back for COOLDOWN_MIN minutes.
 //
 // A card also rotates out once it has run ROTATE_AFTER_FIGHTS fights (default 3), as soon as its next fight has no
@@ -16,10 +16,11 @@
 // (A/B + C/D -> A/C + B/D). The next pair is the one used least recently (never-seen pairs first), then the busiest.
 //
 // Only stocks in FIGHTERS (when set) are in the roster, and when PAIRS is set only those pairs rotate in.
-// Env: KO_BPS (default 10) sets the KO lead on new main cards. ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1)
+// Env: KO_BPS / KO_BPS_MAIN / KO_BPS_PAIRS set the KO lead on new main cards (see koConfig). ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1)
 // empty 5-minute windows before a card rotates out. ROTATE_AFTER_FIGHTS (default 3, 0 = never) fights before a card
 // rotates out anyway.
 const { ethers } = require('ethers');
+const { cardBook } = require('./cards');
 
 const ABI = [
   'function cardCount() view returns (uint256)',
@@ -40,12 +41,33 @@ const POOL_ABI = [
   'function increaseObservationCardinalityNext(uint16)',
 ];
 const OBS = 500; // oracle slots a scored pool needs (about 15 minutes of history), as in DeployRounds
-// Round lead that is a KO on best-of-three cards, in basis points (env KO_BPS, default 10 = 0.10%).
-// Contract units: 1e12 = 100%, so 1 bp = 1e8. Typical one-minute leads are 2-5 bp, so 10 bp fires on the big swings.
-const KO_BPS = Math.max(1, Math.min(10000, Number(process.env.KO_BPS) || 10));
-const KO_MAIN = BigInt(Math.round(KO_BPS)) * 10n ** 8n;
+// Round lead that is a KO, in basis points, set per fight type when the keeper adds a card (the contract stores it per
+// card, so changing these never touches a card that is already live; the owner's setKo does that).
+//   KO_BPS        default for every main card (default 10 = 0.10%)
+//   KO_BPS_MAIN   main cards (best of three); falls back to KO_BPS
+//   KO_BPS_PAIRS  per-matchup overrides, e.g. "META/GOOGL:15,NVDA/SNDK:20" (either order); win over KO_BPS_MAIN
+// Wildcards (one round) get no KO: the contract only applies a KO on best-of-three cards, and in a one-round fight
+// the leader at the bell wins either way. Contract units: 1e12 = 100%, so 1 bp = 1e8. Decimals like 7.5 are fine.
+// Typical one-minute leads are 2-5 bp, so 10 bp fires on the big swings.
+const bpsOf = (v) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n > 0 ? Math.min(10000, n) : null; };
+function koConfig(env = process.env) {
+  const main = bpsOf(env.KO_BPS_MAIN) ?? bpsOf(env.KO_BPS) ?? 10;
+  const pairs = new Map();
+  for (const x of String(env.KO_BPS_PAIRS || '').split(',')) {
+    const [pr, v] = x.trim().toUpperCase().split(':');
+    const ab = (pr || '').split('/').map((y) => y.trim());
+    const b = bpsOf(v);
+    if (ab.length === 2 && ab[0] && ab[1] && b) pairs.set([...ab].sort().join('/'), b);
+  }
+  return { main, pairs };
+}
+// KO for a new card, in contract units (0 = no KO).
+function koFor(cfg, A, B, bo) {
+  if (bo !== 3) return 0n;
+  const bps = cfg.pairs.get([A, B].sort().join('/')) ?? cfg.main;
+  return BigInt(Math.round(bps * 100)) * 10n ** 6n;
+}
 const b8 = (s) => ethers.zeroPadBytes(ethers.toUtf8Bytes(String(s).slice(0, 8)), 8);
-const s8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
 
 // Pick the next pair from the roster: two stocks not on a live card and not cooling down.
 // Wildcard when no wildcard is live (and there are thin stocks to use), else a main pair. Among allowed pairs the
@@ -74,10 +96,11 @@ function pickPair(roster, live, cooling, pairs = null, recent = null) {
   return first(main, 3) || first([...main, ...wild], 1);
 }
 
-function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, log = console.log }) {
+function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000 }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
-  const c = new ethers.Contract(rounds, ABI, wallet);
+  const c = contract || new ethers.Contract(rounds, ABI, wallet); // contract / book / prep are injectable for tests
+  const book = book0 || cardBook(rounds, provider); // every card's fixed details read once, live flags in one call
   const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)
   const recent = new Map(); // "A/B" -> when it was last live (card index for ones retired before this run)
   const cooling = new Map(); // "A/B" -> until (ms)
@@ -88,8 +111,9 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     const tx = await c[fn](...args, { gasLimit: (est * 3n) / 2n + 30000n });
     log(`[rotate] ${what} tx ${tx.hash}`);
     await tx.wait(1, 60000);
+    book.invalidate();
   };
-  const prepPool = async (addr) => {
+  const prepPool = prep || (async (addr) => {
     const p = new ethers.Contract(addr, POOL_ABI, wallet);
     const s = await p.slot0();
     if (Number(s[4]) >= OBS) return;
@@ -97,7 +121,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     const tx = await p.increaseObservationCardinalityNext(OBS, { gasLimit: (est * 6n) / 5n + 20000n });
     log(`[rotate] growing oracle history of ${addr} tx ${tx.hash}`);
     await tx.wait(1, 60000);
-  };
+  });
 
   const tick = async () => {
     if (busy) return;
@@ -118,12 +142,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       warned = false;
       const now = Date.now();
       for (const [k, t] of cooling) if (t < now) cooling.delete(k);
-      const n = Number(await c.cardCount());
-      const cards = [];
-      for (let i = 0; i < n; i++) {
-        const g = await c.getCard(i);
-        cards.push({ i, poolA: g[0].toLowerCase(), poolB: g[1].toLowerCase(), A: s8(g[2]), B: s8(g[3]), live: g[4], bo: Number(g[5]) });
-      }
+      const cards = await book.all();
       const live = cards.filter((k) => k.live);
       const pk = (A, B) => [A, B].sort().join('/');
       for (const k of cards) { const q = pk(k.A, k.B); if (k.live) recent.set(q, now); else if (!recent.has(q)) recent.set(q, k.i); }
@@ -180,27 +199,28 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         idle.delete(o.k.i);
       }
       for (const next of P.adds) {
-        // reuse a retired card with the same two pools, else add a new one
+        // reuse a retired card with the same two pools and the KO wanted now, else add a new one
+        const koNext = koFor(ko, next.A.t, next.B.t, next.bo);
         const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
         const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
-        const bridgesOf = async (i) => { try { return (await c.getBridges(i)).map((x) => x.toLowerCase()); } catch (e) { return [ethers.ZeroAddress, ethers.ZeroAddress]; } };
+        const bridgesOf = async (i) => (await book.bridges(i)).map((x) => x || ethers.ZeroAddress);
         let old = null;
         for (const k of cards) {
-          if (k.live || k.bo !== next.bo || P.outs.some((o) => o.k.i === k.i)) continue;
+          if (k.live || k.bo !== next.bo || BigInt(k.ko) !== koNext || P.outs.some((o) => o.k.i === k.i)) continue;
           const [xa, xb] = await bridgesOf(k.i);
           if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
         }
-        const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'})`;
+        const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? `best of three, KO at ${(Number(koNext) / 1e8 / 100).toFixed(2)}%` : 'wildcard, one round'})`;
         if (old) {
           await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
         } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
           await prepPool(pa);
           await prepPool(pb);
-          await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, next.bo === 3 ? KO_MAIN : 0n], `add card ${what}`);
+          await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, koNext], `add card ${what}`);
         } else {
           // a side quoted in WETH / cbBTC is scored in dollars through its bridge pool, which needs price history too
           for (const x of new Set([pa, pb, ba, bb])) if (x !== ethers.ZeroAddress) await prepPool(x);
-          await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, next.bo === 3 ? KO_MAIN : 0n],
+          await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, koNext],
             `add card ${what}, priced in dollars via ${[ba, bb].filter((x) => x !== ethers.ZeroAddress).join(' and ')}`);
         }
         recent.set(pk(next.A.t, next.B.t), now);
@@ -211,9 +231,10 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       busy = false;
     }
   };
+  log(`[rotate] KO on new main cards ${ko.main} bp${ko.pairs.size ? `; per pair ${[...ko.pairs].map(([k, v]) => `${k} ${v} bp`).join(', ')}` : ''}; wildcards have no KO`);
   log(`[rotate] ${wallet.address} rotating cards on ${rounds} (out after ${idleWindows} empty window${idleWindows === 1 ? '' : 's'}${afterFights > 0 ? ` or ${afterFights} fights` : ''})`);
-  setTimeout(tick, 15000);
+  setTimeout(tick, firstMs);
   return setInterval(tick, everyMs);
 }
 
-module.exports = { startRotation, pickPair };
+module.exports = { startRotation, pickPair, koConfig, koFor };

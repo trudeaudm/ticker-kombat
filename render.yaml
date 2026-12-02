@@ -25,6 +25,10 @@ services:
         sync: false
       - key: PAIRS # optional: the only pairs the keeper may rotate onto USDC cards, e.g. META/GOOGL,NVDA/SNDK
         sync: false
+      - key: KO_BPS_MAIN # optional: KO lead in basis points on new best-of-three cards (default KO_BPS, else 10 = 0.10%)
+        sync: false
+      - key: KO_BPS_PAIRS # optional: per-matchup KO in basis points, e.g. META/GOOGL:15,NVDA/SNDK:20 (beats KO_BPS_MAIN)
+        sync: false
       - key: DATA_DIR
         value: /var/data
       - key: ADMIN_TOKEN

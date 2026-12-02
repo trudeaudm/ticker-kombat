@@ -59,32 +59,39 @@ function cached(key, ttlMs, fn) {
 
 // Stocks on the live fight cards, read from the contract itself: ticker -> token address (the non-USDC side of
 // each card's pool). Keeps a card stock on the site even when Coinbase's list drops it (as happened to AAPL).
+// A card's pools and tokens never change once it is added, so each card's two sides are read once and kept;
+// only the live flags are refreshed (one call for all cards, shared with the keepers: keeper/cards.js).
+let chainProv = null;
+const baseProvider = () => {
+  const { ethers } = require('ethers');
+  return chainProv || (chainProv = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true }));
+};
+const cardSides = new Map(); // card index -> [side A, side B] without the live flag
 function cardStocks() {
   return cached('cardStocks', 2 * 60 * 1000, async () => {
     if (!process.env.ROUNDS) return [];
     const { ethers } = require('ethers');
-    const prov = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true });
-    const c = new ethers.Contract(process.env.ROUNDS, ['function cardCount() view returns (uint256)', 'function getCard(uint256) view returns (address,address,bytes8,bytes8,bool,uint8,uint64)',
-      'function getBridges(uint256) view returns (address,address)'], prov);
+    const prov = baseProvider();
+    const book = require('./keeper/cards').cardBook(process.env.ROUNDS, prov);
     const tok = (a) => new ethers.Contract(a, ['function token0() view returns (address)', 'function token1() view returns (address)'], prov);
-    const b8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
     const out = [];
-    const n = Number(await c.cardCount());
-    for (let i = 0; i < n; i++) {
-      const k = await c.getCard(i);
-      let br = [ethers.ZeroAddress, ethers.ZeroAddress];
-      try { br = await c.getBridges(i); } catch (e) { /* contract from before bridged pools */ }
-      for (const [pool, tick, bridge] of [[k[0], k[2], br[0]], [k[1], k[3], br[1]]]) {
-        const [t0, t1] = (await Promise.all([tok(pool).token0(), tok(pool).token1()])).map((x) => x.toLowerCase());
-        let quote = STABLES.includes(t0) ? t0 : t1;
-        if (bridge !== ethers.ZeroAddress) { // the stock is quoted in the bridge's non-USDC token (e.g. WETH)
-          const [b0, b1] = (await Promise.all([tok(bridge).token0(), tok(bridge).token1()])).map((x) => x.toLowerCase());
-          quote = b0 === USDC ? b1 : b0;
+    for (const k of await book.all()) {
+      if (!cardSides.has(k.i)) {
+        const br = await book.bridges(k.i);
+        const sides = [];
+        for (const [pool, tick, bridge] of [[k.poolA, k.A, br[0]], [k.poolB, k.B, br[1]]]) {
+          const [t0, t1] = (await Promise.all([tok(pool).token0(), tok(pool).token1()])).map((x) => x.toLowerCase());
+          let quote = STABLES.includes(t0) ? t0 : t1;
+          if (bridge) { // the stock is quoted in the bridge's non-USDC token (e.g. WETH)
+            const [b0, b1] = (await Promise.all([tok(bridge).token0(), tok(bridge).token1()])).map((x) => x.toLowerCase());
+            quote = b0 === USDC ? b1 : b0;
+          }
+          const stock = quote === t0 ? t1 : t0;
+          sides.push({ symbol: tick, contract_address: stock, name: tick, pool, bridge: bridge || null, quote });
         }
-        const stock = quote === t0 ? t1 : t0;
-        out.push({ symbol: b8(tick), contract_address: stock, name: b8(tick), pool: String(pool).toLowerCase(), live: k[4],
-          bridge: bridge !== ethers.ZeroAddress ? String(bridge).toLowerCase() : null, quote });
+        cardSides.set(k.i, sides);
       }
+      for (const s of cardSides.get(k.i)) out.push({ ...s, live: k.live });
     }
     return out;
   });
@@ -293,7 +300,6 @@ function json(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
-let fightProv = null;
 async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
@@ -304,7 +310,7 @@ async function api(url, res) {
       if (!/^\d{1,40}$/.test(id) || !process.env.ROUNDS) return json(res, 400, { error: 'id=<fight id>' });
       return json(res, 200, await cached('fb' + id, 5000, async () => {
         const { ethers } = require('ethers');
-        const prov = fightProv || (fightProv = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true }));
+        const prov = baseProvider();
         const head = await prov.getBlockNumber();
         const topic = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256)
         const logs = await prov.getLogs({ address: process.env.ROUNDS, topics: [topic, ethers.toBeHex(BigInt(id), 32)], fromBlock: Math.max(0, head - 9000), toBlock: head });
@@ -375,7 +381,8 @@ async function api(url, res) {
       });
     }
     if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
-      fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any', stocks: await roster() });
+      fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any',
+      koBps: (({ main, pairs }) => ({ main, wild: 'none (one round)', pairs: Object.fromEntries(pairs) }))(require('./keeper/rotate').koConfig()), stocks: await roster() });
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));
