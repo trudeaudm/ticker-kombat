@@ -8,6 +8,7 @@
 // Logs: "[house] alive …" every 10 minutes with balances, "[house] … is one-sided" when it acts,
 // and "[house] <section> error" when an RPC call or transaction fails.
 const { ethers } = require('ethers');
+const { cardBook } = require('./cards');
 
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const ERC20 = [
@@ -21,6 +22,7 @@ const ROUNDS_ABI = [
   'function getFight(uint256) view returns (tuple(uint128 amtA, uint128 amtB, uint128 shA, uint128 shB, uint8 round, uint8 stage, uint8 winsA, uint8 winsB, uint8 result, bool ko, uint64 bell, int256 lastA, int256 lastB))',
   'function back(uint256 card, uint256 index, uint8 side, uint256 amount)',
   'function claimable(uint256, address) view returns (uint256)',
+  'function resultOf(uint256) view returns (uint8)',
   'function claim(uint256)',
 ];
 const MARATHON_ABI = [
@@ -29,12 +31,15 @@ const MARATHON_ABI = [
   'function races(uint256) view returns (uint64 start, uint64 end, uint64 close, uint64 sigma, uint8 stage, uint8 result, uint128 stakeA, uint128 stakeB, uint128 ticketsA, uint128 ticketsB, int256 scoreA, int256 scoreB)',
   'function back(uint256 track, uint256 epoch, uint8 side, uint256 amount, uint256 minTickets)',
   'function claimable(uint256, address) view returns (uint256)',
+  'function resultOf(uint256) view returns (uint8)',
   'function claim(uint256)',
 ];
 
 const MASK = (1n << 64n) - 1n;
 const SEED_FROM = 120; // seed a one-sided fight in its last 2 minutes before the bell…
 const SEED_UNTIL = 6; // …but not in the last 6s, so the bet lands in time
+const CLAIM_EVERY = 30000; // how often to check whether a seed has paid out (its fight takes minutes to finish)
+const TRACKS_EVERY = 60000; // how often to re-read the Marathon tracks (they rarely change)
 
 function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', seedUsd = 0.5, dailyCapUsd = 10, everyMs = 4000, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
@@ -44,7 +49,10 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
   const M = marathon ? new ethers.Contract(marathon, MARATHON_ABI, wallet) : null;
   const seed = BigInt(Math.round(seedUsd * 1e6));
   const cap = BigInt(Math.round(dailyCapUsd * 1e6));
-  const seeded = new Map(); // key -> {c, id, at}
+  const book = rounds ? cardBook(rounds, provider) : null;
+  const seeded = new Map(); // key -> {c, id, at, skip?, next?}  (skip: nothing to collect; kept only so it isn't seeded again)
+  const bells = new Map(); // card -> { bell (unix s), at (ms) } from its last status read
+  let tracks = [], tracksAt = 0;
   const approved = new Set();
   const errs = new Map(); // section -> count, so a flaky RPC doesn't flood the log
   let day = '', spent = 0n, busy = false, lastBeat = 0;
@@ -83,7 +91,7 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
   };
   const place = async (label, c, args, idKey, id) => {
     if (seeded.has(idKey)) return;
-    if (!budget()) { log(`[house] skip ${label}: daily cap $${dailyCapUsd} reached`); seeded.set(idKey, { c, id, at: Date.now() }); return; }
+    if (!budget()) { log(`[house] skip ${label}: daily cap $${dailyCapUsd} reached`); seeded.set(idKey, { c, id, at: Date.now(), skip: true }); return; }
     if ((await usdc.balanceOf(wallet.address)) < seed) { log(`[house] skip ${label}: out of USDC`); return; }
     log(`[house] ${label} is one-sided, backing the other side`);
     try {
@@ -107,9 +115,13 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
       const now = Math.floor(Date.now() / 1000);
       if (R) {
         try {
-          const n = Number(await R.cardCount());
-          for (let card = 0; card < n; card++) {
+          for (const { i: card } of await book.live()) { // retired cards take no wagers
+            // a card's next bell is known until it passes, so its status is only read again near the bell
+            // (and, once the bell has passed and the fight is running, every 20s to catch the next window)
+            const known = bells.get(card);
+            if (known && (known.bell > now ? known.bell - now > SEED_FROM : Date.now() - known.at < 20000)) continue;
             const s = await R.status(card);
+            bells.set(card, { bell: Number(s.bell), at: Date.now() });
             const left = Number(s.bell) - now;
             if (!s.open || left > SEED_FROM || left < SEED_UNTIL) continue;
             const f = await R.getFight(s.id);
@@ -122,9 +134,15 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
       }
       if (M) {
         try {
-          const n = Number(await M.trackCount());
-          for (let t = 0; t < n; t++) {
-            const tr = await M.getTrack(t);
+          if (Date.now() - tracksAt > TRACKS_EVERY) {
+            const n = Number(await M.trackCount());
+            const list = [];
+            for (let t = 0; t < n; t++) list.push(await M.getTrack(t));
+            tracks = list;
+            tracksAt = Date.now();
+          }
+          for (let t = 0; t < tracks.length; t++) {
+            const tr = tracks[t];
             if (!tr.live) continue;
             const period = BigInt(tr.period), phase = BigInt(tr.phase), nowB = BigInt(now);
             const epoch = nowB > phase ? (nowB - phase + period - 1n) / period : 0n; // next start at or after now
@@ -140,16 +158,20 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
         } catch (e) { oops('marathon', e); }
       }
       // collect what the house won or got refunded
-      for (const [k, { c, id, at }] of seeded) {
+      // (every CLAIM_EVERY rather than every tick; a lost seed stops being checked once its fight has a result,
+      // and a fight skipped at the daily cap is never checked)
+      for (const [k, S] of seeded) {
+        if (Date.now() - S.at > 6 * 3600 * 1000) { seeded.delete(k); continue; }
+        if (S.skip || Date.now() < (S.next || 0)) continue;
+        S.next = Date.now() + CLAIM_EVERY;
         try {
-          const amt = await c.claimable(id, wallet.address);
+          const amt = await S.c.claimable(S.id, wallet.address);
           if (amt > 0n) {
-            await (await c.claim(id, { gasLimit: 200000n })).wait(1, 30000);
+            await (await S.c.claim(S.id, { gasLimit: 200000n })).wait(1, 30000);
             log(`[house] claimed $${Number(amt) / 1e6} from ${k}`);
             seeded.delete(k);
-          }
+          } else if (Number(await S.c.resultOf(S.id)) !== 0) S.skip = true; // finished with nothing to collect: lost
         } catch (e) { /* not settled yet */ }
-        if (Date.now() - at > 6 * 3600 * 1000) seeded.delete(k); // lost seeds are never claimable
       }
     } finally {
       busy = false;

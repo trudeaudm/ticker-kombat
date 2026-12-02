@@ -36,6 +36,17 @@ async function deployBlock(latest) {
   return hi;
 }
 
+// The deploy block search costs a few hundred calls, so its answer is kept in DATA_DIR (it never changes for a given
+// contract list) and a restart goes straight to scanning.
+const FIRST = require('path').join(process.env.DATA_DIR || require('path').join(__dirname, 'data'), 'leaderboard-start.json');
+async function firstBlock(latest) {
+  const fs = require('fs'), key = CONTRACTS.join(',');
+  try { const j = JSON.parse(fs.readFileSync(FIRST, 'utf8')); if (j.key === key && j.block > 0) return j.block; } catch (e) { /* not saved yet */ }
+  const block = await deployBlock(latest);
+  try { fs.mkdirSync(require('path').dirname(FIRST), { recursive: true }); fs.writeFileSync(FIRST, JSON.stringify({ key, block })); } catch (e) { /* best effort */ }
+  return block;
+}
+
 const stats = new Map(); // addr -> {wagered, collected, bets}
 // Every bet per wallet (rounds, marathon and arena), so the pages can list (and claim) bets this browser never saw.
 const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side, amt, at, tx})
@@ -49,7 +60,7 @@ async function scan() {
   try {
     const top = await rpc('eth_getBlockByNumber', ['latest', false]);
     const latest = parseInt(top.number, 16);
-    if (!next) next = await deployBlock(latest);
+    if (!next) next = await firstBlock(latest);
     let step = 2000;
     while (next <= latest) {
       const to = Math.min(latest, next + step - 1);
