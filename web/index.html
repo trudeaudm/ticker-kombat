@@ -636,7 +636,7 @@ $('#sides').onclick=e=>{const b=e.target.closest('[data-s]');if(b){audioInit();p
 $('#stakes').onclick=e=>{const b=e.target.closest('[data-v]');if(b){audioInit();play('select');S.stake=+b.dataset.v;renderSel()}};
 
 /* ---------- canvas ---------- */
-const cv=$('#cv'),cx=cv.getContext('2d');let W=960,H=540,DPR=1,SC=1;
+const cv=$('#cv');let cx=cv.getContext('2d'); /* let: script/render-fighters.js draws single fighters onto other canvases */let W=960,H=540,DPR=1,SC=1;
 const VW=960,VH=540;
 let VX0=0,VX1=VW;
 function size(){const r=cv.getBoundingClientRect();DPR=Math.min(2,devicePixelRatio||1);cv.width=r.width*DPR;cv.height=r.height*DPR;W=r.width;H=r.height;SC=W/H<1.5?H/VH:Math.min(W/VW,H/VH);VX0=Math.max(0,(VW-W/SC)/2);VX1=VW-VX0}
@@ -1034,19 +1034,25 @@ function result(w,ko,on){
  const W_=w?G[w]:null,L_=w?G[w==='a'?'b':'a']:null,secs=(G.elapsed/1000).toFixed(1);
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
  const sh=W_?(W_.p/W_.p0*100-100):0;
+ /* the brag's picture: a watched USDC fight has its own page and card; a points fight gets the two robots with the result */
+ const wIdx=watching&&S.watch?(BigInt(S.watch.id)&MASK).toString():null,okT=t=>/^[A-Za-z.]{1,8}$/.test(t);
+ const bragURL=wIdx!=null?fightURL(RADDR,S.watch.card,wIdx):location.origin+'/';
+ const bragGif=wIdx!=null?imgOf(RADDR,S.watch.card,wIdx):W_&&okT(G.a.t)&&okT(G.b.t)?`/og/vs/${G.a.t}/${G.b.t}.gif?w=${w}${ko?'&ko=1':''}&s=${secs}`:null;
+ if(bragGif)prefetchGif(bragGif);
  $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
   <div class="big">${watching&&on&&on.label?on.label:watching?(last?'SCORING…':close?'TOO CLOSE':W_?`${W_.t} ${ko?'KO?':'AHEAD'}`:'LEVEL'):W_?(G.mar?(ko?'LAPPED':'CLOSING BELL'):`${W_.t} WINS${ko?' BY KO':''}`):'DRAW'}</div>
   <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
   <div class="line">${watching&&G.onc?esc(oncTxt()).replace('ONCHAIN · ',`ROUND ${G.onc.r+1} ONCHAIN · `):W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
   <div id="brk"></div>
-  <div class="row"><button id="again">NEXT BOUT</button><button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Cast it</a></div>
+  <div class="row"><button id="again">NEXT BOUT</button>${W_?'<button class="go" id="bshare" style="margin-left:0">SHARE ↗</button>':''}<button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}${bragGif&&wIdx==null?'&embeds[]='+encodeURIComponent(location.origin+bragGif):''}&embeds[]=${encodeURIComponent(bragURL)}" target="_blank" rel="noopener">Cast it</a></div>
   <p class="note" id="cmsg"></p>`;
  $('#resv').hidden=false;
  const wn=watching&&!last?S.watch.card:null,wr0=watching?S.watch.r+1:0,wf=watching?S.watch.id:null;if(wn!=null)$('#again').textContent='WATCH NEXT ROUND';
  if(watching){if(last)$('#again').textContent='BACK TO FIGHT CARDS';breakPanel(S.watch.card,S.watch.id)}
  $('#again').onclick=async()=>{if(last){leaveWatch();return}$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';if(S.watch)S.watch=null;else S.bout=(S.bout+1)%BOUTS.length;renderSel();resetScene();
   if(wn!=null){await loadStatus().catch(()=>{});renderRounds();watchCard(wn,wr0,wf)}};
+ {const bs=$('#bshare');if(bs)bs.onclick=()=>shareAny({text:share,url:bragURL,gif:bragGif,name:`ticker-kombat-${G.a.t}-${G.b.t}.gif`})}
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(share);$('#cmsg').textContent='Copied. Go post it.'}catch(e){$('#cmsg').textContent=share}};
  renderLB();
 }
@@ -1972,22 +1978,36 @@ function shareText(c,s){if(!c)return 'Ticker Kombat: tokenized stocks fight live
  const P=phaseOf(c,s);if(P.k==='live')return `${vs}, round ${P.r+1}${c.bo===3?' of 3':''} is live. Who you got?`;
  if(P.k==='break')return `${vs}, round ${P.r+1} is next. Who you got?`;return `${vs} on Ticker Kombat, wagers open before the bell. Who you got?`}
 let TST=null;
-function toast(html,sh,ms=6000){const el=$('#toast');clearTimeout(TST);el.innerHTML=`<span>${html}</span>`+(sh?'<button class="go" data-tshare style="margin-left:0">SHARE ↗</button>':'')+'<button class="ghost" data-tclose aria-label="Close">✕</button>';el.hidden=false;
+function toast(html,sh,ms=6000){if(sh&&sh.card!=null)prefetchGif(imgOf(sh.addr||RADDR,sh.card,sh.idx));const el=$('#toast');clearTimeout(TST);el.innerHTML=`<span>${html}</span>`+(sh?'<button class="go" data-tshare style="margin-left:0">SHARE ↗</button>':'')+'<button class="ghost" data-tclose aria-label="Close">✕</button>';el.hidden=false;
  el.onclick=e=>{if(e.target.closest('[data-tclose]')){el.hidden=true;return}if(sh&&e.target.closest('[data-tshare]'))shareFight(sh)};TST=setTimeout(()=>{el.hidden=true},ms)}
 /* the phone's share sheet where there is one, else copy the link */
-async function shareFight({addr=RADDR,card,idx,text}){const url=fightURL(addr,card,idx);try{play('select')}catch(e){}
- if(navigator.share){try{await navigator.share({title:'Ticker Kombat',text,url});return}catch(e){if(e&&e.name==='AbortError')return}}
+/* Share images (server-drawn: both robots in the ring with the score and pot). The GIF is fetched ahead of a tap,
+   because a phone's share sheet only opens straight from the tap; when it's ready it rides along as a file, so the
+   post animates on X and Telegram. Links shared without it still unfurl into the still card. */
+const GIFS={};
+const imgOf=(addr,card,idx)=>'/og'+fightPath(addr,card,idx)+'.gif?v='+Math.floor(Date.now()/60000);
+function prefetchGif(src){const k=src.replace(/\?v=\d+$/,'');const h=GIFS[k];if(h&&(h.src===src||!h.done))return h;
+ const e={src,done:false,blob:null};GIFS[k]=e;fetch(src).then(r=>r.ok?r.blob():null).then(b=>{e.blob=b;e.done=true}).catch(()=>{e.done=true});return e}
+const gifFile=(src,name)=>{const h=src&&GIFS[src.replace(/\?v=\d+$/,'')];return h&&h.blob?new File([h.blob],name,{type:'image/gif'}):null};
+async function shareAny({text,url,gif,name='ticker-kombat.gif'}){try{play('select')}catch(e){}
+ if(navigator.share){const f=gifFile(gif,name);
+  if(f&&navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:'Ticker Kombat',text:text+' '+url});return}catch(e){if(e&&e.name==='AbortError')return}}
+  try{await navigator.share({title:'Ticker Kombat',text,url});return}catch(e){if(e&&e.name==='AbortError')return}}
  let ok=false;try{await navigator.clipboard.writeText(text+' '+url);ok=true}catch(e){}
- toast(ok?'Link copied. Paste it anywhere.':'Copy this link:'+`<br><span class="url">${esc(url)}</span>`,null,ok?3500:15000)}
+ const pic=gif?`<br><img src="${esc(gif)}" alt="" style="width:240px;max-width:100%;border-radius:8px;margin-top:6px;display:block"><a href="${esc(gif)}" download="${esc(name)}" style="color:var(--y);font-weight:800">Save the GIF</a>`:'';
+ toast((ok?'Link copied. Paste it anywhere.':'Copy this link:'+`<br><span class="url">${esc(url)}</span>`)+pic,null,pic?12000:ok?3500:15000)}
+async function shareFight({addr=RADDR,card,idx,text}){const gif=imgOf(addr,card,idx);prefetchGif(gif);
+ return shareAny({text,url:fightURL(addr,card,idx),gif,name:`ticker-kombat-fight-${card}-${idx}.gif`})}
 const curShare=ci=>{const c=RC.cards.find(x=>x.i===ci),s=RC.st[ci];if(!c||!s)return null;return{card:ci,idx:(s.id&MASK).toString(),text:shareText(c,s)}};
 $('#rshare').onclick=()=>{const x=curShare(RS.card);if(x)shareFight(x)};
+for(const ev of ['pointerenter','touchstart','focus'])$('#rshare').addEventListener(ev,()=>{const x=curShare(RS.card);if(x)prefetchGif(imgOf(RADDR,x.card,x.idx))},{passive:true});
 $('#share').onclick=()=>{const W_=S.watch;if(!W_)return;const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
  shareFight({card:W_.card,idx:(BigInt(W_.id)&MASK).toString(),text:s&&s.id===W_.id?shareText(c,s):`${W_.A} vs ${W_.B} on Ticker Kombat. Who you got?`})};
 /* the address bar follows the fight being watched, so copying it shares the fight too */
 let urlFight=false;
 setInterval(()=>{const W_=S.watch;$('#share').hidden=!W_;
  const q=new URLSearchParams(location.search);q.delete('watch');const qs=q.toString()?'?'+q:'';
- if(W_){const p=fightPath(RADDR,W_.card,(BigInt(W_.id)&MASK).toString());if(location.pathname!==p){try{history.replaceState(null,'',p+qs)}catch(e){}}urlFight=true}
+ if(W_){const p=fightPath(RADDR,W_.card,(BigInt(W_.id)&MASK).toString());prefetchGif(imgOf(RADDR,W_.card,(BigInt(W_.id)&MASK).toString()));if(location.pathname!==p){try{history.replaceState(null,'',p+qs)}catch(e){}}urlFight=true}
  else if(urlFight&&$('#flink').hidden){urlFight=false;try{history.replaceState(null,'','/'+qs)}catch(e){}}},800);
 /* Opened from a shared link: go straight to the fight if it is on now, else show how it ended */
 async function openFightLink(L){
@@ -2013,7 +2033,9 @@ async function openFightLink(L){
   else if(aA+aB===0n){big='NO FIGHT';line='Nobody backed this window, so the card moved on to its next fight.'}
   else{big='BEING SCORED';line=`Round ${Math.min(round+1,bo)} of ${bo} is being scored onchain. Check back in a minute.`}
   const live=here&&RC.st[ci];
-  el.innerHTML=`<p class="mono" style="color:var(--mute);margin:0">SHARED FIGHT · ${logo(A)}${esc(A)} vs ${logo(B)}${esc(B)} · FIGHT #${idx}</p>
+  prefetchGif(imgOf(addr,ci,idx.toString()));
+  el.innerHTML=`<img src="/og${fightPath(addr,ci,idx.toString())}.png?v=${res?'r'+res:Math.floor(Date.now()/60000)}" alt="${esc(A)} vs ${esc(B)} fight card" style="float:right;width:min(240px,40%);border-radius:8px;margin:0 0 6px 10px">
+   <p class="mono" style="color:var(--mute);margin:0">SHARED FIGHT · ${logo(A)}${esc(A)} vs ${logo(B)}${esc(B)} · FIGHT #${idx}</p>
    <h2 style="margin:6px 0">${esc(big)}</h2><p style="margin:0 0 6px">${line}</p>
    <p class="mono" style="margin:0 0 8px">POT ${usd(aA+aB)} · ${esc(A)} ${usd(aA)} / ${esc(B)} ${usd(aB)}</p>
    <div class="row">${live?`<button class="go" data-fl="next" style="margin-left:0">THIS CARD'S NEXT FIGHT ▶</button>`:''}<button class="ghost" data-fl="share">SHARE ↗</button><button class="ghost" data-fl="close">CLOSE</button></div>`;
@@ -2053,7 +2075,12 @@ loadMain();setInterval(loadMain,60000);
 
 $('#pts').textContent=fmt(S.pts);renderSel();renderLB();setInterval(renderLB,60000);requestAnimationFrame(frame);
 setInterval(loadRoster,60000);loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
-if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,celebrate,ann:{annIntro,annRound,annKO,annWin,annRoundWin,annRoundBell,annVoice},pair(A,B){for(const t of [A,B])if(!F[t])addFighter({t});G.a=mk(A,1);G.b=mk(B,-1)}}; /* test hook */
+if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,celebrate,ann:{annIntro,annRound,annKO,annWin,annRoundWin,annRoundBell,annVoice},pair(A,B){for(const t of [A,B])if(!F[t])addFighter({t});G.a=mk(A,1);G.b=mk(B,-1)},
+ /* one fighter alone on a transparent arena-sized canvas, posed by o: {t: clock ms, punch, hit, ko, dance: ms into its victory routine} (share images) */
+ shot(T,dir,o={},s=1){if(!F[T])addFighter({t:T});logoImg(T);const f=mk(T,dir),opp=mk(T,-dir);G.a=dir>0?f:opp;G.b=dir>0?opp:f;opp._bx=VW/2+dir*118;
+  Object.assign(f,{punch:o.punch||0,hit:o.hit||0,ko:o.ko||0});G.sp=null;G.cel=o.dance!=null?{f,k:'seq',t:o.dance,big:false,seq:routine(T,false).seq}:null;
+  const c=document.createElement('canvas');c.width=VW*s;c.height=VH*s;const old=cx;cx=c.getContext('2d');cx.setTransform(s,0,0,s,0,0);
+  try{drawFighter(f,o.t||0)}finally{cx=old;G.cel=null}c.info={c:F[T].c,d:F[T].d,nick:F[T].nick};return c}}; /* test hook */ /* test hook */
 }
 </script>
 

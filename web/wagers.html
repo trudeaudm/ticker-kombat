@@ -85,6 +85,7 @@ h1{font:400 clamp(26px,5vw,40px)/1.05 Bungee,sans-serif;margin:0 0 4px;color:var
 .rd .w1{color:var(--grn);font-weight:800}
 .ko{color:var(--red);font:400 14px Bungee,sans-serif}
 .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sharebox{display:grid;gap:8px}.sharebox[hidden]{display:none}.shimg{width:100%;max-width:600px;height:auto;aspect-ratio:3/2;border-radius:10px;border:2px solid var(--edge);background:#00113d}
 .acts .note{font-size:13px;color:var(--mute)}
 .log{background:var(--deep);border-radius:10px;padding:10px 12px;font-size:14px;color:#dfe6ff}
 .log h4{margin:0 0 6px;font:400 14px Bungee,sans-serif;color:var(--y)}
@@ -242,11 +243,35 @@ function payLine(w){
 }
 /* every Rounds fight has its own page: /fight/<contract tag>/<card>/<fight> */
 const fightLink=w=>{try{const id=BigInt(w.id);return `/fight/${String(w.contract).toLowerCase().slice(2,8)}/${id>>64n}/${id&((1n<<64n)-1n)}`}catch(e){return null}};
-async function shareW(w,btn){const p=fightLink(w);if(!p)return;const url=location.origin+p;
- const side=w.stakeA>0&&w.stakeB>0?'':w.stakeA>0?w.A:w.B;
- const text=(w.outcome==='live'||w.outcome==='open')?(side?`I backed ${side} in ${w.A} vs ${w.B} on Ticker Kombat. Think you can beat me?`:`${w.A} vs ${w.B} on Ticker Kombat. Who you got?`):`${w.A} vs ${w.B} on Ticker Kombat.`;
- if(navigator.share){try{await navigator.share({title:'Ticker Kombat',text,url});return}catch(e){if(e&&e.name==='AbortError')return}}
- try{await navigator.clipboard.writeText(text+' '+url);btn.textContent='Link copied ✓';setTimeout(()=>{btn.textContent='Share ↗'},2500)}catch(e){btn.outerHTML=`<span class="note" style="user-select:all;word-break:break-all">${esc(url)}</span>`}}
+/* Share panel: the fight's own card (both robots in the ring with the score and pot), plus what to say.
+   Phones get the share sheet with the animated GIF attached (it animates on X and Telegram); elsewhere copy or save. */
+function shareText(w){const side=w.stakeA>0&&w.stakeB>0?'':w.stakeA>0?w.A:w.B,win=winner(w);
+ if(w.outcome==='won')return `I won ${money(w.returned||w.claimable||0)} backing ${side||win} in ${w.A} vs ${w.B} on Ticker Kombat 🏆`;
+ if(w.outcome==='lost')return `${win} took ${w.A} vs ${w.B}${w.ko?' by KO':''} on Ticker Kombat. Rematch?`;
+ if(w.outcome==='refund')return `${w.A} vs ${w.B} on Ticker Kombat: no contest, every stake went back.`;
+ return side?`I backed ${side} in ${w.A} vs ${w.B} on Ticker Kombat. Think you can beat me?`:`${w.A} vs ${w.B} on Ticker Kombat. Who you got?`}
+const GIFS={};
+const gifOf=src=>GIFS[src]||(GIFS[src]=fetch(src).then(r=>r.ok?r.blob():null).then(b=>(GIFS[src].blob=b,b)).catch(()=>null));
+function sharePanel(w,box){const p=w.kind==='rounds'?fightLink(w):null,url=location.origin+(p||'/'),okT=t=>/^[A-Za-z.]{1,8}$/.test(t||'');
+ if(!p&&!(okT(w.A)&&okT(w.B)))return;
+ const live=w.outcome==='live'||w.outcome==='open',img=p?'/og'+p:`/og/vs/${w.A}/${w.B}`,v=p?(live?'?v='+Math.floor(Date.now()/60000):''):`?w=${w.result==='A'?'a':w.result==='B'?'b':''}${w.ko?'&ko=1':''}`;
+ const text=shareText(w);gifOf(img+'.gif'+v);
+ box.innerHTML=`<img class="shimg" src="${esc(img)}.gif${v}" alt="${esc(w.A)} vs ${esc(w.B)} fight card" width="600" height="400">
+  <p class="note" style="margin:0">${esc(text)}</p>
+  <div class="acts"><button data-shgo>Share ↗</button><button class="line" data-shcopy>Copy link</button><a class="btn line" href="${esc(img)}.gif${v}" download="ticker-kombat-${esc(w.A)}-${esc(w.B)}.gif">Save GIF</a><a class="btn line" href="https://warpcast.com/~/compose?text=${encodeURIComponent(text)}&embeds[]=${encodeURIComponent(url)}" target="_blank" rel="noopener">Cast it</a></div>`;
+ box.onclick=async e=>{
+  if(e.target.closest('[data-shcopy]')){const b=e.target.closest('[data-shcopy]');try{await navigator.clipboard.writeText(text+' '+url);b.textContent='Copied ✓'}catch(x){b.outerHTML=`<span class="note" style="user-select:all;word-break:break-all">${esc(url)}</span>`}return}
+  if(!e.target.closest('[data-shgo]'))return;
+  const blob=GIFS[img+'.gif'+v]&&GIFS[img+'.gif'+v].blob,file=blob&&new File([blob],`ticker-kombat-${w.A}-${w.B}.gif`,{type:'image/gif'});
+  if(navigator.share){
+   if(file&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Ticker Kombat',text:text+' '+url});return}catch(x){if(x&&x.name==='AbortError')return}}
+   try{await navigator.share({title:'Ticker Kombat',text,url});return}catch(x){if(x&&x.name==='AbortError')return}}
+  const b=box.querySelector('[data-shcopy]');if(b)b.click()};
+}
+function toggleShare(btn){const box=btn.closest('.w').querySelector('.sharebox');
+ if(!box.hidden){box.hidden=true;btn.setAttribute('aria-expanded','false');return}
+ const w=DATA.wagers.find(x=>x.contract+':'+x.id===btn.dataset.share);if(!w)return;
+ box.hidden=false;btn.setAttribute('aria-expanded','true');sharePanel(w,box)}
 function links(w){
  const out=[];
  if(canClaim(w))out.push(`<button data-claim="${esc(w.contract+':'+w.id)}">${w.outcome==='won'?'🏆 Collect '+money(w.claimable):'Claim refund '+money(w.claimable)}</button>`);
@@ -254,7 +279,7 @@ function links(w){
   if(w.kind==='rounds')out.push(`<a class="btn" href="${esc(fightLink(w)||'/?watch='+w.card)}">Watch ▶</a>`);
   if(w.kind==='marathon'&&MARATHON_ON)out.push(`<a class="btn" href="/marathon.html">Watch the race ▶</a>`);
  }
- if(w.kind==='rounds'&&fightLink(w))out.push(`<button class="line" data-share="${esc(w.contract+':'+w.id)}">Share ↗</button>`);
+ if(w.A&&w.B)out.push(`<button class="line" data-share="${esc(w.contract+':'+w.id)}" aria-expanded="false">Share ↗</button>`);
  if(w.record)out.push(`<button class="line" data-log="${esc(w.record)}" aria-expanded="false">Fight log</button>`);
  if(w.tx)out.push(`<a class="btn line" href="${SCAN}/tx/${esc(w.tx)}" target="_blank" rel="noopener">Bet on Basescan ↗</a>`);
  return out.join('');
@@ -270,6 +295,7 @@ function card(w){
   ${rounds(w)}
   ${w.error?`<span class="note bad">Couldn't read this fight from Base just now.</span>`:''}
   <div class="acts">${links(w)}${payLine(w)}</div>
+  <div class="sharebox" hidden></div>
   <div class="logbox" hidden></div>
  </article>`;
 }
@@ -302,8 +328,10 @@ function render(){
  $('#tabs').innerHTML=FILTERS.map(([k,l,f])=>`<button class="chip${FILTER===k?' on':''}" role="tab" aria-selected="${FILTER===k}" data-f="${k}">${l}<i>${W.filter(f).length}</i></button>`).join('');
  const rows=W.filter(FILTERS.find(f=>f[0]===FILTER)[2]);
  const open_=new Set([...L.querySelectorAll('.logbox:not([hidden])')].map(b=>b.closest('.w').dataset.k));
+ const openSh=new Set([...L.querySelectorAll('.sharebox:not([hidden])')].map(b=>b.closest('.w').dataset.k));
  L.innerHTML=rows.length?rows.slice(0,SHOW).map(card).join(''):'<div class="empty"><p>Nothing here.</p></div>';
  for(const k of open_){const el=L.querySelector(`.w[data-k="${CSS.escape(k)}"] [data-log]`);if(el)toggleLog(el)}
+ for(const k of openSh){const el=L.querySelector(`.w[data-k="${CSS.escape(k)}"] [data-share]`);if(el)toggleShare(el)}
  $('#more').hidden=rows.length<=SHOW;
  if(!acct&&!VIEW&&W.some(w=>w.claimable>0))setS('Connect this wallet to collect what you are owed.');
  else if(elsewhere&&!$('#status').textContent)setS('Some winnings belong to your other Base Account. Collect them from the fights page with that account.');
@@ -390,7 +418,7 @@ async function collect(list,btn){
 $('#cbtn').onclick=()=>collect(DATA?DATA.wagers:[],$('#cbtn'));
 $('#list').onclick=e=>{
  const c=e.target.closest('[data-claim]');if(c){const w=DATA.wagers.find(x=>x.contract+':'+x.id===c.dataset.claim);if(w)collect([w],c);return}
- const sh=e.target.closest('[data-share]');if(sh){const w=DATA.wagers.find(x=>x.contract+':'+x.id===sh.dataset.share);if(w)shareW(w,sh);return}
+ const sh=e.target.closest('[data-share]');if(sh){toggleShare(sh);return}
  const l=e.target.closest('[data-log]');if(l)toggleLog(l);
 };
 

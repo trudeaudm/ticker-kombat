@@ -438,6 +438,7 @@ http.createServer((req, res) => {
   if (url.pathname === '/api/voice' || url.pathname === '/api/voice/status') return require('./voice').handle(req, res, url, json, { roster });
   if (url.pathname === '/api/wallet/config') return json(res, 200, { paymaster: require('./paymaster').enabled() });
   if (url.pathname.startsWith('/api/')) return api(url, res);
+  if (url.pathname.startsWith('/og/')) return require('./fightcard').handle(req, res, url, baseProvider);
   if (url.pathname === '/fight' || url.pathname.startsWith('/fight/')) return require('./fightlink').handle(req, res, url, baseProvider);
   let p = path.normalize(path.join(ROOT, decodeURIComponent(url.pathname)));
   if (!p.startsWith(ROOT)) { res.writeHead(403); return res.end(); }

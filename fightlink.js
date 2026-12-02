@@ -98,12 +98,23 @@ function render(html, link, v) {
   for (const k of ['og:title', 'twitter:title']) meta(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`), d.title);
   for (const k of ['og:description', 'twitter:description', 'description']) meta(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`), d.desc);
   meta(/(<meta property="og:url" content=")[^"]*(")/, url);
-  // Farcaster embeds: the button opens this fight instead of the home page
+  // the fight's own card: both fighters in the ring with the score and pot (fightcard.js). The version makes X and
+  // Discord fetch a fresh one as the fight moves on (they cache images by URL); a settled fight's never changes.
+  let gifUrl = null;
+  if (v && idx !== null) {
+    const ver = v.result ? `r${v.result}${v.ko ? 'k' : ''}-${Math.round((v.amtA + v.amtB) * 100)}` : `${Math.floor(Date.now() / 60000)}-${Math.round((v.amtA + v.amtB) * 100)}`;
+    const img = `${SITE}/og${pathOf(link.rounds, link.card, idx)}`;
+    gifUrl = `${img}.gif?v=${ver}`;
+    for (const k of ['og:image', 'twitter:image']) meta(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`), `${img}.png?v=${ver}`);
+    meta(/(<meta property="og:image:alt" content=")[^"]*(")/, `${v.A} and ${v.B} squaring off in the Ticker Kombat ring: ${d.title}`);
+  }
+  // Farcaster embeds: the button opens this fight instead of the home page, over the animated card
   html = html.replace(/(<meta name="fc:(?:miniapp|frame)" content=')([^']*)(')/g, (m, a, json, b) => {
     try {
       const j = JSON.parse(json);
       j.button.title = v && v.result ? 'See the fight' : 'Watch the fight';
       j.button.action.url = url;
+      if (gifUrl) j.imageUrl = gifUrl;
       return a + JSON.stringify(j).replace(/'/g, '&#39;') + b;
     } catch (e) { return m; }
   });
@@ -126,4 +137,4 @@ async function handle(req, res, url, provider) {
   res.end(render(html, link, v));
 }
 
-module.exports = { parse, describe, render, handle, tagOf, pathOf };
+module.exports = { parse, describe, render, handle, info, tagOf, pathOf };
