@@ -269,6 +269,7 @@ function addFighter(x){
  if(!F[x.t]&&THEME[x.t]&&THEME[x.t].c){const T=THEME[x.t];F[x.t]={n:x.name||x.t,nick:T.nick||x.t,c:T.c,d:T.d,p:x.p||100,mv:T.mv||x.t+' BREAKOUT',acc:T.acc,addr:x.addr}}
  if(!F[x.t]){const h=hue(x.t);F[x.t]={n:x.name||x.t,nick:(x.name||x.t).replace(/,? (Inc|Corp|Corporation|Holdings|Ltd|plc|Co)\.?$/i,'').slice(0,18),c:`hsl(${h} 85% 58%)`,d:`hsl(${h} 70% 26%)`,p:x.p||100,mv:x.t+' BREAKOUT',acc:['pins','bolt','leaf','pane','loop','dots','smile','horn'][h%8],addr:x.addr}}
  else if(x.p)F[x.t].p=x.p;
+ if(x.p)F[x.t].live=1; /* the announcer only quotes a price the roster actually read */
  if(x.logo&&!F[x.t].logo){F[x.t].logo=x.logo;delete LOGO_IMG[x.t];delete LOGO_K[x.t]}
  POOL[x.t]={tier:x.tier,liq:x.liq,dex:x.dex,pair:x.pair,tx5:x.tx5||0,bridge:x.bridge||null};
 }
@@ -429,18 +430,19 @@ const SFX={
  click(){tone(1400,900,.04,{type:'square',vol:.06})},
  select(){tone(660,990,.07,{type:'triangle',vol:.12});tone(990,1320,.07,{type:'triangle',vol:.08,at:.05})},
  beep(){tone(440,440,.16,{type:'square',vol:.12})},
- fight(){const e=echo(.14,.3,.3);[220,277,330,440].forEach((f,i)=>tone(f,f,.55,{type:'sawtooth',vol:.09,dest:e,detune:i*4}));noise(.5,{f0:300,f1:5000,vol:.18});SFX.bell(2);SFX.cheer(.9);say('Fight!',.85)},
+ fight(){const e=echo(.14,.3,.3);[220,277,330,440].forEach((f,i)=>tone(f,f,.55,{type:'sawtooth',vol:.09,dest:e,detune:i*4}));noise(.5,{f0:300,f1:5000,vol:.18});SFX.bell(2);SFX.cheer(.9)},
  bell(n=1){for(let k=0;k<n;k++)[1,2.76,5.4,8.93].forEach((r,i)=>tone(830*r,830*r,1.4-i*.25,{vol:.12/(i+1),at:k*.28,a:.002}))},
  jab(bps){const f=rv(180);tone(f,f*.45,.09,{vol:.45});noise(.05,{f0:rv(2400),q:.8,vol:.32});noise(.025,{type:'highpass',f0:6000,vol:.05,at:.005})},
  heavy(){const ds=dist(4);tone(rv(110),38,.32,{vol:.7,dest:ds});noise(.12,{f0:900,f1:200,q:.6,vol:.45,dest:ds});noise(.05,{type:'highpass',f0:4500,vol:.1});SFX.shake()},
  shake(){tone(55,40,.25,{type:'triangle',vol:.35})},
  whiff(){noise(.18,{f0:600,f1:2600,q:2,vol:.12})},
- combo(n){const base=[523,587,659,784,880,1047,1175][Math.min(6,n-3)]||1175;tone(base,base*1.5,.09,{type:'square',vol:.09});tone(base*2,base*2,.06,{type:'triangle',vol:.06,at:.06});if(n===5||n===8)say(n===5?'Combo!':'Unstoppable!',1)},
- special(name){const e=echo(.11,.35,.35),ds=dist(6);noise(.45,{f0:200,f1:7000,q:1.5,vol:.28});[110,165,220].forEach((f,i)=>tone(f,f*2,.5,{type:'sawtooth',vol:.12,dest:e,at:.05,detune:i*7}));tone(90,30,.55,{vol:.7,dest:ds,at:.32});noise(.2,{f0:1500,f1:300,vol:.4,at:.32,dest:ds});SFX.cheer(1);say(name.toLowerCase(),1.1)},
- ko(){const e=echo(.24,.45,.45),ds=dist(8);tone(70,25,1.4,{vol:.9,dest:ds});noise(.9,{type:'lowpass',f0:3000,f1:120,vol:.5,dest:e});tone(880,110,1.6,{type:'sawtooth',vol:.12,at:.15,dest:e});SFX.bell(3);SFX.cheer(1.4);setTimeout(()=>say('K O!',.7),250)},
- decision(){SFX.bell(2);SFX.cheer(.8);say('Decision!',.9)},
- lapped(){const e=echo(.2,.4,.4);[392,523,659,784].forEach((f,i)=>tone(f,f,.25,{type:'square',vol:.1,at:i*.09,dest:e}));SFX.cheer(1.2);say('Lapped!',1)},
- closing(){SFX.bell(4);SFX.cheer(.9);say('Closing bell!',.9)},
+ combo(n){const base=[523,587,659,784,880,1047,1175][Math.min(6,n-3)]||1175;tone(base,base*1.5,.09,{type:'square',vol:.09});tone(base*2,base*2,.06,{type:'triangle',vol:.06,at:.06});},
+ special(name){const e=echo(.11,.35,.35),ds=dist(6);noise(.45,{f0:200,f1:7000,q:1.5,vol:.28});[110,165,220].forEach((f,i)=>tone(f,f*2,.5,{type:'sawtooth',vol:.12,dest:e,at:.05,detune:i*7}));tone(90,30,.55,{vol:.7,dest:ds,at:.32});noise(.2,{f0:1500,f1:300,vol:.4,at:.32,dest:ds});SFX.cheer(1)},
+ ko(){const e=echo(.24,.45,.45),ds=dist(8);tone(70,25,1.4,{vol:.9,dest:ds});noise(.9,{type:'lowpass',f0:3000,f1:120,vol:.5,dest:e});tone(880,110,1.6,{type:'sawtooth',vol:.12,at:.15,dest:e});SFX.bell(3);SFX.cheer(1.4)},
+ decision(){SFX.bell(2);SFX.cheer(.8)},
+ lapped(){const e=echo(.2,.4,.4);[392,523,659,784].forEach((f,i)=>tone(f,f,.25,{type:'square',vol:.1,at:i*.09,dest:e}));SFX.cheer(1.2);say('Lapped! What a beating!')},
+ closing(){SFX.bell(4);SFX.cheer(.9);say('There goes the closing bell!')},
+ pa(){const e=echo(.09,.25,.3);tone(70,38,.3,{vol:.45,dest:e});noise(.12,{type:'lowpass',f0:900,f1:200,vol:.25,dest:e});tone(1760,1760,.7,{vol:.012,a:.25,at:.1})},
  win(){[523,659,784,1047,1319].forEach((f,i)=>{tone(f,f,.18,{type:'square',vol:.09,at:i*.08});tone(f*2,f*2,.1,{type:'triangle',vol:.05,at:i*.08+.04})});for(let i=0;i<8;i++)tone(rv(2600,.3),rv(3200,.3),.06,{type:'triangle',vol:.05,at:.45+i*.05})},
  lose(){[392,370,349,294].forEach((f,i)=>tone(f,f*(i===3?.94:1),i===3?.7:.28,{type:'sawtooth',vol:.08,at:i*.3,detune:i===3?-30:0}))},
  rally(){tone(500,1000,.18,{type:'triangle',vol:.1});tone(750,1500,.18,{type:'triangle',vol:.07,at:.06})},
@@ -454,7 +456,107 @@ const SFX={
  coin(){tone(988,988,.07,{type:'square',vol:.08});tone(1319,1319,.25,{type:'square',vol:.08,at:.07})},
 };
 let lastSay=0,CATCHUP=false;
-function say(text,pitch=.9){if(MUTE)return;try{const n=performance.now();if(n-lastSay<1200||!window.speechSynthesis)return;lastSay=n;const u=new SpeechSynthesisUtterance(text);u.pitch=pitch*.6;u.rate=.95;u.volume=.9;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+/* ---------- ring announcer ----------
+   The browser's own text-to-speech, delivered like a pro-wrestling ring announcer: it picks the deepest male English
+   voice the device has (natural neural voices first), slows and lowers it, and splits every line into beats with
+   their own pace, pitch and pause, so names get drawn out and the hype builds. Lines have a priority: a KO cuts off
+   color commentary, and small callouts are dropped while a bigger line is still talking. Speech can't be routed
+   through WebAudio, so the arena feel (PA thump, crowd roars) plays under the voice rather than on it. */
+const ANN={q:[],pri:-1,busy:false,gen:0,timer:0,last1:0,last2:0,voice:null};
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const VOICE_BAD=/female|zira|aria|jenny|samantha|karen|moira|tessa|fiona|victoria|susan|hazel|libby|sonia|natasha|emma|ava\b|michelle|allison|serena|kathy|princess|whisper|bad news|bells|bubbles|cellos|jester|organ|trinoids|zarvox|boing|albert|wobble|superstar|good news|junior|shelley|sandy|flo\b|grandma|eddy|rocko|reed|grandpa|fred|ralph|novelty/i;
+const VOICE_PREF=[[/(guy|davis|christopher|eric|andrew|brian|roger|steffan|tony|jason|ryan|thomas|william|liam|connor).*(online|natural)/i,100],
+ [/google uk english male/i,90],[/^daniel\b/i,80],[/(alex|aaron|arthur|oliver|tom|evan|nathan|lee|rishi)\b/i,70],
+ [/microsoft (david|mark|george|james|richard|sean)/i,60],[/\bmale\b/i,50]];
+function annVoice(){if(ANN.voice)return ANN.voice;const vs=(window.speechSynthesis&&speechSynthesis.getVoices())||[];let best=null,bs=-1;
+ for(const v of vs){if(!/^en/i.test(v.lang||'')||VOICE_BAD.test(v.name))continue;let s=10;for(const [re,p] of VOICE_PREF)if(re.test(v.name)){s=p;break}
+  if(/enhanced|premium|natural/i.test(v.name))s+=8;if(/en[-_](us|gb)/i.test(v.lang))s+=2;if(s>bs){bs=s;best=v}}
+ return ANN.voice=best}
+if(window.speechSynthesis)try{speechSynthesis.addEventListener('voiceschanged',()=>{ANN.voice=null})}catch(e){}
+function annStop(){ANN.gen++;ANN.q=[];ANN.busy=false;ANN.pri=-1;clearTimeout(ANN.timer);try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
+/** Speak a line made of beats: strings or {s, r (pace), p (pitch), pause (ms after), fx ('pa' | 'roar')}.
+    pri 1 = color, 2 = moves, 3 = round calls, 4 = bell and winners, 5 = KO. after:true lets the beat that is
+    talking finish, drops what was queued behind it, then speaks this line (the bell after an intro that ran long). */
+function annSpeak(beats,pri=1,{after=false}={}){
+ if(MUTE||CATCHUP||!window.speechSynthesis)return false;
+ if(ANN.busy&&(pri<ANN.pri||(pri===ANN.pri&&pri<3)))return false;
+ ANN.pri=pri;
+ if(after&&ANN.busy){ANN.q=beats.slice();return true}
+ annStop();ANN.pri=pri;ANN.q=beats.slice();ANN.busy=true;annNext(ANN.gen);return true}
+function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=false;ANN.pri=-1;return}
+ const B=typeof b==='string'?{s:b}:b;
+ if(B.fx==='roar')play('cheer',1.3);else if(B.fx)play(B.fx);
+ if(!B.s){ANN.timer=setTimeout(()=>annNext(g),B.pause||300);return}
+ const u=new SpeechSynthesisUtterance(B.s),v=annVoice();if(v){u.voice=v;u.lang=v.lang}
+ const nat=v&&/natural|online|google|enhanced|premium/i.test(v.name);
+ u.rate=Math.max(.5,Math.min(1.6,(B.r??.92)*(nat?1:.95)));u.pitch=Math.max(.1,Math.min(2,(B.p??1)*(nat?.84:.72)));u.volume=1;
+ let done=false;const next=()=>{if(done||g!==ANN.gen)return;done=true;clearTimeout(ANN.timer);ANN.timer=setTimeout(()=>annNext(g),B.pause??140)};
+ u.onend=next;u.onerror=next;
+ ANN.timer=setTimeout(next,1800+B.s.length*95/u.rate); /* some browsers never fire onend */
+ try{speechSynthesis.speak(u)}catch(e){next()}}
+/* how the announcer says each stock: ring name and where it fights out of */
+const RING={NVDA:['NVIDIA','Santa Clara, California'],TSLA:['Tesla','Austin, Texas'],AAPL:['Apple','Cupertino, California'],
+ MSFT:['Microsoft','Redmond, Washington'],META:['Meta','Menlo Park, California'],GOOGL:['Alphabet','Mountain View, California'],
+ AMZN:['Amazon','Seattle, Washington'],MSTR:['Strategy','Tysons Corner, Virginia'],SNDK:['SanDisk','Milpitas, California'],
+ SPCX:['SpaceX','Starbase, Texas'],ORCL:['Oracle','Austin, Texas'],BE:['Bloom Energy','San Jose, California'],
+ SKHY:['S K Hynix','Icheon, South Korea'],PYPL:['PayPal','San Jose, California'],RDDT:['Reddit','San Francisco, California'],
+ LULU:['Lululemon','Vancouver, British Columbia'],HOOD:['Robinhood','Menlo Park, California'],COIN:['Coinbase'],CRCL:['Circle','New York City'],
+ AMD:['A M D','Santa Clara, California'],PLTR:['Palantir','Denver, Colorado'],NFLX:['Netflix','Los Gatos, California'],HIMS:['Hims and Hers','San Francisco, California']};
+const ORD=['one','two','three','four','five'];
+function ringName(t){t=t?.t||t;if(RING[t])return RING[t][0];
+ const n=(F[t]?.n||t).replace(/\s*\(.*\)$/,'').replace(/,?\s+(Inc|Corp|Corporation|Holdings|Ltd|plc|Co|Company|Class [A-C])\.?$/i,'').replace(/\s*x?Stock$/i,'').trim();
+ return n&&n!==t?n:t.split('').join(' ')}
+function ringNick(t){t=t?.t||t;const k=F[t]?.nick;return k&&k.toLowerCase()!==ringName(t).toLowerCase()&&k!==t?k:null}
+function dollars(p){if(!(p>0))return null;return p>=10?Math.round(p)+' dollars':p.toFixed(2)+' dollars'}
+/* the big pre-fight introduction. lvl 2: the full ring intro (about 30 seconds), 1: both corners with nicknames
+   (about 10 seconds), 0: a quick face-off. */
+function annIntro(A,B,W_,lvl){
+ const long=lvl>=2,intro=(t,first)=>{const out=[{s:first?pick(['Introducing first,','In the green corner,','In this corner,']):pick(['And their opponent,','And in the opposite corner,','And across the ring,']),r:.86,pause:220}];
+  const home=RING[t]?.[1],p=F[t]?.live?dollars(F[t].p):null,k=ringNick(t);
+  if(home&&long)out.push({s:'fighting out of '+home+',',r:.92,pause:160});
+  if(p&&long)out.push({s:'weighing in at '+p+' a share,',r:.92,pause:260});
+  if(k)out.push({s:k+'!',r:.82,p:1.05,pause:140});
+  out.push({s:ringName(t)+'!',r:.6,p:1.18,pause:700,fx:'roar'});return out};
+ if(!lvl)return annSpeak([{s:ringName(A),r:.72,p:1.12,pause:120},{s:'versus',r:.8,p:.85,pause:120},{s:ringName(B)+'!',r:.68,p:1.15,fx:'roar'}],3);
+ const open=pick([[{s:'Ladies and gentlemen...',r:.72,p:.92,pause:300},{s:'traders of every time zone!',r:.85,pause:450}],
+  [{s:'Live...',r:.65,p:.9,pause:250},{s:'from the order books of Base...',r:.8,pause:300},{s:'this is Ticker Kombat!',r:.78,p:1.1,pause:450,fx:'roar'}],
+  [{s:'The pools are deep...',r:.8,pause:200},{s:'the gas is cheap...',r:.8,pause:200},{s:'and this arena is sold out!',r:.82,p:1.1,pause:450,fx:'roar'}],
+  [{s:'Welcome...',r:.65,p:.9,pause:250},{s:'to the main event!',r:.78,p:1.08,pause:450,fx:'roar'}]]);
+ const bo=W_?.bo===3?[{s:'This contest is scheduled... for three rounds!',r:.82,pause:450}]:W_?[{s:'One round. One minute. Winner takes all!',r:.85,pause:450}]:[];
+ if(!long)return annSpeak([{fx:'pa',pause:250},...intro(A,1),...intro(B,0)],3);
+ annSpeak([{fx:'pa',pause:350},...open,...bo,...intro(A,1),...intro(B,0),{s:pick(['Traders... lock in your picks!','Back your fighter... the bell is coming!','Place your bets... and hold on tight!']),r:.85,pause:200}],3)}
+function annRound(r,bo,rw,A,B){
+ const s=[{s:'Round '+(ORD[r]||r+1)+'!',r:.62,p:1.12,pause:300}];
+ if(rw&&rw.a!==rw.b){const [l,w1,w2]=rw.a>rw.b?[A,rw.a,rw.b]:[B,rw.b,rw.a];s.push({s:ringName(l)+' leads, '+ORD[w1-1]+' round'+(w1>1?'s':'')+' to '+(w2?ORD[w2-1]:'none')+'!',r:.88,pause:250})}
+ else if(rw&&rw.a+rw.b>0)s.push({s:'All square on the scorecards!',r:.88,pause:250});
+ if(r+1===bo)s.push({s:'The final round... everything on the line!',r:.8,p:1.05});
+ annSpeak(s,3)}
+function annBell(r,bo){annSpeak([{s:r&&r+1===bo?pick(['Final round... fight!','Last round... let it fly!']):r?pick(['Fight!','Back to work... fight!']):pick(['Fight!','Ring the bell... and fight!','Let the trading... begin!']),r:.78,p:1.12}],4,{after:true})}
+function annRoundBell(r){annSpeak([{s:pick(["That's the bell!",'There goes the bell!']),r:.8,p:1.05,pause:250},{s:'Round '+(ORD[r]||r+1)+' is in the books... and the scorecards are on the chain.',r:.9}],3)}
+function annRoundWin(W,r){annSpeak([{s:'Round '+(ORD[r]||r+1)+' goes to...',r:.78,pause:450},{s:ringName(W)+'!',r:.62,p:1.15,fx:'roar'}],4)}
+function annEven(r){annSpeak([{s:'Round '+(ORD[r]||r+1)+' is dead even!',r:.85}],4)}
+function annNoContest(){annSpeak([{s:'No contest!',r:.75,p:1.05,pause:250},{s:'Every bet goes back to its owner.',r:.9}],4)}
+function annWin(W,how){const k=ringNick(W);
+ annSpeak([{s:pick(['And your winner...','Ladies and gentlemen... your winner...','The fight is over... and your winner...']),r:.72,pause:550},
+  ...(how?[{s:how+',',r:.85,pause:250}]:[]),...(k?[{s:k+'!',r:.8,p:1.05,pause:150}]:[]),{s:ringName(W)+'!',r:.58,p:1.2,fx:'roar'}],4)}
+function annKO(W,L){const k=ringNick(W);
+ annSpeak([{s:pick([ringName(L)+' hits the canvas!',ringName(L)+' is down!','Timber! '+ringName(L)+' goes down!']),r:.9,p:1.12,pause:250},
+  {s:pick(["It's all over!","Stop the fight! It's over!",'They will not get up!']),r:.8,p:1.08,pause:450},{s:'Your winner... by knockout...',r:.72,pause:450},
+  ...(k?[{s:k+'!',r:.8,p:1.05,pause:150}]:[]),{s:ringName(W)+'!',r:.56,p:1.2,fx:'roar'}],5)}
+/* color commentary: small, throttled callouts during the round */
+function annCall(kind,f,x){
+ const N=ringName(f),now=performance.now(),mv=String(x||'').split(' ').map(w=>/^[A-Z0-9]{2,3}$/.test(w)?w:w.toLowerCase()).join(' ');
+ const L={big:[`What a shot by ${N}!`,`${N} lands a haymaker!`,`${N} with a bomb!`,`Oh! ${N} rocks them!`],
+  move:[`${N}... with the ${mv}!`,`${mv}! from ${N}!`],
+  whale:[`A whale just jumped in for ${N}!`,`Big money for ${N}!`],
+  combo3:[`${N} is stringing them together!`,`${N} with the combination!`],combo5:[`Five straight! ${N} is on fire!`],combo8:[`${N} is unstoppable!`,`Somebody stop ${N}!`],
+  stumble:[`${N} is wobbled!`,`${N} is on shaky legs!`],lead:[`${N} takes the lead!`,`And now ${N} is in front!`],
+  danger:[`${N} is in big trouble!`,`${N} is hanging on by a thread!`]}[kind];if(!L)return;
+ const pri=kind==='move'||kind==='whale'||kind==='combo8'?2:1;
+ if(pri===1&&(now-ANN.last1<6000||Math.random()>.65))return;
+ if(kind==='move'&&now-ANN.last2<5000)return;
+ if(annSpeak([{s:pick(L),r:kind==='move'?.8:.95,p:1.05}],pri)){ANN.last1=now;if(pri===2)ANN.last2=now}}
+function say(text){annSpeak([{s:text,r:.85}],2)}
 const play=(k,...a)=>{if(!AC||MUTE||CATCHUP)return;try{SFX[k](...a)}catch(e){}};
 function crowdBed(){}
 
@@ -538,6 +640,7 @@ function tick(){
   else if(atk.combo>0&&atk.combo%4===0)special(atk,def,2,atk.combo+' HITS IN A ROW');
   else if(bps>KO*1e4*.08)play('heavy');else play('jab',bps);
   if(atk.combo>=3)play('combo',atk.combo);
+  if(atk.combo===3||atk.combo===5||atk.combo===8)annCall('combo'+atk.combo,atk);else if(big)annCall('big',atk);
   if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
  if(ev){G.log.unshift({t:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
@@ -546,7 +649,8 @@ function tick(){
     Without tick data it falls back to the true return gap, never the punch-capped running total. */
  const tq=S.watch&&G.src.ticks?G.src.ticks(S.watch.start):null,lead=S.watch?(tq?(tq.a-tq.b)*1e-4:raw):ng;
  a.hp=100*(1-Math.min(1,Math.max(0,-lead)/KO));b.hp=100*(1-Math.min(1,Math.max(0,lead)/KO));
- for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp}
+ for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp;if(f.hp<30&&!f.warn){f.warn=1;annCall('danger',f)}}
+ {const ls=lead>KO*.12?'a':lead<-KO*.12?'b':null;if(ls&&ls!==G.ldr){if(G.ldr&&G.elapsed>4000)annCall('lead',G[ls]);G.ldr=ls}}
  if(Math.abs(ng)>=KO&&!S.watch)end(ng>0?'a':'b',true);
  else if(G.elapsed>=G.len)end(lead>0?'a':lead<0?'b':null,!!S.watch&&Math.abs(lead)>=KO);
 }
@@ -557,7 +661,7 @@ function tickM(pa,pb){
  for(const f of [a,b]){
   const big=Math.abs(f.lastR)>KO*.12;
   if(big&&f.lastR>0){G.banner={s:f.f.mv,c:f.f.c,t:0};G.flash=.35;f.jv=Math.max(f.jv,1.25);burst(f.rx,f.ry-120*f.sc,f.f.c,26);play('special',f.f.mv)}
-  if(big&&f.lastR<0){f.st=1;G.shake=10;burst(f.rx,f.ry,'#c9a27a',18);G.txt.push({x:f.rx,y:f.ry-200*f.sc,s:`STUMBLE ${(f.lastR*1e4).toFixed(0)} BPS`,c:'#ff3b5c',t:0});play('stumble')}
+  if(big&&f.lastR<0){f.st=1;G.shake=10;burst(f.rx,f.ry,'#c9a27a',18);annCall('stumble',f);G.txt.push({x:f.rx,y:f.ry-200*f.sc,s:`STUMBLE ${(f.lastR*1e4).toFixed(0)} BPS`,c:'#ff3b5c',t:0});play('stumble')}
  }
  const near=Math.abs(a.rx-b.rx)<70;
  if(near&&Math.abs(d)>KO/200){
@@ -649,7 +753,8 @@ const SP_HIT={dash:.45,slam:.72,beam:.35,spin:.5,warp:.62,rain:.45,rocket:.78,gr
 function special(atk,def,n,why){
  if(G.sp&&G.sp.t<G.sp.dur)return false;
  const [name,k,glyph]=moveset(atk.t)[n];G.sp={atk,def,k,glyph:glyph||'$',t:0,dur:SP_DUR[k],hit:false};
- G.banner={s:name,c:atk.f.c,t:0,sub:why};G.flash=.45;G.crowd=1;play('special',name);return true}
+ G.banner={s:name,c:atk.f.c,t:0,sub:why};G.flash=.45;G.crowd=1;play('special',name);
+ annCall(/^WHALE/.test(why||'')?'whale':'move',atk,name);return true}
 function spPose(f){const P={dx:0,dy:0,rot:0,a:1};const S_=G.sp;if(!S_)return P;
  const u=Math.min(1,S_.t/S_.dur),dir=f.dir,e=Math.sin(Math.PI*u),gap=236;
  if(f===S_.atk){
@@ -803,8 +908,12 @@ function launchRound(){
  const wait=W_?Math.max(0,W_.start*1000-Date.now()):0;G.waitUntil=W_?performance.now()+wait:0;
  const srcP=W_?cardSource(W_):prepFeed(A,B);
  [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
+ G.ldr=null;if(!W_||!W_.r)G.rw={a:0,b:0};
+ /* the announcer: the full ring intro when there is time before the first bell, a quick face-off otherwise, a round call between rounds */
+ if(W_&&W_.r)setTimeout(()=>{if(G.t0===t0)annRound(W_.r,W_.bo,G.rw,G.a,G.b)},Math.max(0,wait-6500));
+ else{const lvl=wait>=34000?2:wait>=13000?1:0,ms=[0,13000,34000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
-  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
+  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
 $('#go').onclick=start;
 let HERO=store.hero||'pts';
@@ -820,16 +929,19 @@ function end(w,ko){
  if(w&&!G.mar){const W_=G[w],L_=G[w==='a'?'b':'a'];G.sp=null;if(ko){special(W_,L_,0,'FINISHER');setTimeout(()=>{G.slow=1;celebrate(W_,true)},1300)}else setTimeout(()=>celebrate(W_,!S.watch),700)}
  const L=w?G[w==='a'?'b':'a']:null;if(L&&ko)L.ko=.001;
  play(!w?'decision':ko?(G.mar?'lapped':'ko'):(G.mar?'closing':'decision'));
+ if(!G.mar)setTimeout(()=>{if(!w)annSpeak([{s:"That's the bell! This one is a draw!",r:.85}],4);else if(ko)annKO(G[w],G[w==='a'?'b':'a']);else annWin(G[w],'by decision')},ko?600:300);
  setTimeout(()=>result(w,ko),(ko?3600:2800)+(w&&!G.mar&&!S.watch?3200:0)); // fight wins: let the victory routine play first
 }
 /* A watched round's minute is over. The arena's own read can differ from the contract's (it scores the
    pool's 5s average at each end), so wait for the onchain score, play the winner's celebration, then
    open the round card. If the score is slow to land, open the card anyway after 2.5 minutes. */
 function endWatched(w,ko){
- const W_=S.watch,t0=G.t0;S.phase='ko';G.over={w:null,ko:false,t:0,scoring:1};G.src?.close();G.slow=1;play('decision');
+ const W_=S.watch,t0=G.t0;S.phase='ko';G.over={w:null,ko:false,t:0,scoring:1};G.src?.close();G.slow=1;play('decision');annRoundBell(W_.r);
  const done=(ow,oko,label,fin)=>{if(G.t0!==t0||S.watch!==W_)return;
   G.over={w:ow,ko:oko,t:0,label,on:1};const L=ow?G[ow==='a'?'b':'a']:null;
   if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=.001;play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
+  if(!fin&&ow&&G.rw)G.rw[ow]++;
+  setTimeout(()=>{if(G.t0!==t0)return;if(oko)annKO(G[ow],L);else if(fin&&ow)annWin(G[ow],/TOTAL MARGIN/.test(label||'')?'on total margin':'on the scorecards');else if(ow)annRoundWin(G[ow],W_.r);else if(label==='NO CONTEST')annNoContest();else if(label&&/LEVEL/.test(label))annEven(W_.r)},oko?600:200);
   setTimeout(()=>{if(G.t0!==t0||S.watch!==W_)return;if(fin||W_.r+1>=W_.bo)result(ow,oko,{label,fin});else nextWatched(label)},ow?(oko?5200:fin?4600:3800):2200)};
  const id=W_.id,ask=async()=>{if(G.t0!==t0||S.watch!==W_)return;
   try{if(RADDR){const f=words(await call(RADDR,'0x46d8090e'+id.toString(16).padStart(64,'0'))),n=Number(u(f[4])),res=Number(u(f[8]));
@@ -847,7 +959,7 @@ function endWatched(w,ko){
 function nextWatched(label){const W_=S.watch;if(!W_)return;
  const r=W_.r+1,st=W_.start+120;Object.assign(W_,{r,start:st,end:st+60});
  G.over=null;G.cel=null;G.sp=null;G.slow=1;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
- for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,combo:0,punch:0,hit:0,st:0});
+ for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,combo:0,punch:0,hit:0,st:0,warn:0});
  G.brk={label,r,sub:oncTxt()};G.onc=null;launchRound()}
 /* the contract's numbers for the round it just scored: each stock's start-to-end move (1 tick is about 0.01%) */
 function oncTxt(){const o=G.onc;if(!o)return '';const p=x=>(x>=0?'+':'−')+Math.abs(x*100).toFixed(3)+'%';
@@ -1787,7 +1899,7 @@ $('#wbtn').onclick=connect;
  eth=r.provider;acct=r.accounts[0];$('#wbtn').textContent=short(acct);
  if(eth.on){eth.on('chainChanged',onChain);eth.on('accountsChanged',onAccts)}
  await refreshChain();loadMain()})();
-const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'🔊';if(OUT)OUT.gain.value=m?0:.9;if(m&&window.speechSynthesis)speechSynthesis.cancel()};
+const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'🔊';if(OUT)OUT.gain.value=m?0:.9;if(m)annStop()};
 setMute(MUTE);$('#mute').onclick=()=>{audioInit();setMute(!MUTE);if(!MUTE)play('select')};
 $('#mainread').onclick=readStocks;
 $('#meA').onclick=()=>backMain(0);$('#meB').onclick=()=>backMain(1);$('#meclaim').onclick=claimMain;
@@ -1795,7 +1907,7 @@ loadMain();setInterval(loadMain,60000);
 
 $('#pts').textContent=fmt(S.pts);renderSel();renderLB();setInterval(renderLB,60000);requestAnimationFrame(frame);
 setInterval(loadRoster,60000);loadRoster().then(()=>{const n=Object.keys(POOL).filter(t=>POOL[t].tier!=='none').length;$('#feedtag').textContent=n>=2?'● LIVE ONCHAIN PRICES · BASE POOLS · 24/7':'SIMULATED TICKS · PRICES '+(FERR.prices||'unavailable').toUpperCase()});
-if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,celebrate,pair(A,B){for(const t of [A,B])if(!F[t])addFighter({t});G.a=mk(A,1);G.b=mk(B,-1)}}; /* test hook */
+if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,celebrate,ann:{annIntro,annRound,annKO,annWin,annRoundWin,annRoundBell,annVoice},pair(A,B){for(const t of [A,B])if(!F[t])addFighter({t});G.a=mk(A,1);G.b=mk(B,-1)}}; /* test hook */
 }
 </script>
 
