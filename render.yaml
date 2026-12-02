@@ -31,7 +31,7 @@ services:
         sync: false
       - key: ELEVENLABS_API_KEY # optional: ring announcer voice from ElevenLabs (unset = browser speech); clips cache in DATA_DIR/voice
         sync: false
-      - key: ELEVENLABS_VOICE_ID # optional: the announcer's voice (Voice ID from ElevenLabs' voice page)
+      - key: ELEVENLABS_VOICE_ID # optional: the announcer voice id, or several comma-separated (Name:id ok) to rotate announcers per fight
         sync: false
       - key: DATA_DIR
         value: /var/data

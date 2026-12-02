@@ -40,3 +40,16 @@ test('a line is rendered once, then served from cache', async () => {
   assert.equal(calls, 1);
   assert.equal((await voice.clip('Free speech please', 0, '1.1.1.1')).code, 400);
 });
+
+test('several voices: each announcer renders its own clip, the index wraps', async () => {
+  process.env.ELEVENLABS_VOICE_ID = 'Hype:voiceAAAAAAAA, voiceBBBBBBBB';
+  const urls = [];
+  global.fetch = async (url) => { urls.push(url); return { ok: true, arrayBuffer: async () => new Uint8Array(1000).buffer }; };
+  assert.ok((await voice.clip('Round three!', 0, '3.3.3.3', null, 0)).buf);
+  assert.ok((await voice.clip('Round three!', 0, '3.3.3.3', null, 1)).buf);
+  assert.ok((await voice.clip('Round three!', 0, '3.3.3.3', null, 3)).buf); // 3 wraps to voice 1: cached
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /voiceAAAAAAAA/);
+  assert.match(urls[1], /voiceBBBBBBBB/);
+  delete process.env.ELEVENLABS_VOICE_ID;
+});
