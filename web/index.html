@@ -983,7 +983,10 @@ function drawFighter(f,t){
  if(LK0.gear)gearFront(LK0.gear,y0,c,d,dir,t);
  cx.fillStyle='#00113d';rr(-36,-170+y0,72,34,8);cx.fill();
  cx.fillStyle=c;cx.font='15px Bungee';cx.textAlign='center';cx.fillText(f.t,0,-147+y0);
- {const im=logoImg(f.t);if(im){cx.save();cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.fillStyle='#fff';cx.fill();cx.clip();cx.drawImage(im,-16,-122+y0,32,32);cx.restore();cx.lineWidth=3;cx.strokeStyle='#00113d';cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.stroke()}}
+ const LP=LOGO_AT[f.t]||['chest'];
+ if(LP[0]==='chest')drawLogo(f.t,0,-106+y0,19,'#00113d',3);
+ else if(LP[0]==='body')drawLogo(f.t,dir*LP[1],LP[2]+y0,LP[3],d);
+ else if(LP[0]==='screen'){cx.fillStyle='#16181d';rr(-17,-130+y0,34,50,7);cx.fill();cx.fillStyle='#2b2f38';rr(-14,-126+y0,28,42,5);cx.fill();drawLogo(f.t,0,-105+y0,11,'#2b2f38',1.5)}
  // head
  const hy=-250+y0,hdx=M?0:Z.hd;
  const htl=DP&&DP.head||0;if(htl){cx.save();cx.translate(0,hy+60);cx.rotate(dir*htl);cx.translate(0,-(hy+60))}
@@ -994,18 +997,45 @@ function drawFighter(f,t){
  headShape(LK.head,hy,c,d);
  drawEyes(LK.eye,hy,dir,hh>.3||f.ko,t);
  if(LK.gear==='buds'||LK.gear==='vr'||LK.gear==='pin')gearHead(LK.gear,hy,c,d,dir,t);
- acc(f,hy,c,d,LK.acc,t);cx.restore();if(htl)cx.restore();
+ acc(f,hy,c,d,LK.acc,t);if(LP[0]==='head')drawLogo(f.t,dir*LP[1],hy+LP[2],LP[3],d);cx.restore();if(htl)cx.restore();
  // front arm (punch): spring-loaded, shoots out and snaps back past rest
  const pr=p>0?springReach(p)*RCH:0,fk=fake>0?Math.sin(fake*Math.PI)*52:0,reach=fk>0?Math.max(pr,fk):Math.max(pr,-14);
  const ext=Math.max(0,reach)/RCH,guardY=-206+y0+Math.sin(t/260+1)*3; // lead hand up by the chin until it fires
  const fist=M?[dir*(50+reach),-185+y0]:[dir*(44+reach),guardY+(-185+y0-guardY)*Math.min(1,ext*1.6)+(f.combo%3===2?-30*p:0)];
  if(M){cx.strokeStyle=c;cx.lineWidth=22;cx.beginPath();cx.moveTo(dir*24,-182+y0);cx.lineTo(fist[0]-dir*10,fist[1]);cx.stroke();
   cx.fillStyle='#ffd60a';cx.beginPath();cx.arc(fist[0],fist[1],21,0,7);cx.fill();cx.fillStyle='#b38f00';cx.beginPath();cx.arc(fist[0]-dir*6,fist[1]+6,8,0,7);cx.fill()}
- else{const L=DP&&DP.lead;drawArm([dir*26+dir*ext*8,-184+y0],L?[dir*L[0],L[1]+y0]:fist,c,22,dir,'#ffd60a',true);
+ else{const L=DP&&DP.lead,FP=L?[dir*L[0],L[1]+y0]:fist;drawArm([dir*26+dir*ext*8,-184+y0],FP,c,22,dir,'#ffd60a',true);
+  if(LP[0]==='fist')drawLogo(f.t,FP[0]+dir*3,FP[1]-2,13,'#b38f00',2);
   if(DP&&DP.mic){const mx=dir*(L[0]+6),my=L[1]+y0+30;cx.fillStyle='#333';rr(mx-5,my,10,26,4);cx.fill();cx.fillStyle='#bbb';cx.beginPath();cx.arc(mx,my,9,0,7);cx.fill()}}
  if(p>.3){cx.strokeStyle='#ffffffaa';cx.lineWidth=3;for(let i=0;i<3;i++){cx.beginPath();cx.moveTo(fist[0]-dir*(30+i*14),fist[1]-12+i*12);cx.lineTo(fist[0]-dir*(60+i*18),fist[1]-12+i*12);cx.stroke()}}
  cx.restore();cx.textAlign='left';cx.restore();cx.globalAlpha=1;
 }
+/* where each fighter wears its token logo, picked to suit its build:
+   chest = the default plate; body = [x forward of center, y]; head = [x, y below the top of the head]; fist = on the lead glove; screen = a glowing device on the chest */
+const LOGO_AT={
+ NVDA:['fist'],                 /* the Chip Golem hits with its logo */
+ TSLA:['head',0,6,10],           /* hood badge on the dome */
+ AAPL:['screen'],               /* a phone held to the chest */
+ MSFT:['body',-60,-190,12],     /* on its cloud */
+ META:['head',26,28,10],         /* side of the VR headset */
+ GOOGL:['head',30,-12,8],       /* inside the map pin */
+ AMZN:['body',-61,-176,11],     /* shipping label on the parcel */
+ MSTR:['body',30,-118,12],      /* the coin on its belly */
+ SNDK:['body',31,-99,9],        /* printed on the USB stick */
+ SPCX:['head',0,-4,10],          /* on the nose cone */
+ ORCL:['body',-58,-172,11],      /* on the database stack */
+ BE:['head',0,8,9],             /* in the middle of the flower */
+ SKHY:['body',-60,-176,11],      /* on the HBM stack */
+ AMD:['body',-58,-174,11],       /* the CPU's lid */
+ COIN:['head',0,-16,12],        /* the coin on its head */
+ PLTR:['head',0,-18,10],        /* seen in the orb */
+ HOOD:['fist'],                 /* the outlaw's glove */
+ NFLX:['body',30,-114,10],       /* on the popcorn bucket */
+ CRCL:['head',0,-16,12]         /* the coin on its head */
+};
+function drawLogo(t,x,y,r,ring,lw=2){const im=logoImg(t);if(!im)return;
+ cx.save();cx.beginPath();cx.arc(x,y,r,0,7);cx.fillStyle='#fff';cx.fill();cx.clip();cx.drawImage(im,x-r*.84,y-r*.84,r*1.68,r*1.68);cx.restore();
+ cx.lineWidth=lw;cx.strokeStyle=ring||'#00113d';cx.beginPath();cx.arc(x,y,r,0,7);cx.stroke()}
 /* product gear: worn on the back (drawn behind the torso) */
 function gearBack(g,y0,c,d,dir,t){
  const bx=-dir*46,by=-196+y0;cx.save();
@@ -1034,7 +1064,7 @@ function gearFront(g,y0,c,d,dir,t){
 function gearHead(g,hy,c,d,dir,t){
  if(g==='buds'){cx.fillStyle='#fff';for(const sx of [-1,1]){rr(sx*38-4,hy+26,8,14,4);cx.fill();cx.fillRect(sx*38-2,hy+38,4,12)}}
  if(g==='vr'){cx.fillStyle='#1c1e21';rr(-40,hy+14,80,28,10);cx.fill();cx.fillStyle='#0081fb';rr(-34,hy+20,68,8,4);cx.fill();cx.fillStyle='#1c1e21';cx.fillRect(-40,hy+6,80,6)}
- if(g==='pin'){cx.fillStyle='#ea4335';cx.beginPath();cx.arc(30,hy-12,9,Math.PI,0);cx.lineTo(30,hy+4);cx.closePath();cx.fill();cx.fillStyle='#fff';cx.beginPath();cx.arc(30,hy-12,3.5,0,7);cx.fill()}
+ if(g==='pin'){const px=dir*30;cx.fillStyle='#ea4335';cx.beginPath();cx.arc(px,hy-12,10,Math.PI,0);cx.lineTo(px,hy+6);cx.closePath();cx.fill();cx.fillStyle='#fff';cx.beginPath();cx.arc(px,hy-12,3.5,0,7);cx.fill()}
 }
 function headShape(h,hy,c,d){
  cx.fillStyle=c;
