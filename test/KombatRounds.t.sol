@@ -562,4 +562,19 @@ contract KombatRoundsTest {
         (address ba, address bb) = kr.getBridges(c);
         require(ba == address(wb) && bb == address(0), "only side A bridged");
     }
+
+    /// The owner can set the fee anywhere from 0% to 15%, and it applies to the pot at settlement.
+    function test_feeOwnerSettableUpTo15Percent() public {
+        kr.setFee(0, treasury);
+        _eq(kr.feeBps(), 0, "0%");
+        kr.setFee(1500, treasury);
+        _eq(kr.feeBps(), 1500, "15%");
+        vm.expectRevert(KombatRounds.BadParams.selector);
+        kr.setFee(1501, treasury);
+        kr.setFee(500, treasury);
+        uint256 id = _bet(alice, single, 0, 4e6);
+        _bet(bob, single, 1, 6e6);
+        _round(id, 0, 1010, -1995); // NVDA wins
+        _eq(kr.claimable(id, alice), 9_500000, "pot 10 minus 5%");
+    }
 }
