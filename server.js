@@ -293,10 +293,32 @@ function json(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
+let fightProv = null;
 async function api(url, res) {
   const sym = (url.searchParams.get('sym') || '').toUpperCase();
   try {
     if (url.pathname === '/api/leaderboard') return json(res, 200, require('./leaderboard').board());
+    if (url.pathname === '/api/fightbets') {
+      // Every wager on one KombatRounds fight, from its Backed events (the house wallet's seed is marked).
+      const id = url.searchParams.get('id') || '';
+      if (!/^\d{1,40}$/.test(id) || !process.env.ROUNDS) return json(res, 400, { error: 'id=<fight id>' });
+      return json(res, 200, await cached('fb' + id, 5000, async () => {
+        const { ethers } = require('ethers');
+        const prov = fightProv || (fightProv = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true }));
+        const head = await prov.getBlockNumber();
+        const topic = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256)
+        const logs = await prov.getLogs({ address: process.env.ROUNDS, topics: [topic, ethers.toBeHex(BigInt(id), 32)], fromBlock: Math.max(0, head - 9000), toBlock: head });
+        let house = null;
+        try { if (process.env.HOUSE_PRIVATE_KEY) house = new ethers.Wallet(process.env.HOUSE_PRIVATE_KEY).address.toLowerCase(); } catch (e) { /* no house */ }
+        const bets = logs.map((l) => {
+          const w = l.data.slice(2).match(/.{64}/g) || [];
+          const who = '0x' + l.topics[2].slice(26).toLowerCase();
+          return { who, side: Number(BigInt('0x' + w[0])), usd: Number(BigInt('0x' + w[1])) / 1e6, tx: l.transactionHash, house: who === house };
+        });
+        const pot = (k) => +bets.filter((x) => x.side === k).reduce((t, x) => t + x.usd, 0).toFixed(2);
+        return { id, bets, potA: pot(0), potB: pot(1) };
+      }));
+    }
     if (url.pathname === '/api/mybets') {
       const a = (url.searchParams.get('addr') || '').toLowerCase();
       if (!/^0x[0-9a-f]{40}$/.test(a)) return json(res, 400, { error: 'addr=0x…' });

@@ -93,6 +93,16 @@ main{padding-block:16px 40px}
 .hud button{pointer-events:auto;font:400 15px/1 Bungee,sans-serif}
 .grid{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px;margin-top:18px}
 .panel{background:var(--panel);border:2px solid var(--edge);border-radius:14px;padding:16px}
+details.how summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}details.how summary::-webkit-details-marker{display:none}
+details.how summary h3{margin:0}details.how summary::after{content:'＋';color:var(--y);font-weight:800;margin-left:auto}details.how[open] summary::after{content:'－'}details.how[open] summary{margin-bottom:8px}
+#mstats{margin:12px 0 0}#mstats .cols{display:grid;grid-template-columns:1fr 1.4fr;gap:14px}@media(max-width:700px){#mstats .cols{grid-template-columns:1fr}}
+#mstats h4{margin:0 0 6px;font:10px/1.2 'Press Start 2P',monospace;color:var(--mute)}
+#mstats .pot{font:12px/1.4 'Press Start 2P',monospace;color:#fff;margin-bottom:6px}
+#mstats ul{list-style:none;margin:0;padding:0;max-height:220px;overflow:auto;font-size:13px}
+#mstats li{display:flex;gap:8px;align-items:baseline;padding:4px 0;border-bottom:1px solid #ffffff14}
+#mstats li .tm{font:9px 'Press Start 2P',monospace;color:var(--mute);flex:none;width:40px}
+#mstats li.me{color:var(--y);font-weight:800}#mstats li a{color:inherit}
+#mstats .buy{color:#00e58f}#mstats .sell{color:#ff3b5c}#mstats .mv{margin-left:auto;text-align:right;color:#fff;font-weight:700}
 .panel h3{font:400 18px/1.1 Bungee,sans-serif;margin:0 0 8px;color:var(--y)}
 .panel p{margin:0 0 8px;color:#dfe6ff;font-size:15px}
 .panel ol{margin:0;padding-left:20px;color:#dfe6ff;font-size:15px}
@@ -160,9 +170,16 @@ main{padding-block:16px 40px}
     <div class="ov" id="resv" hidden><div class="card res" id="rescard"></div></div>
   </div>
 
+  <section class="panel" id="mstats" hidden>
+    <h3 id="mstitle">Match stats</h3>
+    <div class="cols">
+      <div><h4>WAGERS</h4><div class="pot" id="mspot"></div><ul id="mswag"></ul></div>
+      <div><h4>TRADES THAT MOVED THE FIGHT</h4><ul id="mslog"><li><span class="tm"></span>Waiting for the first trade…</li></ul></div>
+    </div>
+  </section>
   <div class="grid">
-    <section class="panel">
-      <h3>How a punch lands</h3>
+    <details class="panel how">
+      <summary><h3>How a punch lands</h3></summary>
       <ol>
         <li>Each fighter is a Coinbase tokenized stock on Base, priced live from its deepest Base DEX pool. Click a ticker mid-fight to see the pool.</li>
         <li>Every tick, whichever stock outperforms the other throws a hit. Bigger moves hit harder, and jumps fire the fighter's special.</li>
@@ -170,7 +187,7 @@ main{padding-block:16px 40px}
         <li>Winners split the pool. Flip the hero to <b>Real USDC</b> and that pool is real money, settled onchain.</li>
       </ol>
       <p class="note">Prices: every tick comes from onchain trades in each stock's deepest Base pool, 24/7. A stock only fights while its pool has traded $1k+ in the last 5 minutes. Points fights are free. Real USDC fights run nonstop and settle onchain from each pool's time-weighted price, so one trade can't swing a round. If no pool is reachable, ticks are simulated and labelled.</p>
-    </section>
+    </details>
     <section class="panel" id="mainevent">
       <h3>Main event · real USDC</h3>
       <div id="me" class="mono">Loading today's bout from Base…</div>
@@ -197,14 +214,14 @@ main{padding-block:16px 40px}
 {
 const $=s=>document.querySelector(s);
 const F={
- NVDA:{n:'NVIDIA',nick:'The Chip Golem',c:'#76d100',d:'#2f6b00',p:182.4,mv:'GPU OVERCLOCK',acc:'pins',addr:'0xb20000000000000000000078ee7ce2fE4908108C'},
- TSLA:{n:'Tesla',nick:'Ludicrous Mode',c:'#ff2a3d',d:'#7a0010',p:398.78,mv:'LUDICROUS DASH',acc:'bolt',addr:'0xb2000000000000000000001e800a7f5189430cD0'},
- AAPL:{n:'Apple',nick:'The Walled Garden',c:'#d9e1ee',d:'#6b7891',p:231.2,mv:'ONE MORE THING',acc:'leaf',addr:'0xb200000000000000000000C2e324d24d7eEcd1fb'},
- MSFT:{n:'Microsoft',nick:'Blue Screen',c:'#19b6ff',d:'#005a8c',p:506.1,mv:'BLUE SCREEN SLAM',acc:'pane',addr:'0xB200000000000000000000Ab99cFa739E253872B'},
- META:{n:'Meta',nick:'The Pivot',c:'#9b7bff',d:'#3d1f9e',p:718.5,mv:'PIVOT KICK',acc:'loop',addr:'0xb2000000000000000000008bC8786B856E61707C'},
- GOOGL:{n:'Alphabet',nick:'Page Rank',c:'#ffc414',d:'#8a5a00',p:276.03,mv:'PAGE RANK PUNCH',acc:'dots',addr:'0xb2000000000000000000002D0BA3164cc74f58B7'},
- AMZN:{n:'Amazon',nick:'Same-Day',c:'#ff9a1f',d:'#7a3d00',p:224.8,mv:'SAME-DAY UPPERCUT',acc:'smile',addr:'0xb200000000000000000000d9192b6B456483C2E8'},
- MSTR:{n:'Strategy',nick:'The Treasury',c:'#ff6a2b',d:'#7a2100',p:81.54,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
+ NVDA:{n:'NVIDIA',nick:'The Chip Golem',c:'#76b900',d:'#1f2a05',p:182.4,mv:'GPU OVERCLOCK',acc:'pins',addr:'0xb20000000000000000000078ee7ce2fE4908108C'},
+ TSLA:{n:'Tesla',nick:'Ludicrous Mode',c:'#e82127',d:'#171a20',p:398.78,mv:'LUDICROUS DASH',acc:'bolt',addr:'0xb2000000000000000000001e800a7f5189430cD0'},
+ AAPL:{n:'Apple',nick:'The Walled Garden',c:'#dfe3ea',d:'#3a3d44',p:231.2,mv:'ONE MORE THING',acc:'leaf',addr:'0xb200000000000000000000C2e324d24d7eEcd1fb'},
+ MSFT:{n:'Microsoft',nick:'Blue Screen',c:'#00a4ef',d:'#0b3f73',p:506.1,mv:'BLUE SCREEN SLAM',acc:'pane',addr:'0xB200000000000000000000Ab99cFa739E253872B'},
+ META:{n:'Meta',nick:'The Pivot',c:'#1877f2',d:'#0a2f7a',p:718.5,mv:'PIVOT KICK',acc:'loop',addr:'0xb2000000000000000000008bC8786B856E61707C'},
+ GOOGL:{n:'Alphabet',nick:'Page Rank',c:'#4285f4',d:'#1a3a8a',p:276.03,mv:'PAGE RANK PUNCH',acc:'dots',addr:'0xb2000000000000000000002D0BA3164cc74f58B7'},
+ AMZN:{n:'Amazon',nick:'Same-Day',c:'#ff9900',d:'#232f3e',p:224.8,mv:'SAME-DAY UPPERCUT',acc:'smile',addr:'0xb200000000000000000000d9192b6B456483C2E8'},
+ MSTR:{n:'Strategy',nick:'The Treasury',c:'#f7931a',d:'#4a2500',p:81.54,mv:'LEVERAGE LARIAT',acc:'horn',addr:'0xb2000000000000000000004884b426556b92883d'}
 };
 /* Each fighter's robot is themed on its company: head shape, eyes, headgear and colors. Generic shapes only (no
    company logos are drawn here). Stocks without an entry get a mix picked from their ticker, so no two look alike.
@@ -212,25 +229,26 @@ const F={
    eye:  visor | twin | mono | led
    acc:  pins bolt leaf pane loop dots smile horn contacts fins ring petals chip coin orb feather arrow antenna crown */
 const THEME={
- NVDA:{head:'box',eye:'led',acc:'pins'},TSLA:{head:'dome',eye:'visor',acc:'bolt'},AAPL:{head:'round',eye:'twin',acc:'leaf'},
- MSFT:{head:'box',eye:'visor',acc:'pane'},META:{head:'round',eye:'visor',acc:'loop'},GOOGL:{head:'dome',eye:'twin',acc:'dots'},
- AMZN:{head:'box',eye:'visor',acc:'smile'},MSTR:{head:'hex',eye:'mono',acc:'horn'},
- SNDK:{head:'notch',eye:'led',acc:'contacts',c:'#ff3b3b',d:'#6e0b0b',nick:'The Memory Card',mv:'FLASH WRITE'},
- SPCX:{head:'cone',eye:'mono',acc:'fins',c:'#e8edf5',d:'#33405e',nick:'Liftoff',mv:'MAX Q SMASH'},
- ORCL:{head:'round',eye:'visor',acc:'ring',c:'#ff4433',d:'#701008',nick:'The Database',mv:'TABLE DROP'},
- BE:{head:'round',eye:'twin',acc:'petals',c:'#3fd0a8',d:'#0d5c47',nick:'Fuel Cell',mv:'BLOOM BURST'},
- SKHY:{head:'box',eye:'led',acc:'chip',c:'#ff8a1f',d:'#73350a',nick:'The Stack',mv:'HBM HAYMAKER'},
- AMD:{head:'hex',eye:'visor',acc:'arrow',c:'#f04a4a',d:'#5c0f0f',nick:'Red Team',mv:'CORE COUNT COMBO'},
- COIN:{head:'round',eye:'mono',acc:'coin',c:'#3d74ff',d:'#0d2a8a',nick:'The Exchange',mv:'ORDER BOOK SLAM'},
- PLTR:{head:'dome',eye:'mono',acc:'orb',c:'#c9d1e0',d:'#2e3648',nick:'The Seer',mv:'FORESIGHT STRIKE'},
- HOOD:{head:'round',eye:'twin',acc:'feather',c:'#36e05a',d:'#0b5a1b',nick:'The Outlaw',mv:'ZERO FEE FLURRY'},
- NFLX:{head:'tv',eye:'visor',acc:'antenna',c:'#ff3048',d:'#5e0812',nick:'Binge Bot',mv:'NEXT EPISODE'},
- CRCL:{head:'round',eye:'twin',acc:'coin',c:'#5fb8ff',d:'#123f6b',nick:'Stable Hands',mv:'PEG PUNCH'}
+ NVDA:{head:'box',eye:'led',acc:'pins',gear:'gpu',belt:['#76b900','#111']},TSLA:{head:'dome',eye:'visor',acc:'bolt',gear:'battery',belt:['#e82127','#fff','#171a20']},
+ AAPL:{head:'round',eye:'twin',acc:'leaf',gear:'buds',belt:['#fff','#a2aaad','#3a3d44']},MSFT:{head:'box',eye:'visor',acc:'pane',gear:'cloud',belt:['#f25022','#7fba00','#00a4ef','#ffb900']},
+ META:{head:'round',eye:'visor',acc:'loop',gear:'vr',belt:['#0081fb','#0064e0','#fff']},GOOGL:{head:'dome',eye:'twin',acc:'dots',gear:'pin',belt:['#4285f4','#ea4335','#fbbc04','#34a853']},
+ AMZN:{head:'box',eye:'visor',acc:'smile',gear:'parcel',belt:['#ff9900','#232f3e']},MSTR:{head:'hex',eye:'mono',acc:'horn',gear:'btc',belt:['#f7931a','#fff']},
+ SNDK:{head:'notch',eye:'led',acc:'contacts',c:'#e2231a',d:'#5e0905',nick:'The Memory Card',mv:'FLASH WRITE',gear:'usb',belt:['#e2231a','#fff']},
+ SPCX:{head:'cone',eye:'mono',acc:'fins',c:'#e8edf5',d:'#33405e',nick:'Liftoff',mv:'MAX Q SMASH',gear:'jet',belt:['#e8edf5','#111','#005288']},
+ ORCL:{head:'round',eye:'visor',acc:'ring',c:'#c74634',d:'#4a120c',nick:'The Database',mv:'TABLE DROP',gear:'db',belt:['#c74634','#fff']},
+ BE:{head:'round',eye:'twin',acc:'petals',c:'#3fd0a8',d:'#0d5c47',nick:'Fuel Cell',mv:'BLOOM BURST',gear:'cells',belt:['#3fd0a8','#ffd60a']},
+ SKHY:{head:'box',eye:'led',acc:'chip',c:'#f47725',d:'#6e2a05',nick:'The Stack',mv:'HBM HAYMAKER',gear:'hbm',belt:['#f47725','#e31837']},
+ AMD:{head:'hex',eye:'visor',acc:'arrow',c:'#ed1c24',d:'#1a1a1a',nick:'Red Team',mv:'CORE COUNT COMBO',gear:'cpu',belt:['#ed1c24','#111']},
+ COIN:{head:'round',eye:'mono',acc:'coin',c:'#0052ff',d:'#001d66',nick:'The Exchange',mv:'ORDER BOOK SLAM',gear:'btc',belt:['#0052ff','#fff']},
+ PLTR:{head:'dome',eye:'mono',acc:'orb',c:'#c9d1e0',d:'#2e3648',nick:'The Seer',mv:'FORESIGHT STRIKE',gear:'cape',belt:['#111','#fff']},
+ HOOD:{head:'round',eye:'twin',acc:'feather',c:'#00c805',d:'#063d0a',nick:'The Outlaw',mv:'ZERO FEE FLURRY',gear:'quiver',belt:['#00c805','#111']},
+ NFLX:{head:'tv',eye:'visor',acc:'antenna',c:'#e50914',d:'#141414',nick:'Binge Bot',mv:'NEXT EPISODE',gear:'popcorn',belt:['#e50914','#111']},
+ CRCL:{head:'round',eye:'twin',acc:'coin',c:'#5fb8ff',d:'#123f6b',nick:'Stable Hands',mv:'PEG PUNCH',gear:'coin',belt:['#5fb8ff','#fff']}
 };
 const HEADS=['box','round','dome','hex','notch','tv'],EYES=['visor','twin','mono','led'],
  ACCS=['pins','bolt','leaf','pane','loop','dots','horn','contacts','ring','petals','chip','coin','orb','feather','arrow','antenna','crown'];
 const looks=t=>{const k=[...t].reduce((h,c)=>(h*131+c.charCodeAt(0))>>>0,17),T=THEME[t]||{};
- return {head:T.head||HEADS[k%HEADS.length],eye:T.eye||EYES[(k>>>4)%EYES.length],acc:T.acc||ACCS[(k>>>8)%ACCS.length]}};
+ return {head:T.head||HEADS[k%HEADS.length],eye:T.eye||EYES[(k>>>4)%EYES.length],acc:T.acc||ACCS[(k>>>8)%ACCS.length],gear:T.gear||null,belt:T.belt||null}};
 for(const t in THEME){const T=THEME[t];if(F[t])F[t].acc=T.acc}
 const CARD=[['NVDA','TSLA'],['AAPL','AMZN'],['META','GOOGL'],['MSTR','AMZN']];let BOUTS=[...CARD];
 const POOL={};/* ticker -> {tier, liq, dex} from /api/roster */
@@ -466,7 +484,7 @@ cv.addEventListener('click',e=>{const h=hudAt(e);if(!h)return;const pr=POOL[h.f.
 
 let G;function resetScene(){
  const [A,B]=curPair();
- G={a:mk(A,1),b:mk(B,-1),t0:0,ticks:0,gap:0,hist:[[0,0]],fx:[],txt:[],shake:0,flash:0,banner:null,slow:1,over:null,elapsed:0,crowd:0,mar:S.mode==='marathon',scroll:0,obs:[],spawn:{a:500,b:900}};
+ G={a:mk(A,1),b:mk(B,-1),t0:0,ticks:0,gap:0,hist:[[0,0]],fx:[],txt:[],shake:0,flash:0,banner:null,slow:1,over:null,elapsed:0,crowd:0,mar:S.mode==='marathon',scroll:0,log:[],obs:[],spawn:{a:500,b:900}};
  Object.assign(G.a,{rx:400,ry:408,sc:.74});Object.assign(G.b,{rx:400,ry:482,sc:.88});
 }
 function mk(t,dir){return{t,dir,f:F[t],p0:F[t].p,p:F[t].p,hp:100,ghost:100,punch:0,hit:0,combo:0,ko:0,x:0,rx:0,ry:0,sc:1,jy:0,jv:0,st:0,lastR:0,face:1}}
@@ -482,18 +500,19 @@ function tick(){
  const nx=G.src.next();if(nx&&nx[0]>0&&nx[1]>0){a.p=nx[0];b.p=nx[1]}
  if(G.mar)return tickM(pa,pb);
  const ra=a.p/a.p0-1,rb=b.p/b.p0-1,raw=ra-rb,d=Math.max(-KO*.35,Math.min(KO*.35,raw-(G.raw??0)));G.raw=raw;const ng=G.gap+d;G.gap=ng;G.ticks++;G.hist.push([ra,rb]);
- const ev=G.src.ev;G.src.ev=null;
+ const ev=G.src.ev;G.src.ev=null;let mv=null; /* what this trade did, for the match stats log */
  const ad=Math.abs(d),thr=Math.min(KO/130,(G.vol||KO)*.35);if(ad>0){G.vol=G.vol?G.vol*.9+ad*.1:ad;G.nmv=(G.nmv||0)+1}
  if(ev){G.lastHit=performance.now();const f=G[ev.side],sz=ev.usd!=null?(ev.usd>=1000?'$'+(ev.usd/1000).toFixed(1)+'k':'$'+Math.round(ev.usd)):'';
   G.txt.push({x:ev.side==='a'?VW/2-235:VW/2+235,y:340,s:`${ev.buy?'BUY':'SELL'} ${f.t} ${sz}`.trim(),c:ev.buy?'#00e58f':'#ff3b5c',t:0})}
  if(ev&&ad<=thr){const up=(ev.side==='a')===ev.buy,[atk,def]=up?[a,b]:[b,a];
-  atk.punch=.55;def.hit=.35;burst(VW/2+(def===a?-80:80),255,atk.f.c,6);play('jab',.3)}
+  atk.punch=.55;def.hit=.35;burst(VW/2+(def===a?-80:80),255,atk.f.c,6);play('jab',.3);mv=`${atk.t} jab`}
  if(ev&&ev.usd!=null){G.usdAvg=G.usdAvg?G.usdAvg*.9+ev.usd*.1:ev.usd;
-  if(ev.usd>=Math.max(1500,G.usdAvg*4)){const up=(ev.side==='a')===ev.buy;special(up?a:b,up?b:a,1,`WHALE ${ev.buy?'BUY':'SELL'} $${(ev.usd/1000).toFixed(1)}K`)}}
+  if(ev.usd>=Math.max(1500,G.usdAvg*4)){const up=(ev.side==='a')===ev.buy;special(up?a:b,up?b:a,1,`WHALE ${ev.buy?'BUY':'SELL'} $${(ev.usd/1000).toFixed(1)}K`);mv=`${(up?a:b).t} whale special`}}
  if(ad>thr){
   const [atk,def]=d>0?[a,b]:[b,a];
   atk.punch=1;def.hit=1;atk.combo++;def.combo=0;atk.ia=null;def.ia=null;
   const bps=ad*1e4,big=ad>KO*.17||(G.nmv>8&&ad>G.vol*3.5&&ad>KO/80);reactHit(atk,def,big);
+  mv=`${atk.t} ${big?'special':bps>KO*1e4*.08?'heavy punch':'punch'} · ${bps<10?bps.toFixed(1):bps.toFixed(0)} bps`;
   const hx=def===a?-80:80;
   burst(VW/2+hx,255,atk.f.c,big?40:14);
   G.txt.push({x:VW/2+hx*.9,y:236,s:`-${bps<10?bps.toFixed(1):bps.toFixed(0)} BPS`,c:'#fff',t:0});
@@ -505,6 +524,7 @@ function tick(){
   if(atk.combo>=3)play('combo',atk.combo);
   if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
+ if(ev){G.log.unshift({t:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
  a.hp=100*(1-Math.min(1,Math.max(0,-ng)/KO));b.hp=100*(1-Math.min(1,Math.max(0,ng)/KO));
  for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp}
  if(Math.abs(ng)>=KO&&!S.watch)end(ng>0?'a':'b',true);
@@ -934,7 +954,9 @@ function drawFighter(f,t){
  if(CP.arm)f.punch=Math.max(f.punch,CP.arm*.9);
  const fake=IP.arm*.9; // taunts and feints: shadow punches at half reach, so they never look like they land
  const Z=(!M&&f.spr)||{bx:0,hd:0,wr:0,lu:0},sq=Math.min(.08,Math.abs(Z.vbx||0)*.06); // squash on a hard knock
- const bodyX=base-dir*hh*10+Z.bx+Z.lu+shuffle+SP.dx+CP.dx,air=M?0:Math.max(0,-(SP.dy+CP.dy));
+ const bodyX=base-dir*hh*10+Z.bx+Z.lu+shuffle+SP.dx+CP.dx,air=M?0:Math.max(0,-(SP.dy+CP.dy));f._bx=bodyX;
+ /* a punch's full reach is whatever it takes to land on the opponent's torso from where both stand now */
+ const opp=M?null:(f===G.a?G.b:G.a),gapX=opp&&opp._bx!=null?Math.abs(opp._bx-bodyX):236,RCH=M?105:Math.max(60,Math.min(300,gapX-80));
  if(!M&&(f.sit||0)>.01){cx.save();cx.globalAlpha=Math.min(1,f.sit*1.5);cx.fillStyle='#5a3a1e';cx.fillRect(bodyX-26,gy-40,52,8);cx.fillStyle='#3d2712';cx.fillRect(bodyX-22,gy-32,6,32);cx.fillRect(bodyX+16,gy-32,6,32);cx.restore()} /* corner stool */
  /* the shadow stays on the floor: it only shrinks and fades as the fighter leaves the ground */
  if(!M&&!f.ko){const k=Math.max(.35,1-air/160);cx.save();cx.globalAlpha=SP.a*(.25*k+.05);cx.fillStyle='#000';cx.beginPath();cx.ellipse(bodyX-(Z.bx+Z.lu)*.35,gy+2,64*k,12*k,0,0,7);cx.fill();cx.restore()}
@@ -953,9 +975,12 @@ function drawFighter(f,t){
  if(M){const sh=[dir*-20,-180+y0];cx.strokeStyle=d;cx.lineCap='round';cx.lineWidth=20;cx.beginPath();cx.moveTo(sh[0],sh[1]);cx.lineTo(dir*24,-150+y0);cx.stroke();
   cx.fillStyle='#ffd60a';cx.beginPath();cx.arc(dir*30,-152+y0,17,0,7);cx.fill()}
  else{const R=DP&&DP.rear;drawArm([-dir*22,-182+y0],R?[dir*R[0],R[1]+y0]:[dir*(28+(1-hh)*6),-170+y0+Math.sin(t/240)*4],d,18,dir,'#ffd60a',false)} // rear hand guards the body
+ const LK0=looks(f.t);if(LK0.gear)gearBack(LK0.gear,y0,c,d,dir,t);
  // torso
  const tg=cx.createLinearGradient(-50,0,50,0);tg.addColorStop(0,dir>0?c:d);tg.addColorStop(1,dir>0?d:c);
  cx.fillStyle=tg;rr(-48,-200+y0,96,124,24);cx.fill();
+ if(LK0.belt){const B=LK0.belt,w=96/B.length;cx.save();rr(-48,-200+y0,96,124,24);cx.clip();B.forEach((k,i)=>{cx.fillStyle=k;cx.fillRect(-48+i*w,-86+y0,w+.5,10)});cx.restore()}
+ if(LK0.gear)gearFront(LK0.gear,y0,c,d,dir,t);
  cx.fillStyle='#00113d';rr(-36,-170+y0,72,34,8);cx.fill();
  cx.fillStyle=c;cx.font='15px Bungee';cx.textAlign='center';cx.fillText(f.t,0,-147+y0);
  {const im=logoImg(f.t);if(im){cx.save();cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.fillStyle='#fff';cx.fill();cx.clip();cx.drawImage(im,-16,-122+y0,32,32);cx.restore();cx.lineWidth=3;cx.strokeStyle='#00113d';cx.beginPath();cx.arc(0,-106+y0,19,0,7);cx.stroke()}}
@@ -968,10 +993,11 @@ function drawFighter(f,t){
  if(LK.acc==='fins'||LK.acc==='petals')accBack(LK.acc,hy,c,d,t);
  headShape(LK.head,hy,c,d);
  drawEyes(LK.eye,hy,dir,hh>.3||f.ko,t);
+ if(LK.gear==='buds'||LK.gear==='vr'||LK.gear==='pin')gearHead(LK.gear,hy,c,d,dir,t);
  acc(f,hy,c,d,LK.acc,t);cx.restore();if(htl)cx.restore();
  // front arm (punch): spring-loaded, shoots out and snaps back past rest
- const pr=p>0?springReach(p)*105:0,fk=fake>0?Math.sin(fake*Math.PI)*52:0,reach=fk>0?Math.max(pr,fk):Math.max(pr,-14);
- const ext=Math.max(0,reach)/105,guardY=-206+y0+Math.sin(t/260+1)*3; // lead hand up by the chin until it fires
+ const pr=p>0?springReach(p)*RCH:0,fk=fake>0?Math.sin(fake*Math.PI)*52:0,reach=fk>0?Math.max(pr,fk):Math.max(pr,-14);
+ const ext=Math.max(0,reach)/RCH,guardY=-206+y0+Math.sin(t/260+1)*3; // lead hand up by the chin until it fires
  const fist=M?[dir*(50+reach),-185+y0]:[dir*(44+reach),guardY+(-185+y0-guardY)*Math.min(1,ext*1.6)+(f.combo%3===2?-30*p:0)];
  if(M){cx.strokeStyle=c;cx.lineWidth=22;cx.beginPath();cx.moveTo(dir*24,-182+y0);cx.lineTo(fist[0]-dir*10,fist[1]);cx.stroke();
   cx.fillStyle='#ffd60a';cx.beginPath();cx.arc(fist[0],fist[1],21,0,7);cx.fill();cx.fillStyle='#b38f00';cx.beginPath();cx.arc(fist[0]-dir*6,fist[1]+6,8,0,7);cx.fill()}
@@ -979,6 +1005,36 @@ function drawFighter(f,t){
   if(DP&&DP.mic){const mx=dir*(L[0]+6),my=L[1]+y0+30;cx.fillStyle='#333';rr(mx-5,my,10,26,4);cx.fill();cx.fillStyle='#bbb';cx.beginPath();cx.arc(mx,my,9,0,7);cx.fill()}}
  if(p>.3){cx.strokeStyle='#ffffffaa';cx.lineWidth=3;for(let i=0;i<3;i++){cx.beginPath();cx.moveTo(fist[0]-dir*(30+i*14),fist[1]-12+i*12);cx.lineTo(fist[0]-dir*(60+i*18),fist[1]-12+i*12);cx.stroke()}}
  cx.restore();cx.textAlign='left';cx.restore();cx.globalAlpha=1;
+}
+/* product gear: worn on the back (drawn behind the torso) */
+function gearBack(g,y0,c,d,dir,t){
+ const bx=-dir*46,by=-196+y0;cx.save();
+ if(g==='gpu'){cx.fillStyle='#1b1b1b';rr(bx-26,by-8,52,40,6);cx.fill();for(const ox of [-12,12]){cx.fillStyle='#333';cx.beginPath();cx.arc(bx+ox,by+12,10,0,7);cx.fill();cx.strokeStyle='#76b900';cx.lineWidth=2;cx.beginPath();for(let i=0;i<3;i++){const a=t/120+i*2.1;cx.moveTo(bx+ox,by+12);cx.lineTo(bx+ox+Math.cos(a)*9,by+12+Math.sin(a)*9)}cx.stroke()}}
+ if(g==='parcel'){cx.fillStyle='#c8955a';rr(bx-28,by-4,56,52,4);cx.fill();cx.fillStyle='#e9c48f';cx.fillRect(bx-28,by+16,56,8);cx.strokeStyle='#232f3e';cx.lineWidth=3;cx.beginPath();cx.arc(bx,by+30,12,.35,Math.PI-.35);cx.stroke()}
+ if(g==='jet'){cx.fillStyle='#c9d1e0';for(const ox of [-12,12]){rr(bx+ox-8,by,16,58,6);cx.fill()}const fl=14+Math.sin(t/50)*6;cx.fillStyle='#ffb020';for(const ox of [-12,12]){cx.beginPath();cx.moveTo(bx+ox-6,by+58);cx.lineTo(bx+ox,by+58+fl);cx.lineTo(bx+ox+6,by+58);cx.fill()}}
+ if(g==='db'){for(let i=0;i<3;i++){const yy=by+i*16;cx.fillStyle=i%2?'#a8382a':'#c74634';cx.fillRect(bx-22,yy,44,16);cx.fillStyle='#e8705f';cx.beginPath();cx.ellipse(bx,yy,22,6,0,0,7);cx.fill()}}
+ if(g==='cells'){for(let i=0;i<5;i++){cx.fillStyle=i%2?'#0d5c47':'#7dffcf';cx.fillRect(bx-24,by+i*10,48,8)}}
+ if(g==='hbm'){for(let i=0;i<5;i++){cx.fillStyle=i%2?'#73350a':'#f47725';rr(bx-24+i*2,by+i*9,48-i*4,8,2);cx.fill()}}
+ if(g==='cpu'){cx.fillStyle='#c0c8d8';for(let i=0;i<5;i++){cx.fillRect(bx-26,by+4+i*8,6,3);cx.fillRect(bx+20,by+4+i*8,6,3)}cx.fillStyle='#222';rr(bx-20,by,40,44,4);cx.fill();cx.fillStyle='#ed1c24';rr(bx-10,by+12,20,20,2);cx.fill()}
+ if(g==='cape'){cx.fillStyle='#111';cx.beginPath();cx.moveTo(bx-20,by);cx.lineTo(bx+20,by);cx.lineTo(bx+28+Math.sin(t/300)*4,by+120);cx.lineTo(bx-30,by+120);cx.fill()}
+ if(g==='quiver'){cx.fillStyle='#6b3e1f';rr(bx-12,by-4,24,60,6);cx.fill();cx.strokeStyle='#ddd';cx.lineWidth=2;for(const ox of [-6,0,6]){cx.beginPath();cx.moveTo(bx+ox,by-4);cx.lineTo(bx+ox+4,by-26);cx.stroke();cx.fillStyle='#00c805';cx.fillRect(bx+ox+2,by-28,5,6)}}
+ if(g==='cloud'){cx.fillStyle='#fff';for(const [ox,oy,r] of [[-14,8,12],[0,0,16],[14,8,12]]){cx.beginPath();cx.arc(bx+ox,by+oy,r,0,7);cx.fill()}cx.fillRect(bx-26,by+8,52,12)}
+ cx.restore();
+}
+/* product gear worn on the front */
+function gearFront(g,y0,c,d,dir,t){
+ cx.save();
+ if(g==='battery'){const x=dir*30,y=-140+y0,lv=.6+.4*Math.sin(t/700);cx.fillStyle='#171a20';rr(x-8,y,16,40,3);cx.fill();cx.fillStyle='#3cff6e';cx.fillRect(x-5,y+3+34*(1-lv),10,34*lv);cx.fillStyle='#171a20';cx.fillRect(x-4,y-4,8,4)}
+ if(g==='btc'){cx.fillStyle='#f7931a';cx.beginPath();cx.arc(dir*30,-118+y0,11,0,7);cx.fill();cx.fillStyle='#fff';cx.font='13px Bungee';cx.textAlign='center';cx.fillText('B',dir*30,-113+y0)}
+ if(g==='usb'){cx.fillStyle='#c0c8d8';rr(dir*24,-130+y0,14,22,2);cx.fill();cx.fillStyle='#e2231a';rr(dir*22,-112+y0,18,26,3);cx.fill()}
+ if(g==='popcorn'){const x=dir*30,y=-128+y0;cx.fillStyle='#fff';cx.beginPath();cx.arc(x-5,y,6,0,7);cx.arc(x+5,y,6,0,7);cx.arc(x,y-5,6,0,7);cx.fill();cx.fillStyle='#e50914';cx.beginPath();cx.moveTo(x-10,y);cx.lineTo(x+10,y);cx.lineTo(x+7,y+22);cx.lineTo(x-7,y+22);cx.fill()}
+ cx.restore();
+}
+/* product gear on the head */
+function gearHead(g,hy,c,d,dir,t){
+ if(g==='buds'){cx.fillStyle='#fff';for(const sx of [-1,1]){rr(sx*38-4,hy+26,8,14,4);cx.fill();cx.fillRect(sx*38-2,hy+38,4,12)}}
+ if(g==='vr'){cx.fillStyle='#1c1e21';rr(-40,hy+14,80,28,10);cx.fill();cx.fillStyle='#0081fb';rr(-34,hy+20,68,8,4);cx.fill();cx.fillStyle='#1c1e21';cx.fillRect(-40,hy+6,80,6)}
+ if(g==='pin'){cx.fillStyle='#ea4335';cx.beginPath();cx.arc(30,hy-12,9,Math.PI,0);cx.lineTo(30,hy+4);cx.closePath();cx.fill();cx.fillStyle='#fff';cx.beginPath();cx.arc(30,hy-12,3.5,0,7);cx.fill()}
 }
 function headShape(h,hy,c,d){
  cx.fillStyle=c;
@@ -1525,6 +1581,7 @@ function watchCard(i,minR=0,fid=null){const c=RC.cards.find(x=>x.i===i),s=RC.st[
  const nr=nextRound(c,s,minR);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,poolA:c.poolA,poolB:c.poolB,bridgeA:c.bridgeA,bridgeB:c.bridgeB,...nr};start();watchBet();$('#leave').hidden=false;
+ try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){window.scrollTo(0,0)}
  if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
  try{return await swapSource(W.A,W.B,{label:`ROUND ${W.r+1}${W.bo===3?'/3':''} · EVERY SWAP`,ko:W.ko,len:60000},W.poolA,W.poolB,W.bridgeA,W.bridgeB)}catch(e){console.warn('[swaps]',e)}
@@ -1544,8 +1601,8 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
     {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))))}
     if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN FIGHT · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS AND LEVEL ON TOTAL MARGIN, SO EVERY STAKE GOES BACK`:'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK');big='NO CONTEST'}
-    else if(res===1||res===2){const wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}`:'',tb=c.bo===3&&!ko&&wa===wb;
-     m=tb?`ONCHAIN RESULT · LEVEL ${wa}–${wb} ON ROUNDS, SO THE TIE-BREAK DECIDED IT: ${wn} HAD THE BIGGER TOTAL PRICE LEAD ACROSS ALL ROUNDS`:`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}`:''}`;big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`}
+    else if(res===1||res===2){const lv=Math.max(0,Number(u(f[4]))-wa-wb),wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}${lv?`, ${lv} LEVEL`:''}`:'',tb=c.bo===3&&!ko&&wa===wb;
+     m=tb?`ONCHAIN RESULT · LEVEL ${wa}–${wb} ON ROUNDS, SO THE TIE-BREAK DECIDED IT: ${wn} HAD THE BIGGER TOTAL PRICE LEAD ACROSS ALL ROUNDS`:`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}${lv?`, LEVEL ${lv} (A ROUND IS LEVEL WHEN NEITHER STOCK OUTMOVES THE OTHER BY A TICK)`:''}`:''}`;big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`}
     const mine=myR.filter(r=>BigInt(r.id)===fid&&raddrOf(r)===RADDR.toLowerCase());
     if(mine.length&&acct){const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(fid))+pad(acct)))[0]);
      you=res===3?`YOUR STAKE COMES BACK${cl>0n?' · '+usd(cl):''}`:cl>0n?`YOU WON ${usd(cl)} · COLLECT IT ON THE FIGHT CARDS`:mine.some(r=>r.side===res-1)?'YOU WON · PAID':'YOUR SIDE LOST THIS ONE'}}catch(e){}
@@ -1567,6 +1624,23 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
  el.onclick=e=>{const b=e.target.closest('[data-bk]');if(b){audioInit();backRound(ci,Number(b.dataset.bk))}};
  draw();BRK=setInterval(draw,2000);
 }
+/* ---------- match stats under the arena: the fight's wagers (yours marked) and every trade with the move it caused ---------- */
+let MS={id:null,bets:null,at:0,logV:-1};
+function renderStats(){
+ const box=$('#mstats');const on=S.phase!=='sel'&&G&&!G.mar;box.hidden=!on;if(!on)return;
+ $('#mstitle').textContent=`Match stats · ${G.a.t} vs ${G.b.t}`;
+ const me=(typeof acct==='string'&&acct||'').toLowerCase(),tm=ms=>{const d=new Date(ms);return d.toTimeString().slice(3,8)};
+ if(S.watch){const id=String(S.watch.id);
+  if(MS.id!==id||Date.now()-MS.at>5000){MS.id=id;MS.at=Date.now();fetchT('/api/fightbets?id='+id,6000).then(r=>r.ok?r.json():null).then(j=>{if(j&&MS.id===id){MS.bets=j;MS.logV=-1}}).catch(()=>{})}
+  const j=MS.id===id?MS.bets:null;
+  if(j&&MS.logV!==-2){MS.logV=-2;
+   $('#mspot').textContent=`${G.a.t} $${j.potA.toFixed(2)} · ${G.b.t} $${j.potB.toFixed(2)}`;
+   $('#mswag').innerHTML=j.bets.length?j.bets.slice().reverse().map(x=>`<li class="${x.who===me?'me':''}"><span class="tm">${x.house?'HOUSE':''}</span><span>${x.who===me?'You':x.house?'House seed':esc(short(x.who))} backed <b>${esc(x.side?G.b.t:G.a.t)}</b></span><span class="mv"><a href="${SCAN}/tx/${esc(x.tx)}" target="_blank" rel="noopener">$${x.usd.toFixed(2)} ↗</a></span></li>`).join(''):'<li>No wagers on this fight yet.</li>'}
+ }else{$('#mspot').textContent='POINTS FIGHT';$('#mswag').innerHTML=`<li class="me"><span class="tm"></span><span>You backed <b>${esc((S.side==='b'?G.b:G.a).t)}</b></span><span class="mv">${fmt(S.stake)} pts</span></li>`}
+ if(G.logV!==MS.lv){MS.lv=G.logV;const L=G.log||[];
+  $('#mslog').innerHTML=L.length?L.slice(0,40).map(e=>`<li><span class="tm">${tm(e.t)}</span><span class="${e.buy?'buy':'sell'}">${e.buy?'BUY':'SELL'} ${esc(e.side)}${e.usd!=null?' $'+(e.usd>=1000?(e.usd/1000).toFixed(1)+'k':e.usd.toFixed(0)):''}</span><span class="mv">${e.tx?`<a href="${SCAN}/tx/${esc(e.tx)}" target="_blank" rel="noopener">${esc(e.mv)} ↗</a>`:esc(e.mv)}</span></li>`).join(''):'<li><span class="tm"></span>Waiting for the first trade…</li>'}
+}
+setInterval(renderStats,700);
 function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
 $('#rclaim').onclick=claimRounds;
 (async()=>{
