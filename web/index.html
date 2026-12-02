@@ -173,7 +173,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
   <section class="panel" id="mstats" hidden>
     <h3 id="mstitle">Match stats</h3>
     <div class="cols">
-      <div><h4>WAGERS</h4><div class="pot" id="mspot"></div><ul id="mswag"></ul></div>
+      <div><h4>WAGERS</h4><div class="pot" id="mspot"></div><div id="msyou" class="mono" style="color:var(--grn);font-size:12px;margin:0 0 6px" hidden></div><ul id="mswag"></ul></div>
       <div><h4>TRADES THAT MOVED THE FIGHT</h4><ul id="mslog"><li><span class="tm"></span>Waiting for the first trade…</li></ul></div>
     </div>
   </section>
@@ -1872,7 +1872,14 @@ function renderStats(){
   if(j&&MS.logV!==-2){MS.logV=-2;
    $('#mspot').textContent=`${G.a.t} $${j.potA.toFixed(2)} · ${G.b.t} $${j.potB.toFixed(2)}`;
    $('#mswag').innerHTML=j.bets.length?j.bets.slice().reverse().map(x=>`<li class="${x.who===me?'me':''}"><span class="tm">${x.house?'HOUSE':''}</span><span>${x.who===me?'You':x.house?'House seed':esc(short(x.who))} backed <b>${esc(x.side?G.b.t:G.a.t)}</b></span><span class="mv"><a href="${SCAN}/tx/${esc(x.tx)}" target="_blank" rel="noopener">$${x.usd.toFixed(2)} ↗</a></span></li>`).join(''):'<li>No wagers on this fight yet.</li>'}
- }else{$('#mspot').textContent='POINTS FIGHT';$('#mswag').innerHTML=`<li class="me"><span class="tm"></span><span>You backed <b>${esc((S.side==='b'?G.b:G.a).t)}</b></span><span class="mv">${fmt(S.stake)} pts</span></li>`}
+ }
+ /* your expected payout if your side wins, right now: same shared-pool math and fee as the contract's claimable */
+ const yb=$('#msyou');let yh='';
+ if(S.watch){const s=RC.st[S.watch.card],m=s&&String(s.id)===String(S.watch.id)?myStake(s.id)&&MY[String(s.id)]:null;
+  if(m&&m.aA+m.aB>0n){const net=(Number(s.amtA)+Number(s.amtB))*KEEP,pay=k=>{const t=Number(k?s.shB:s.shA);return t?BigInt(Math.floor(net*Number(k?m.sB:m.sA)/t)):0n};
+   yh='YOUR PAYOUT IF YOU WIN, RIGHT NOW<br>'+[[0,G.a.t,m.aA],[1,G.b.t,m.aB]].filter(x=>x[2]>0n).map(([k,t,a])=>{const p=pay(k);return `${esc(t)} wins: ${usd(p)} on ${usd(a)} (${(Number(p)/Number(a)).toFixed(2)}x)`}).join('<br>')+'<br><span style="color:var(--mute)">Changes as bets come in.</span>'}}
+ if(yb.__h!==yh){yb.__h=yh;yb.innerHTML=yh;yb.hidden=!yh}
+ if(!S.watch){$('#mspot').textContent='POINTS FIGHT';$('#mswag').innerHTML=`<li class="me"><span class="tm"></span><span>You backed <b>${esc((S.side==='b'?G.b:G.a).t)}</b></span><span class="mv">${fmt(S.stake)} pts</span></li>`}
  if(G.logV!==MS.lv){MS.lv=G.logV;const L=G.log||[];
   $('#mslog').innerHTML=L.length?L.slice(0,40).map(e=>`<li><span class="tm">${tm(e.t)}</span><span class="${e.buy?'buy':'sell'}">${e.buy?'BUY':'SELL'} ${esc(e.side)}${e.usd!=null?' $'+(e.usd>=1000?(e.usd/1000).toFixed(1)+'k':e.usd.toFixed(0)):''}</span><span class="mv">${e.tx?`<a href="${SCAN}/tx/${esc(e.tx)}" target="_blank" rel="noopener">${esc(e.mv)} ↗</a>`:esc(e.mv)}</span></li>`).join(''):'<li><span class="tm"></span>Waiting for the first trade…</li>'}
 }
