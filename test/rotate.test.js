@@ -56,3 +56,35 @@ test('a retired card comes back only when its KO matches the one wanted now', as
   assert.deepStrictEqual(diff.map((x) => x[0]), ['addCard']);
   assert.strictEqual(diff[0][1][7], 15n * 10n ** 8n);
 });
+
+test('a stock under the $ volume floor never rotates in', async () => {
+  const roster = [stock('META', 1), stock('GOOGL', 3), { ...stock('NVDA', 5), volOk: false }, stock('SNDK', 7), stock('AAPL', 8)];
+  const cards = [{ i: 0, A: 'META', B: 'GOOGL', poolA: addr(2), poolB: addr(4), bo: 3, ko: 10n ** 9n, live: true }];
+  const sent = await run(cards, roster, koConfig({}));
+  const add = sent.find((x) => x[0] === 'addCard');
+  assert.ok(add);
+  assert.ok(![add[1][0], add[1][2]].includes(addr(5)), 'NVDA is under the floor');
+});
+
+test('an unstaked card with a thin stock retires even with nothing to replace it', async () => {
+  const roster = [stock('META', 1), { ...stock('GOOGL', 3), volOk: false }];
+  const cards = [{ i: 0, A: 'META', B: 'GOOGL', poolA: addr(2), poolB: addr(4), bo: 3, ko: 10n ** 9n, live: true }];
+  const f = fake(cards);
+  const t = startRotation({ rounds: addr(9), key: KEY, roster: async () => roster, ko: koConfig({}), contract: f.contract, book: f.book, prep: async () => {},
+    idleWindows: 99, afterFights: 0, firstMs: 0, everyMs: 3600000, log: () => {} });
+  await new Promise((r) => setTimeout(r, 100));
+  clearInterval(t);
+  assert.deepStrictEqual(f.sent.map((x) => [x[0], x[1][1]]), [['setCardLive', false]]);
+});
+
+test('a staked card with a thin stock is left alone', async () => {
+  const roster = [stock('META', 1), { ...stock('GOOGL', 3), volOk: false }];
+  const cards = [{ i: 0, A: 'META', B: 'GOOGL', poolA: addr(2), poolB: addr(4), bo: 3, ko: 10n ** 9n, live: true }];
+  const f = fake(cards);
+  f.contract.getFight = async () => ({ amtA: 1n, amtB: 0n });
+  const t = startRotation({ rounds: addr(9), key: KEY, roster: async () => roster, ko: koConfig({}), contract: f.contract, book: f.book, prep: async () => {},
+    idleWindows: 0, firstMs: 0, everyMs: 3600000, log: () => {} });
+  await new Promise((r) => setTimeout(r, 100));
+  clearInterval(t);
+  assert.deepStrictEqual(f.sent, []);
+});

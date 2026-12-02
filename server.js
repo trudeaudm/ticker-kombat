@@ -11,8 +11,22 @@ const PORT = process.env.PORT || 10000;
 // Pool tiers (USD liquidity of the deepest pool): main card, wildcard (thin, swingier), or not allowed.
 const MAIN_LIQ = +process.env.MAIN_LIQ || 250000;
 const WILD_LIQ = +process.env.WILD_LIQ || 25000;
-// A stock also needs real trading right now: at least this much USD volume in its pool over the last 5 minutes.
-const MIN_VOL5 = +process.env.MIN_VOL5 || 1000; // (no longer used for tiers; kept for /api/roster)
+// A stock also needs real dollar volume on its one scoring pool: MIN_VOL5M_USD per 5 minutes (default $1,000; 0 turns
+// the floor off; the older name MIN_VOL5 still works). It is measured so one big trade can't qualify a thin pool: the
+// lower of (a) the median of DexScreener's 5-minute volume sampled every minute over the last VOL_WINDOW_MIN minutes
+// (default 15) and (b) the last hour's volume / 12. Below it a stock doesn't rotate onto a USDC card or fight in
+// points fights, and an idle unstaked card with a stock below it retires (cards with stakes are never touched).
+const MIN_VOL5 = (() => { const v = process.env.MIN_VOL5M_USD ?? process.env.MIN_VOL5; return v !== undefined && v !== '' && Number.isFinite(+v) ? Math.max(0, +v) : 1000; })();
+const VOL_WINDOW_MIN = +process.env.VOL_WINDOW_MIN || 15;
+const volSamples = new Map(); // scoring pool -> [{ at, m5 }]
+function recentVol5(pair, m5, h1) {
+  const now = Date.now(), L = (volSamples.get(pair) || []).filter((x) => now - x.at < VOL_WINDOW_MIN * 60000);
+  if (!L.length || now - L[L.length - 1].at >= 50000) L.push({ at: now, m5 });
+  volSamples.set(pair, L);
+  const v = L.map((x) => x.m5).sort((a, b) => a - b), mid = v.length >> 1;
+  const median = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+  return { vol5avg: Math.min(median, h1 / 12), volSamples: v.length };
+}
 // Activity on the stock's one pool, in trades over the last hour: below MIN_TX1H a stock doesn't fight (a round
 // needs trades at both ends of its minute to move), and a main card needs MAIN_TX1H as well as MAIN_LIQ.
 const MIN_TX1H = +process.env.MIN_TX1H || 120; // about two a minute
@@ -173,18 +187,21 @@ function roster() {
         const onCard = !!cardPool[sym] && !!best && String(best.pairAddress).toLowerCase() === cardPool[sym];
         const bridge = !best ? null : onCard ? cardBridge[sym] : quote === USDC ? null : bridges[quote].pair;
         const liq = best ? (best.liquidity || {}).usd || 0 : 0;
-        const vol5 = best ? +((best.volume || {}).m5 || 0) : 0;
+        const vol5 = best ? +((best.volume || {}).m5 || 0) : 0, vol1h = best ? +((best.volume || {}).h1 || 0) : 0;
+        const { vol5avg, volSamples: nVol } = best ? recentVol5(String(best.pairAddress).toLowerCase(), vol5, vol1h) : { vol5avg: 0, volSamples: 0 };
+        const volOk = vol5avg >= MIN_VOL5;
         const tx5 = best ? tx(best, 'm5') : 0, tx1h = best ? tx(best, 'h1') : 0;
         out.push({
           t: t.symbol.replace(/c$/, ''), name: t.name, addr: t.contract_address,
           logo: t.logo_url || t.image_url || t.icon_url || t.logo || t.image || (best && best.info && best.info.imageUrl) || null,
-          pair: best ? String(best.pairAddress).toLowerCase() : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), tx5, tx1h, onCard,
+          pair: best ? String(best.pairAddress).toLowerCase() : null, dex: best ? best.dexId : null, liq: Math.round(liq), vol5: Math.round(vol5), vol1h: Math.round(vol1h), vol5avg: Math.round(vol5avg), volSamples: nVol, volOk, tx5, tx1h, onCard,
           quote, quoteSym: best ? (quoteOf(best) === String(best.baseToken.address).toLowerCase() ? best.baseToken.symbol : (best.quoteToken || {}).symbol) : null,
           bridge, // the quote token's USDC pool when the stock's pool isn't stock/USDC (dollars = price in quote x quote's dollar price)
           p: best ? stockUsd(best, a) : t.nav_price ? +t.nav_price : null,
-          // a card stock is always fightable on its card pool; others need some trading in the last hour
+          // a card stock stays fightable on its card pool while its card is up (the keeper retires it when idle and thin);
+          // others need MIN_TX1H trades in the last hour and MIN_VOL5M_USD of steady 5-minute volume
           picked, // in David's FIGHTERS list (always true when the list is unset)
-          tier: !best || !picked ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+          tier: !best || !picked ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H || !volOk ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
       }
     }
@@ -386,17 +403,22 @@ async function api(url, res) {
       // Ready-to-paste FIGHTERS values, each stock pinned to the pool it is scored on now (live cards: the card's pool).
       const all = (await roster()).filter((x) => x.pair && x.pair.length === 42);
       const row = (x) => `${x.t}:${x.pair}`;
-      const ok = all.filter((x) => x.onCard || x.tx1h >= MIN_TX1H).sort((a, b) => b.onCard - a.onCard || b.tx1h - a.tx1h);
+      const ok = all.filter((x) => x.onCard || (x.tx1h >= MIN_TX1H && x.volOk)).sort((a, b) => b.onCard - a.onCard || b.tx1h - a.tx1h);
       return json(res, 200, {
         cards: all.filter((x) => x.onCard).map(row).join(','),
-        active: ok.map(row).join(','), // card stocks plus every stock trading at least MIN_TX1H an hour on its pool
+        active: ok.map(row).join(','), // card stocks plus every stock with MIN_TX1H trades an hour and MIN_VOL5M_USD per 5 min on its pool
         current: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)).join(',') : null,
-        stocks: ok.map((x) => ({ t: x.t, pool: x.pair, quote: x.quoteSym, dex: x.dex, tx1h: x.tx1h, liq: x.liq, onCard: x.onCard, tier: x.tier })),
+        stocks: ok.map((x) => ({ t: x.t, pool: x.pair, quote: x.quoteSym, dex: x.dex, tx1h: x.tx1h, vol5avg: x.vol5avg, liq: x.liq, onCard: x.onCard, tier: x.tier })),
       });
     }
-    if (url.pathname === '/api/roster') return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
+    if (url.pathname === '/api/roster') {
+      const stocks = await roster();
+      return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
+      minVol5mUsd: MIN_VOL5, volWindowMin: VOL_WINDOW_MIN, volRule: 'vol5avg = lower of the median 5-min volume over the window and 1h volume / 12, on the scoring pool',
+      belowVolFloor: stocks.filter((x) => x.pair && x.picked && !x.volOk).map((x) => ({ t: x.t, vol5avg: x.vol5avg, vol5: x.vol5, vol1h: x.vol1h, onCard: x.onCard })),
       fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any',
-      koBps: (({ main, pairs }) => ({ main, wild: 'none (one round)', pairs: Object.fromEntries(pairs) }))(require('./keeper/rotate').koConfig()), stocks: await roster() });
+      koBps: (({ main, pairs }) => ({ main, wild: 'none (one round)', pairs: Object.fromEntries(pairs) }))(require('./keeper/rotate').koConfig()), stocks });
+    }
     if (!/^[A-Z.]{1,8}$/.test(sym)) return json(res, 400, { error: 'unknown ticker' });
     if (url.pathname === '/api/pool') return json(res, 200, await pool(sym));
     if (url.pathname === '/api/history') return json(res, 200, await poolHistory(sym));
