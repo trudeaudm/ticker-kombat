@@ -140,6 +140,9 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
 @media(max-width:900px){.grid{grid-template-columns:1fr 1fr}.grid .panel:first-child{grid-column:1/-1}}
 @media(max-width:600px){.screen{aspect-ratio:4/3}.hud button{min-height:38px;font-size:12px;padding:0 10px}.grid{grid-template-columns:1fr}.stage{border-radius:12px;overflow:visible;background:var(--deep)}.screen{border-radius:10px;overflow:hidden}.ov{position:static;background:none;padding:12px 0 0}.card{max-height:none}.tag{display:none}.go{margin-left:0;width:100%}.bouts{grid-template-columns:1fr 1fr}.bout{flex-wrap:wrap;font-size:13px;row-gap:2px}#herotabs .chip{font-size:9px;padding:0 6px}.card h2{margin-bottom:8px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+#toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;max-width:min(560px,calc(100vw - 32px));background:#00113d;color:#fff;border:2px solid var(--y);border-radius:12px;padding:10px 14px;font:600 14px/1.4 Inter,sans-serif;box-shadow:0 6px 24px #0008;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#toast[hidden]{display:none}#toast button{min-height:40px}#toast .url{font:12px/1.3 ui-monospace,monospace;color:var(--mute);word-break:break-all;user-select:all}
+#flink[hidden]{display:none!important}
 </style>
 
 <header><div class="wrap">
@@ -154,7 +157,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
 <main class="wrap">
   <div class="stage" id="stage">
     <div class="screen"><canvas id="cv" aria-label="Fight arena"></canvas>
-    <div class="hud" id="hud" hidden><button id="leave" class="ghost" hidden>← FIGHT CARDS</button><span style="flex:1"></span><button id="cheer">CHEER 📣</button></div></div>
+    <div class="hud" id="hud" hidden><button id="leave" class="ghost" hidden>← FIGHT CARDS</button><span style="flex:1"></span><button id="share" class="ghost" hidden aria-label="Share this fight">SHARE ↗</button><button id="cheer">CHEER 📣</button></div></div>
     <div class="wbet" id="wbet" hidden></div>
     <div class="ov" id="sel">
       <div class="card">
@@ -172,12 +175,13 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
         </div>
         <div id="heroreal" hidden>
         <p>Real fights on Base, 24/7. Pick a live fight, back a stock with USDC before the bell. Winners split the pot. Main card is best of three with betting in the breaks.</p>
+        <div id="flink" class="tester" hidden style="display:block"></div>
         <p class="mono" style="color:var(--y)" id="rclock">LOADING FIGHTS FROM BASE…</p>
         <div class="bouts" id="rbouts"></div>
         <div class="sides" id="rsides"></div>
         <div class="row" id="rstakes"></div>
         <input id="ramt" type="hidden" value="1">
-        <div class="row" style="margin-top:12px"><span id="rodds" class="mono" style="color:var(--mute)"></span><button class="ghost" id="rwatch" style="margin-left:auto">WATCH ▶</button><button class="go" id="rgo" style="margin-left:0">BACK</button></div>
+        <div class="row" style="margin-top:12px"><span id="rodds" class="mono" style="color:var(--mute)"></span><button class="ghost" id="rshare" style="margin-left:auto" aria-label="Share this fight">SHARE ↗</button><button class="ghost" id="rwatch" style="margin-left:0">WATCH ▶</button><button class="go" id="rgo" style="margin-left:0">BACK</button></div>
         <p class="note" id="hstat"></p>
       <label id="stockbox" class="tester" style="cursor:pointer">
         <input type="checkbox" id="stockmode" style="width:22px;height:22px;accent-color:var(--y)">
@@ -229,8 +233,9 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
   </div>
 </main>
 
+<div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/wallet.js"></script>
-<script src="collect.js"></script>
+<script src="/collect.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -1757,7 +1762,8 @@ async function backRound(ci,side){
   setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)}${w!==1?' at '+w.toFixed(2)+'x':''} in your wallet…`);
   const tx=await send(RADDR,'0xdfdf7ca7'+pad(hx(ci))+pad(hx(idx))+pad(hx(side))+pad(hx(amt)));
   const ok=await waitTx(tx);
-  if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select')}
+  if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select');
+   const me=side?c.B:c.A;toast(`Backed ${esc(me)} with $${v.toFixed(2)}. Send this fight to a friend:`,{card:ci,idx:idx.toString(),text:`I backed ${me} in ${c.A} vs ${c.B} on Ticker Kombat. Think you can beat me?`},20000)}
   setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>`,ok?'ok':'bad');
   loadStatus().then(renderRounds);renderMine();
  }catch(e){setW('Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
@@ -1936,6 +1942,64 @@ function renderStats(){
 }
 setInterval(renderStats,700);
 function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
+/* ---------- shareable fight links: /fight/<contract tag>/<card>/<fight> (the server fills in the link preview) ---------- */
+const ftag=a=>String(a).toLowerCase().slice(2,8);
+const fightPath=(addr,card,idx)=>`/fight/${ftag(addr)}/${card}/${idx}`;
+const fightURL=(addr,card,idx)=>location.origin+fightPath(addr,card,idx);
+function shareText(c,s){if(!c)return 'Ticker Kombat: tokenized stocks fight live on Base.';const vs=`${c.A} vs ${c.B}`;if(!s)return `${vs} on Ticker Kombat. Who you got?`;
+ const P=phaseOf(c,s);if(P.k==='live')return `${vs}, round ${P.r+1}${c.bo===3?' of 3':''} is live. Who you got?`;
+ if(P.k==='break')return `${vs}, round ${P.r+1} is next. Who you got?`;return `${vs} on Ticker Kombat, wagers open before the bell. Who you got?`}
+let TST=null;
+function toast(html,sh,ms=6000){const el=$('#toast');clearTimeout(TST);el.innerHTML=`<span>${html}</span>`+(sh?'<button class="go" data-tshare style="margin-left:0">SHARE ↗</button>':'')+'<button class="ghost" data-tclose aria-label="Close">✕</button>';el.hidden=false;
+ el.onclick=e=>{if(e.target.closest('[data-tclose]')){el.hidden=true;return}if(sh&&e.target.closest('[data-tshare]'))shareFight(sh)};TST=setTimeout(()=>{el.hidden=true},ms)}
+/* the phone's share sheet where there is one, else copy the link */
+async function shareFight({addr=RADDR,card,idx,text}){const url=fightURL(addr,card,idx);try{play('select')}catch(e){}
+ if(navigator.share){try{await navigator.share({title:'Ticker Kombat',text,url});return}catch(e){if(e&&e.name==='AbortError')return}}
+ let ok=false;try{await navigator.clipboard.writeText(text+' '+url);ok=true}catch(e){}
+ toast(ok?'Link copied. Paste it anywhere.':'Copy this link:'+`<br><span class="url">${esc(url)}</span>`,null,ok?3500:15000)}
+const curShare=ci=>{const c=RC.cards.find(x=>x.i===ci),s=RC.st[ci];if(!c||!s)return null;return{card:ci,idx:(s.id&MASK).toString(),text:shareText(c,s)}};
+$('#rshare').onclick=()=>{const x=curShare(RS.card);if(x)shareFight(x)};
+$('#share').onclick=()=>{const W_=S.watch;if(!W_)return;const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
+ shareFight({card:W_.card,idx:(BigInt(W_.id)&MASK).toString(),text:s&&s.id===W_.id?shareText(c,s):`${W_.A} vs ${W_.B} on Ticker Kombat. Who you got?`})};
+/* the address bar follows the fight being watched, so copying it shares the fight too */
+let urlFight=false;
+setInterval(()=>{const W_=S.watch;$('#share').hidden=!W_;
+ const q=new URLSearchParams(location.search);q.delete('watch');const qs=q.toString()?'?'+q:'';
+ if(W_){const p=fightPath(RADDR,W_.card,(BigInt(W_.id)&MASK).toString());if(location.pathname!==p){try{history.replaceState(null,'',p+qs)}catch(e){}}urlFight=true}
+ else if(urlFight&&$('#flink').hidden){urlFight=false;try{history.replaceState(null,'','/'+qs)}catch(e){}}},800);
+/* Opened from a shared link: go straight to the fight if it is on now, else show how it ended */
+async function openFightLink(L){
+ const addr=String(L.c||RADDR).toLowerCase(),ci=Number(L.card),here=addr===RADDR.toLowerCase(),st=here?RC.st[ci]:null;
+ setHero('usdc');
+ const cur=st?(st.id&MASK):null,idx=L.idx==null?cur:BigInt(L.idx);
+ if(st&&idx===cur){RS.card=ci;renderRounds();const c=RC.cards.find(x=>x.i===ci);
+  if(inFight(c,st)){audioInit();watchCard(ci);return}
+  ($('#sel')||document.body).scrollIntoView({behavior:'smooth',block:'start'});
+  const msg=phaseOf(c,st).k==='pre'?`${esc(c.A)} vs ${esc(c.B)}: wagers are open until the bell. Back a side, then tap WATCH.`:`${esc(c.A)} vs ${esc(c.B)} is being scored. Its card is selected.`;
+  setW(msg);toast(msg,null,8000);return}
+ if(idx==null){toast('That card is no longer on the fight cards. Here are the live ones.',null,8000);return}
+ const el=$('#flink');el.hidden=false;urlFight=true;el.innerHTML='<p class="mono">LOADING THE SHARED FIGHT FROM BASE…</p>';
+ ($('#sel')||document.body).scrollIntoView({behavior:'smooth',block:'start'});
+ try{
+  const k=words(await call(addr,'0x9188d312'+pad(hx(ci)))),A=b8(k[2])||'A',B=b8(k[3])||'B',bo=Number(u(k[5]));
+  const id=(BigInt(ci)<<64n)|idx,f=words(await call(addr,'0x46d8090e'+pad(hx(id))));
+  const aA=u(f[0]),aB=u(f[1]),round=Number(u(f[4])),wa=Number(u(f[6])),wb=Number(u(f[7])),res=Number(u(f[8])),ko=u(f[9])===1n;
+  let big,line;
+  if(res===1||res===2){const wn=res===1?A:B;big=`${wn} WINS${ko?' BY KO':bo===3?` ${Math.max(wa,wb)}-${Math.min(wa,wb)}`:''}`;
+   line=bo===3&&!ko&&wa===wb?`Level ${wa}-${wb} on rounds, so the tie-break decided it: ${esc(wn)} had the bigger total price lead.`:`Settled onchain on Base.${bo===3?` Rounds: ${esc(A)} ${wa}, ${esc(B)} ${wb}.`:''}`}
+  else if(res===3){big='NO CONTEST';line=aA===0n||aB===0n?'Only one side was backed at the bell, so the fight was called off and every stake went back.':'The fight was drawn or could not be scored, so every stake went back.'}
+  else if(aA+aB===0n){big='NO FIGHT';line='Nobody backed this window, so the card moved on to its next fight.'}
+  else{big='BEING SCORED';line=`Round ${Math.min(round+1,bo)} of ${bo} is being scored onchain. Check back in a minute.`}
+  const live=here&&RC.st[ci];
+  el.innerHTML=`<p class="mono" style="color:var(--mute);margin:0">SHARED FIGHT · ${logo(A)}${esc(A)} vs ${logo(B)}${esc(B)} · FIGHT #${idx}</p>
+   <h2 style="margin:6px 0">${esc(big)}</h2><p style="margin:0 0 6px">${line}</p>
+   <p class="mono" style="margin:0 0 8px">POT ${usd(aA+aB)} · ${esc(A)} ${usd(aA)} / ${esc(B)} ${usd(aB)}</p>
+   <div class="row">${live?`<button class="go" data-fl="next" style="margin-left:0">THIS CARD'S NEXT FIGHT ▶</button>`:''}<button class="ghost" data-fl="share">SHARE ↗</button><button class="ghost" data-fl="close">CLOSE</button></div>`;
+  el.onclick=e=>{const b=e.target.closest('[data-fl]');if(!b)return;const a=b.dataset.fl;
+   if(a==='share')shareFight({addr,card:ci,idx:idx.toString(),text:res===1||res===2?`${A} vs ${B}: ${res===1?A:B} took it. The next fight is open on Ticker Kombat.`:`${A} vs ${B} on Ticker Kombat.`});
+   if(a==='close'||a==='next')el.hidden=true;
+   if(a==='next'){RS.card=ci;renderRounds();const c=RC.cards.find(x=>x.i===ci),s=RC.st[ci];if(c&&s&&inFight(c,s)){audioInit();watchCard(ci)}}};
+ }catch(e){el.innerHTML=`<p class="mono">Couldn't read that fight from Base right now. Reload in a moment.</p>`;console.warn('[fightlink]',e)}}
 $('#rclaim').onclick=claimRounds;
 (async()=>{
  if(!RQ)try{const k=await(await fetch('/api/contracts')).json();if(/^0x[0-9a-fA-F]{40}$/.test(k?.rounds?.live||''))RADDR=k.rounds.live}catch(e){}
@@ -1947,6 +2011,8 @@ $('#rclaim').onclick=claimRounds;
  /* ?watch=<card>: opened from My wagers, go straight to that live fight */
  const wq=new URLSearchParams(location.search).get('watch');
  if(wq!==null&&RC.st[+wq]){setHero('usdc');RS.card=+wq;renderRounds();watchCard(+wq)}
+ /* /fight/...: opened from a shared link */
+ else if(window.TKFIGHT)openFightLink(window.TKFIGHT).catch(e=>console.warn('[fightlink]',e));
  setInterval(renderRounds,1000);
  setInterval(()=>loadStatus().then(renderRounds),4000);
  setInterval(renderMine,15000);
