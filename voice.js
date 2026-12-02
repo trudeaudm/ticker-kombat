@@ -86,7 +86,7 @@ function budget(ip, chars) {
   if (stats.day !== day) { stats.day = day; stats.chars = 0; }
   if (stats.chars + chars > DAILY()) return 'daily voice budget used';
   const now = Date.now(), L = (perIp.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
-  if (L.length >= 60) return 'slow down';
+  if (L.length >= 120) return 'slow down';
   L.push(now); perIp.set(ip, L);
   if (perIp.size > 5000) perIp.clear();
   stats.chars += chars;
