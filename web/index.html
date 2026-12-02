@@ -1442,6 +1442,9 @@ const sgn=w=>w>=2n**255n?w-2n**256n:w;
 let myR=[];try{myR=JSON.parse(localStorage.getItem('tkf')||'[]')}catch(e){}
 const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}catch(e){}};
 async function loadCards(){
+ /* the server keeps the live cards cached (one read for everyone); read the chain directly only if it can't answer */
+ try{const r=await fetch('/api/cards',{cache:'no-store',signal:AbortSignal.timeout(6000)});const j=r.ok?await r.json():null;
+  if(j&&j.rounds&&j.rounds===RADDR.toLowerCase()&&Array.isArray(j.cards)){RC.cards=j.cards;loadRoster();return}}catch(e){}
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
  for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),ko:Number(u(w[6]))/1e12,poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
  /* a side whose pool quotes the stock in WETH/cbBTC is scored in dollars through a bridge pool (contracts before bridges: none) */
