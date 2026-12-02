@@ -413,6 +413,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/api/tester/')) return require('./testers').handle(req, res, url, json);
   if (url.pathname === '/api/paymaster') return require('./paymaster').handle(req, res);
+  if (url.pathname === '/api/voice' || url.pathname === '/api/voice/status') return require('./voice').handle(req, res, url, json, { roster });
   if (url.pathname === '/api/wallet/config') return json(res, 200, { paymaster: require('./paymaster').enabled() });
   if (url.pathname.startsWith('/api/')) return api(url, res);
   let p = path.normalize(path.join(ROOT, decodeURIComponent(url.pathname)));

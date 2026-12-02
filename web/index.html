@@ -460,8 +460,10 @@ let lastSay=0,CATCHUP=false;
    The browser's own text-to-speech, delivered like a pro-wrestling ring announcer: it picks the deepest male English
    voice the device has (natural neural voices first), slows and lowers it, and splits every line into beats with
    their own pace, pitch and pause, so names get drawn out and the hype builds. Lines have a priority: a KO cuts off
-   color commentary, and small callouts are dropped while a bigger line is still talking. Speech can't be routed
-   through WebAudio, so the arena feel (PA thump, crowd roars) plays under the voice rather than on it. */
+   color commentary, and small callouts are dropped while a bigger line is still talking.
+   When the server has an ElevenLabs key (voice.js), every beat is a real voice clip instead: rendered once, cached
+   on the server and in the browser, and played through WebAudio with the arena PA echo. Lines stay templates here,
+   so new fighters and new lines just work. A beat whose clip can't be had in time falls back to browser speech. */
 const ANN={q:[],pri:-1,busy:false,gen:0,timer:0,last1:0,last2:0,voice:null};
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const VOICE_BAD=/female|zira|aria|jenny|samantha|karen|moira|tessa|fiona|victoria|susan|hazel|libby|sonia|natasha|emma|ava\b|michelle|allison|serena|kathy|princess|whisper|bad news|bells|bubbles|cellos|jester|organ|trinoids|zarvox|boing|albert|wobble|superstar|good news|junior|shelley|sandy|flo\b|grandma|eddy|rocko|reed|grandpa|fred|ralph|novelty/i;
@@ -473,20 +475,45 @@ function annVoice(){if(ANN.voice)return ANN.voice;const vs=(window.speechSynthes
   if(/enhanced|premium|natural/i.test(v.name))s+=8;if(/en[-_](us|gb)/i.test(v.lang))s+=2;if(s>bs){bs=s;best=v}}
  return ANN.voice=best}
 if(window.speechSynthesis)try{speechSynthesis.addEventListener('voiceschanged',()=>{ANN.voice=null})}catch(e){}
-function annStop(){ANN.gen++;ANN.q=[];ANN.busy=false;ANN.pri=-1;clearTimeout(ANN.timer);try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
+const VOX={on:null,cache:new Map(),out:null};
+fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on}).catch(()=>{VOX.on=false});
+const vPace=r=>r<=.75?0:r<=.88?1:2; /* drawn out, hype, quick: the server renders each pace once */
+/** the beat's clip as a promise of an AudioBuffer (null = use browser speech), fetched once per page */
+function vClip(B){
+ if(!VOX.on||!AC||!B||!B.s)return null;
+ const v=vPace(B.r??.92),k=v+'|'+B.s;let p=VOX.cache.get(k);
+ if(!p){p=fetch('/api/voice?v='+v+'&s='+encodeURIComponent(B.s)).then(r=>r.ok?r.arrayBuffer():null)
+   .then(a=>a&&new Promise((ok,no)=>AC.decodeAudioData(a,ok,no))).catch(()=>null);
+  p.then(b=>{if(!b)VOX.cache.delete(k)});VOX.cache.set(k,p);if(VOX.cache.size>300)VOX.cache.delete(VOX.cache.keys().next().value)}
+ return p}
+/* the arena PA: cut the low rumble, a short slap-back off the far wall and a longer tail off the roof */
+function vOut(){if(VOX.out)return VOX.out;const g=AC.createGain(),hp=AC.createBiquadFilter();g.gain.value=1.15;hp.type='highpass';hp.frequency.value=110;
+ g.connect(hp).connect(OUT);hp.connect(echo(.09,.18,.16));hp.connect(echo(.23,.3,.1));return VOX.out=g}
+function annStop(){ANN.gen++;ANN.q=[];ANN.busy=false;ANN.pri=-1;clearTimeout(ANN.timer);try{ANN.src&&ANN.src.stop()}catch(e){}ANN.src=null;try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
 /** Speak a line made of beats: strings or {s, r (pace), p (pitch), pause (ms after), fx ('pa' | 'roar')}.
     pri 1 = color, 2 = moves, 3 = round calls, 4 = bell and winners, 5 = KO. after:true lets the beat that is
     talking finish, drops what was queued behind it, then speaks this line (the bell after an intro that ran long). */
 function annSpeak(beats,pri=1,{after=false}={}){
- if(MUTE||CATCHUP||!window.speechSynthesis)return false;
+ if(MUTE||CATCHUP||!(window.speechSynthesis||(VOX.on&&AC)))return false;
  if(ANN.busy&&(pri<ANN.pri||(pri===ANN.pri&&pri<3)))return false;
  ANN.pri=pri;
+ for(const b of beats)vClip(typeof b==='string'?{s:b}:b); /* fetch every beat now so the next one is ready when this one ends */
  if(after&&ANN.busy){ANN.q=beats.slice();return true}
  annStop();ANN.pri=pri;ANN.q=beats.slice();ANN.busy=true;annNext(ANN.gen);return true}
 function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=false;ANN.pri=-1;return}
  const B=typeof b==='string'?{s:b}:b;
  if(B.fx==='roar')play('cheer',1.3);else if(B.fx)play(B.fx);
  if(!B.s){ANN.timer=setTimeout(()=>annNext(g),B.pause||300);return}
+ const cp=vClip(B);if(!cp)return annTalk(B,g);
+ let done=false;const go=buf=>{if(done||g!==ANN.gen)return;done=true;clearTimeout(ANN.timer);
+  if(!buf)return annTalk(B,g);
+  const src=AC.createBufferSource();src.buffer=buf;src.connect(vOut());ANN.src=src;
+  src.onended=()=>{if(g!==ANN.gen)return;ANN.src=null;ANN.timer=setTimeout(()=>annNext(g),(B.pause??140)*.6)}; /* clips carry their own breath */
+  try{if(AC.state==='suspended')AC.resume();src.start()}catch(e){annTalk(B,g)}};
+ ANN.timer=setTimeout(()=>go(null),2500);cp.then(go)}
+/* one beat in the browser's own voice */
+function annTalk(B,g){
+ if(!window.speechSynthesis){ANN.timer=setTimeout(()=>annNext(g),B.pause??140);return}
  const u=new SpeechSynthesisUtterance(B.s),v=annVoice();if(v){u.voice=v;u.lang=v.lang}
  const nat=v&&/natural|online|google|enhanced|premium/i.test(v.name);
  u.rate=Math.max(.5,Math.min(1.6,(B.r??.92)*(nat?1:.95)));u.pitch=Math.max(.1,Math.min(2,(B.p??1)*(nat?.84:.72)));u.volume=1;
@@ -514,7 +541,7 @@ function annIntro(A,B,W_,lvl){
  const long=lvl>=2,intro=(t,first)=>{const out=[{s:first?pick(['Introducing first,','In the green corner,','In this corner,']):pick(['And their opponent,','And in the opposite corner,','And across the ring,']),r:.86,pause:220}];
   const home=RING[t]?.[1],p=F[t]?.live?dollars(F[t].p):null,k=ringNick(t);
   if(home&&long)out.push({s:'fighting out of '+home+',',r:.92,pause:160});
-  if(p&&long)out.push({s:'weighing in at '+p+' a share,',r:.92,pause:260});
+  if(p&&long)out.push({s:'weighing in at',r:.92,pause:40},{s:p+' a share,',r:.92,pause:260}); /* the price is its own beat: one clip per price, shared by every fighter */
   if(k)out.push({s:k+'!',r:.82,p:1.05,pause:140});
   out.push({s:ringName(t)+'!',r:.6,p:1.18,pause:700,fx:'roar'});return out};
  if(!lvl)return annSpeak([{s:ringName(A),r:.72,p:1.12,pause:120},{s:'versus',r:.8,p:.85,pause:120},{s:ringName(B)+'!',r:.68,p:1.15,fx:'roar'}],3);
