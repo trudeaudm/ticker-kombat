@@ -66,6 +66,7 @@ main{padding-block:16px 40px}
 .bout{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--panel);border:2px solid var(--edge);border-radius:12px;min-height:48px;color:#fff;box-shadow:none;font:400 15px/1 Bungee,sans-serif;padding:6px 8px}
 .bout.on{border-color:var(--y);background:#0a2a8a}
 .bout i{font-style:normal;color:var(--mute);font-size:11px}
+.bout{flex-wrap:wrap}.bout .bpot{flex-basis:100%;text-align:center;font:700 11px/1.2 system-ui,sans-serif;color:#00e58f;letter-spacing:.02em}.bout.on .bpot{color:#00113d}
 .sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
 .side{display:grid;gap:2px;justify-items:start;text-align:left;background:var(--panel);border:3px solid var(--edge);color:#fff;box-shadow:none;padding:10px 12px;min-height:76px}
 .side.on{border-color:var(--y);background:#0a2a8a}
@@ -1674,6 +1675,9 @@ function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
 }
 const RS={card:null,side:0,v:1};
 const setHTML=(el,h)=>{if(el.__h!==h){el.__h=h;el.innerHTML=h}};
+/* money on the card's current fight (from the status already read every few seconds): total, then each side */
+function potChip(c,s){if(!s)return '';const a=s.amtA||0n,b=s.amtB||0n;if(a+b===0n)return '<span class="bpot" style="opacity:.6">NO WAGERS YET</span>';
+ return `<span class="bpot">${usd(a+b)} WAGERED · ${esc(c.A)} ${usd(a)} / ${esc(c.B)} ${usd(b)}</span>`}
 function chipState(c,s){const P=phaseOf(c,s),sc=c.bo===3&&P.k!=='pre'?` ${s.winsA}-${s.winsB}`:'';
  if(P.k==='pre')return `<i>BELL ${mmss(P.left)}</i>`;
  if(P.k==='roll')return `<i>NEW WINDOW…</i>`;
@@ -1685,7 +1689,7 @@ function renderRounds(){
  const cards=RC.cards.filter(c=>RC.st[c.i]);if(!cards.length)return;
  if(RS.card==null||!RC.st[RS.card])RS.card=cards[0].i;setTimeout(lobbyArena,0);
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
- setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}</button>`}).join(''));
+ setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}${potChip(k,st)}</button>`}).join(''));
  $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  setHTML($('#rsides'),[[0,c.A,s.amtA],[1,c.B,s.amtB]].map(([k,t,amt])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}</em></button>`).join(''));
