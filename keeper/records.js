@@ -1,13 +1,16 @@
 // Fight records: a permanent, auditable log of every real-money KombatRounds fight.
 //
-// For each fight with USDC staked, this saves to DATA_DIR/fights/<card>-<index>.json:
+// For each fight with USDC staked, this saves to DATA_DIR/fights/<contract tag>-<card>-<index>.json (the tag is the
+// contract address's first 6 hex digits, as in /fight/<tag>/<card>/<index> links; records saved before Dec 3 2026 are
+// <card>-<index>.json):
 //   - the card (tickers, the pools the contract scores, best of, KO line) and the round schedule,
 //   - every swap the arena used during the rounds, in arrival order: block, log index, tx hash, pool, buy/sell, size,
 //     price, and what it did in the arena: each side's return since the round's bell, the return gap,
 //     the change it caused (the damage) and the move it threw (jab / punch / special), using the same
 //     rules as the arena in web/index.html,
 //   - the fight's onchain state each time it changes (rounds won, round scores, result, KO),
-//   - the contract's own events for the fight (Backed, Snapped, RoundDone, Settled) with tx hashes.
+//   - the contract's own events for the fight (Backed, Snapped, RoundDone, Stoppage, Settled) with tx hashes.
+// The arena replays a finished fight from this record (web/index.html, /fight/<tag>/<card>/<index>?replay).
 // The onchain result is what pays out; the trade log shows exactly what the arena showed and why.
 //
 // Runs inside server.js when ROUNDS is set. Read with GET /api/fights and GET /api/fights/<file>.
@@ -28,11 +31,14 @@ const ABI = [
   'event Snapped(uint256 indexed id, uint8 round, uint8 stage, uint64 t)',
   'event RoundDone(uint256 indexed id, uint8 round, int256 scoreA, int256 scoreB, uint8 winsA, uint8 winsB)',
   'event Settled(uint256 indexed id, uint8 result, bool ko)',
+  'event Stoppage(uint256 indexed id, uint8 round, uint8 kind, uint8 second, uint8 loser)',
 ];
 const LEG = 30, BREAK = 60; // KombatRounds: a round is two 30s legs, then a 60s break
 const RESULT = ['pending', 'A', 'B', 'refund'];
 const b8 = (h) => ethers.toUtf8String(ethers.getBytes(h)).replace(/\0+$/, '');
-const fileOf = (id) => `${id >> 64n}-${id & ((1n << 64n) - 1n)}.json`;
+// One file per fight per contract: fight numbers start again on each redeployed contract, so the tag keeps them apart.
+const tagOf = (addr) => String(addr).toLowerCase().slice(2, 8);
+const fileOf = (id, rounds) => `${tagOf(rounds)}-${id >> 64n}-${id & ((1n << 64n) - 1n)}.json`;
 
 function save(rec) {
   fs.mkdirSync(DIR(), { recursive: true });
@@ -82,9 +88,11 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const A = b8(tA), B = b8(tB);
     const [sa, sb] = await Promise.all([sidePools(A, poolA), sidePools(B, poolB)]);
     const br = await book.bridges(Number(card)); // a side quoted in WETH / cbBTC is priced in dollars through its bridge pool
+    let kd = false; // knockdowns scored onchain: main cards (best of 3 with a KO line) on a contract that has them
+    try { kd = Number(bo) === 3 && ko > 0n && await require('./stoppage').supportsKnockdowns(rounds, provider); } catch (e) { /* unknown: replays show no knockdowns */ }
     const rec = {
-      id: id.toString(), file: fileOf(id), card: Number(card), index: Number(id & ((1n << 64n) - 1n)), contract: rounds,
-      A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12,
+      id: id.toString(), file: fileOf(id, rounds), card: Number(card), index: Number(id & ((1n << 64n) - 1n)), contract: rounds,
+      A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12, kd,
       stocks: { A: sa.stock, B: sb.stock }, watched: { A: sa.ids, B: sb.ids }, bridges: { A: br[0], B: br[1] }, startedAt: new Date().toISOString(), startBlock: await provider.getBlockNumber(),
       rules: 'Arena moves use web/index.html tick(): jab if |gap change| <= min(KO/130, 0.35 x recent avg), special if > 17% of KO or a 3.5x spike, else punch. Each side watches only its scored pool (the card poolA/poolB), the same pool the contract scores.',
       states: [], trades: [], chain: [], final: null,
@@ -140,6 +148,7 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
       if (!inRound) continue; // only trades inside a round move the fight
       const t = { t: new Date().toISOString(), round: ri + 1,
         side: k ? rec.B : rec.A, pool: e.pool, block: +e.k.split(':')[0], logIndex: +e.k.split(':')[1], tx: e.tx || null,
+        ts: Number.isFinite(e.ts) ? e.ts : null, // the block's time: replays put each trade back at this moment in its round
         buy: e.buy, usd: e.usd, price: e.p, stablePool: !!e.usdq };
       {
         const moves = e.usdq || !F.hasUsd[k] || !!brs[k];
@@ -217,9 +226,17 @@ function list() {
     } catch (e) { return null; }
   }).filter(Boolean).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
 }
+// One saved record as JSON text. <tag>-<card>-<index>.json falls back to the older <card>-<index>.json when that
+// record is from the same contract, so links to fights recorded before the tag was added still find them.
 function read(file) {
-  if (!/^\d+-\d+\.json$/.test(file)) return null;
-  try { return fs.readFileSync(path.join(DIR(), file), 'utf8'); } catch (e) { return null; }
+  const m = /^(?:([0-9a-f]{6})-)?(\d+)-(\d+)\.json$/.exec(String(file));
+  if (!m) return null;
+  try { return fs.readFileSync(path.join(DIR(), file), 'utf8'); } catch (e) { /* try the older name */ }
+  if (!m[1]) return null;
+  try {
+    const body = fs.readFileSync(path.join(DIR(), `${m[2]}-${m[3]}.json`), 'utf8');
+    return tagOf(JSON.parse(body).contract) === m[1] ? body : null;
+  } catch (e) { return null; }
 }
 
-module.exports = { startRecords, list, read, move, ABI };
+module.exports = { startRecords, list, read, move, fileOf, ABI };

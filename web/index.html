@@ -121,6 +121,7 @@ main{padding-block:16px 40px}
 .res .row{justify-content:center;margin-top:14px}
 .hud{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:flex-end;gap:10px;padding:10px;pointer-events:none}
 #leave{pointer-events:auto;font:400 12px Bungee,sans-serif}
+#rpctl{display:flex;gap:6px}#rpctl[hidden]{display:none}#rpctl button{font:400 12px Bungee,sans-serif}
 .hud button{pointer-events:auto;font:400 15px/1 Bungee,sans-serif}
 .grid{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px;margin-top:18px}
 .panel{background:var(--panel);border:2px solid var(--edge);border-radius:14px;padding:16px}
@@ -167,7 +168,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
 <main class="wrap">
   <div class="stage" id="stage">
     <div class="screen"><canvas id="cv" aria-label="Fight arena"></canvas>
-    <div class="hud" id="hud" hidden><button id="leave" class="ghost" hidden>← FIGHT CARDS</button><span style="flex:1"></span><button id="share" class="ghost" hidden aria-label="Share this fight">SHARE ↗</button><button id="cheer">CHEER 📣</button></div></div>
+    <div class="hud" id="hud" hidden><button id="leave" class="ghost" hidden>← FIGHT CARDS</button><span id="rpctl" hidden><button id="rpspd" class="ghost" aria-label="Replay speed">1×</button> <button id="rpskip" class="ghost">SKIP ROUND ⏭</button></span><span style="flex:1"></span><button id="share" class="ghost" hidden aria-label="Share this fight">SHARE ↗</button><button id="cheer">CHEER 📣</button></div></div>
     <div class="wbet" id="wbet" hidden></div>
     <div class="ov" id="sel">
       <div class="card">
@@ -771,9 +772,9 @@ cv.addEventListener('mousemove',e=>{const h=hudAt(e);HOVER=h?h.f:null;cv.style.c
 cv.addEventListener('click',e=>{const h=hudAt(e);if(!h)return;const pr=POOL[h.f.t]?.pair;if(pr)window.open('https://dexscreener.com/base/'+pr,'_blank','noopener')});
 
 /* in the lobby, the arena previews the selected real-money card's fighters (points mode: the selected bout) */
-function lobbyPair(){try{if(!S.watch&&S.phase==='sel'&&HERO==='usdc'&&RC.cards){const c=RC.cards.find(x=>x.i===RS.card);
+function lobbyPair(){try{if(!S.watch&&!S.replay&&S.phase==='sel'&&HERO==='usdc'&&RC.cards){const c=RC.cards.find(x=>x.i===RS.card);
  if(c){for(const t of [c.A,c.B])if(!F[t])addFighter({t});return[c.A,c.B]}}}catch(e){/* still loading */}return curPair()}
-let lobbyKey='';function lobbyArena(){if(S.phase!=='sel'||S.watch||!G)return;const P=lobbyPair();if(!P||!P[0])return;const [A,B]=P,k=A+'/'+B;if(k===lobbyKey)return;lobbyKey=k;resetScene()}
+let lobbyKey='';function lobbyArena(){if(S.phase!=='sel'||S.watch||S.replay||!G)return;const P=lobbyPair();if(!P||!P[0])return;const [A,B]=P,k=A+'/'+B;if(k===lobbyKey)return;lobbyKey=k;resetScene()}
 let G;function resetScene(){
  const [A,B]=lobbyPair();lobbyKey=A+'/'+B;
  G={a:mk(A,1),b:mk(B,-1),t0:0,ticks:0,gap:0,hist:[[0,0]],fx:[],txt:[],shake:0,flash:0,banner:null,slow:1,over:null,elapsed:0,crowd:0,mar:S.mode==='marathon',scroll:0,log:[],obs:[],spawn:{a:500,b:900}};
@@ -819,18 +820,19 @@ function tick(){
   if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
  if(ev&&ad>0)kdTrade(d);
- if(ev){G.log.unshift({t:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
+ if(ev){G.log.unshift({t:ev.ts?ev.ts*1000:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
  annPace(!!ev,ad/(KO||.01),raw/(KO||.01)); /* flair: pace commentary (guarded, never blocks the tick) */
  /* a watched round's health is the contract's own KO measure: the tick lead so far (start-to-end averages on the
     card's pools, 1 tick = 0.01%) against the card's KO, so a bar only empties on a lead the contract would call a KO.
     Without tick data it falls back to the true return gap, never the punch-capped running total. */
- const tq=S.watch&&G.src.ticks?G.src.ticks(S.watch.start):null,lead=S.watch?(tq?(tq.a-tq.b)*1e-4:raw):ng;
+ const tq=S.watch&&G.src.ticks?G.src.ticks(S.watch.start):null,lead=S.watch||S.replay?(tq?(tq.a-tq.b)*1e-4:raw):ng;
  a.hp=100*(1-Math.min(1,Math.max(0,-lead)/KO));b.hp=100*(1-Math.min(1,Math.max(0,lead)/KO));
  for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp;if(f.hp<30&&!f.warn){f.warn=1;annCall('danger',f)}}
  {const ls=lead>KO*.12?'a':lead<-KO*.12?'b':null;if(ls&&ls!==G.ldr){if(G.ldr&&G.elapsed>4000)annCall('lead',G[ls]);G.ldr=ls}}
+ if(S.replay)rpStopCheck();
  const kdE=kdStep();
- if(kdE&&!S.watch){G.kdEnd=kdE.kind;end(kdE.winner,true)}
- else if(Math.abs(ng)>=KO&&!S.watch)end(ng>0?'a':'b',true);
+ if(kdE&&!S.watch&&!S.replay){G.kdEnd=kdE.kind;end(kdE.winner,true)}
+ else if(Math.abs(ng)>=KO&&!S.watch&&!S.replay)end(ng>0?'a':'b',true);
  else if(G.elapsed>=G.len)end(lead>0?'a':lead<0?'b':null,!!S.watch&&Math.abs(lead)>=KO);
 }
 /* Knockdowns, TKOs and one-hit KOs (rules in web/knockdown.js, the same ones the keeper's dry run uses).
@@ -839,16 +841,16 @@ function tick(){
    Any error here is caught: knockdowns never stop the fight. */
 function kdStep(){try{
  if(!window.KD||!G.src||!G.src.lead||G.mar)return null;
- if(S.watch&&!S.watch.kd)return null;
+ if(S.watch&&!S.watch.kd||S.replay&&!S.replay.kd)return null;
  if(G.kdOff||G.kdV)return null; /* the contract already answered this round's stoppage, or is being asked */
  if(G.kdS==null)G.kdS=Math.ceil(G.src.now());
- const S0=S.watch?S.watch.start:G.kdS,lead=G.src.lead(S0);if(!lead)return null;
+ const S0=S.watch?S.watch.start:S.replay?0:G.kdS,lead=G.src.lead(S0);if(!lead)return null;
  const r=KD.scan(lead,Math.round(G.src.ko*1e12),null,false);
  for(const e of r.events.slice(G.kdSeen||0))kdShow(e);G.kdSeen=r.events.length;
  G.kdDown=null;
  if(r.down){const last=lead[lead.length-1],back=r.down.who==='a'?last-r.down.level:r.down.level-last,need=Math.round(G.src.ko*1e12)*KD.RULES.up/1e12;
   G.kdDown={who:r.down.who,at:S0+r.down.s,prog:Math.max(0,Math.min(1,back/need))}} /* how far back up they are: 1 = up */
- if(r.end&&S.watch){kdVerify(r.end);return null} /* real money: the contract decides, the ref waits */
+ if(r.end&&(S.watch||S.replay)){kdVerify(r.end);return null} /* real money: the contract decides, the ref waits (a replay: the record says what it decided) */
  return r.end;
 }catch(e){flairErr('knockdown',e);return null}}
 const kdShow=flair('kdShow',e=>{const f=G[e.who],o=G[e.who==='a'?'b':'a'];if(!f||!o)return;
@@ -870,11 +872,12 @@ function kdVerify(end){try{
  const f=G[loser];if(f){f.kdn=0;f.ko=f.ko||.001}
  const settle=v=>{const wait=Math.max(0,2600-(performance.now()-G.kdV.at)); /* hold the suspense a moment */
   setTimeout(()=>{try{if(G.t0!==t0||S.watch!==W_||S.phase!=='fight'||!G.kdV)return;
-   if(v===true){G.kdV.state='yes';endWatched(end.winner,true);return}
+   if(v===true){G.kdV.state='yes';if(S.replay)rpOver();else endWatched(end.winner,true);return}
    G.kdV.state='no';G.kdOff=1;G.kdEnd=null;const L=G[loser];
    if(L){L.kdn=0;L.rise=1}
    if(v===false){G.banner={s:'BACK UP!',c:'#00e58f',t:0,sub:`UNBELIEVABLE! ${L?L.t:''} FIGHTS ON`};play('rally');play('cheer',1);annCall('up',L)}
   }catch(e){flairErr('kdVerify',e)}},wait)};
+ if(S.replay){settle(!!S.replay.R.rounds[S.replay.r].stop);return}
  const ask=async n=>{if(G.t0!==t0||S.watch!==W_)return;
   try{const r=await fetchT(`/api/stoppage?id=${W_.id}&sec=${end.s}`,6000);const j=await r.json();if(j&&(j.stop===true||j.stop===false))return settle(j.stop)}catch(e){}
   if(n<4)setTimeout(()=>ask(n+1),1500);else settle(null)}; /* couldn't ask: fight on; the round's scoring still decides */
@@ -883,7 +886,7 @@ function kdVerify(end){try{
 /* the referee's count over a downed fighter */
 const kdCount=flair('kdCount',()=>{
  if(G.kdV&&G.kdV.state==='ask'&&S.phase==='fight'){const f=G[G.kdV.loser];bigText(G.kdV.end.kind==='tko'?'10':'K.O.?','#fff',300,G.kdV.end.kind==='tko'?100:80);
-  bigText(`CAN ${f?f.t:''} GET UP?`,'#ff3b5c',200,24);bigText('THE REF IS CHECKING ONCHAIN'+'.'.repeat(1+((performance.now()/400|0)%3)),'#fff',370,16);return}
+  bigText(`CAN ${f?f.t:''} GET UP?`,'#ff3b5c',200,24);bigText((S.replay?'THE REF CHECKS THE ONCHAIN CALL':'THE REF IS CHECKING ONCHAIN')+'.'.repeat(1+((performance.now()/400|0)%3)),'#fff',370,16);return}
  const D=G.kdDown;if(!D||S.phase!=='fight'||G.banner||!G.src||!G.src.now)return;
  const n=Math.max(1,Math.min(10,Math.floor(G.src.now()-KD_LAG-D.at)));const f=G[D.who];if(!f)return;
  if(n!==G.kdN){G.kdN=n;play('beep')}
@@ -1125,7 +1128,7 @@ function celPose(f,t){const P={dx:0,dy:0,rot:0,arm:0};const C=G.cel;if(!C||C.f!=
  return P}
 function burst(x,y,c,n){for(let i=0;i<n;i++){const an=rnd()*Math.PI*2,sp=2+rnd()*8;G.fx.push({x,y,vx:Math.cos(an)*sp,vy:Math.sin(an)*sp-2,l:1,c:rnd()<.4?'#fff':c,r:2+rnd()*4})}}
 
-function curPair(){return S.watch?[S.watch.A,S.watch.B]:BOUTS[S.bout]}
+function curPair(){return S.replay?[S.replay.A,S.replay.B]:S.watch?[S.watch.A,S.watch.B]:BOUTS[S.bout]}
 function start(){
  audioInit();AC&&AC.resume&&AC.resume();
  if(!S.watch){if(S.pts<S.stake)return;
@@ -1162,6 +1165,7 @@ setHero(HERO);
 $('#cheer').onclick=()=>{G.crowd=1;for(let i=0;i<20;i++)G.fx.push({x:rnd()*VW,y:VH-30,vx:(rnd()-.5)*3,vy:-6-rnd()*6,l:1,c:['#ffd60a','#fff','#00e58f','#ff3b5c'][i%4],r:3+rnd()*3,conf:1});audioInit();play('cheer',1.2)};
 
 function end(w,ko){
+ if(S.replay)return rpOver();
  if(S.watch&&!G.mar)return endWatched(w,ko);
  S.phase='ko';G.over={w,ko,t:0};G.src?.close();G.slow=ko?.25:1;
  if(w&&!G.mar){const W_=G[w],L_=G[w==='a'?'b':'a'];G.sp=null;if(ko){special(W_,L_,0,'FINISHER');setTimeout(()=>{G.slow=1;celebrate(W_,true)},1300)}else setTimeout(()=>celebrate(W_,!S.watch),700)}
@@ -1571,7 +1575,7 @@ function drawHUD(t){
   cx.fillStyle='#00113d';cx.font='12px "Press Start 2P"';cx.textAlign=al>0?'left':'right';
   /* a watched round shows the contract's numbers: once it is scored, the onchain result; until then the same
      start-to-end tick math on the same pools, frozen at the round's end (not the price move since the page loaded) */
-  const oc=S.watch&&G.onc&&G.onc.r===S.watch.r?G.onc:null;
+  const WR=S.watch||S.replay,oc=WR&&G.onc&&G.onc.r===WR.r?G.onc:null;
   const tq=!oc&&S.watch&&S.phase!=='intro'&&G.src&&G.src.ticks?G.src.ticks(S.watch.start):null;
   const r=oc?(f===G.a?oc.a:oc.b)*100:tq?(1.0001**(f===G.a?tq.a:tq.b)-1)*100:(f.p/f.p0-1)*100;
   cx.fillStyle='#fff';cx.font='20px Bungee';cx.fillText(f.t,al>0?x:x+bw,80);
@@ -1589,7 +1593,7 @@ function drawHUD(t){
  const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
  if(G.src&&!G.over){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
   cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
-  cx.font='8px "Press Start 2P"';const k=S.watch&&S.watch.bo!==3?'ONE ROUND · LEAD AT THE BELL WINS':S.watch&&!S.watch.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
+  cx.font='8px "Press Start 2P"';const WK=S.watch||S.replay,k=WK&&WK.bo!==3?'ONE ROUND · LEAD AT THE BELL WINS':WK&&!WK.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
  cx.textAlign='left';
 }
 function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;
@@ -1610,7 +1614,7 @@ function frame_(now){
  /* watchdog: the bell went 10s ago and the round still hasn't started (feed slow, or a timer the browser froze):
     rebuild the watch from the onchain clock rather than wait on it */
  if(S.watch&&S.phase==='intro'&&G.waitUntil&&now-G.waitUntil>10000&&!G.rescued){G.rescued=1;loadStatus().catch(()=>{}).then(()=>{try{resyncWatch()}catch(e){console.warn('[resync]',e)}})}
- if(S.phase==='fight'){acc_+=G.mar?dt:raw;CATCHUP=acc_>TK*4;
+ if(S.phase==='fight'){acc_+=G.mar?dt:S.replay?Math.min(raw,100)*S.replay.speed:raw; /* a replay pauses in a hidden tab and can run 2x or 4x */CATCHUP=acc_>TK*4;
   while(acc_>=TK&&S.phase==='fight'){acc_-=TK;G.elapsed+=TK;tick()}
   if(S.phase!=='fight')acc_=0;CATCHUP=false}
  if(G.mar){stepM(dt);if(S.phase==='fight'){G.stepT=(G.stepT||0)+dt;if(G.stepT>170){G.stepT=0;G.stepK=!G.stepK;play('step',G.stepK)}}}
@@ -1643,7 +1647,7 @@ function frame_(now){
  if(S.phase==='intro'){const left=G.waitUntil?(G.waitUntil-now)/1000:0;
   if(left>2.1&&left<=10&&S.watch)bigText('SECONDS OUT!','#ff3b5c',170,26);
   else if(left>2.1&&G.brk&&G.brk.label){bigText(G.brk.label,'#fff',158,24);if(G.brk.sub){cx.save();cx.textAlign='center';cx.font='11px "Press Start 2P"';cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(G.brk.sub,VW/2,192);cx.fillStyle="#c9d3ff";cx.fillText(G.brk.sub,VW/2,192);cx.restore()}}
-  if(left>2.1){bigText(S.watch.r?'ROUND '+(S.watch.r+1)+' IN':'BELL IN',S.watch.r?'#ffd60a':'#fff',250,60);bigText(mmss(left-2.1+1),'#ffd60a',330,90);cx.save();cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.fillStyle='#fff';if($('#wbet').hidden||innerWidth<=600)cx.fillText(S.watch.r?'BREAK · WAGERS OPEN AT LIVE ODDS':'WAGERS STILL OPEN · REAL USDC',VW/2,390);cx.restore()}
+  if(left>2.1){const WR=S.watch||S.replay||{r:0};bigText(WR.r?'ROUND '+(WR.r+1)+' IN':'BELL IN',WR.r?'#ffd60a':'#fff',250,60);bigText(mmss(left-2.1+1),'#ffd60a',330,90);cx.save();cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.fillStyle='#fff';if(S.replay)cx.fillText('REPLAY · '+S.replay.when,VW/2,390);else if($('#wbet').hidden||innerWidth<=600)cx.fillText(S.watch.r?'BREAK · WAGERS OPEN AT LIVE ODDS':'WAGERS STILL OPEN · REAL USDC',VW/2,390);cx.restore()}
   else if(S.watch&&G.waitUntil&&left<-1.5){bigText('GETTING THE TRADES…','#fff',290,26)} /* bell rang, the round's feed isn't in yet: never leave FIGHT! hanging over the ring */
   else{const k=(2.1-Math.max(0,left))/.7|0;const kk=G.waitUntil?k:(now-G.t0)/700|0;bigText(['3','2','1'][kk]||'FIGHT!',kk>2?'#ffd60a':'#fff',290,90)}}
  if(S.phase==='sel'){bigText(G.mar?`${G.a.t}  RACE  ${G.b.t}`:`${G.a.t}  VS  ${G.b.t}`,'#fff',G.mar?250:300,54)}
@@ -2101,7 +2105,7 @@ function nextRound(c,s,minR=0){
  return null;
 }
 function leaveWatch(quiet){try{G.src&&G.src.close&&G.src.close()}catch(e){}clearInterval(WB);clearInterval(BRK);
- S.watch=null;S.phase='sel';G.over=null;$('#hud').hidden=true;$('#wbet').hidden=true;$('#resv').hidden=true;$('#sel').hidden=false;
+ S.replay=null;$('#rpctl').hidden=true;S.watch=null;S.phase='sel';G.over=null;$('#hud').hidden=true;$('#wbet').hidden=true;$('#resv').hidden=true;$('#sel').hidden=false;
  renderSel();resetScene();if(quiet)return;loadStatus().catch(()=>{}).then(renderRounds);($('#stage')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}
 /* Back from another app or tab mid-fight. While hidden, the browser pauses the arena's animation and slows or
    freezes its timers, so the round-by-round flow (countdown, round, scoring, break) falls behind the real fight.
@@ -2138,7 +2142,7 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
  el.onclick=e=>{const v=e.target.closest('[data-wv]');if(v){RS.v=Number(v.dataset.wv);$('#ramt').value=RS.v;el.__h='';play('select');draw();return}
   const b=e.target.closest('[data-wb]');if(b&&S.watch){audioInit();$('#ramt').value=RS.v;backRound(S.watch.card,Number(b.dataset.wb))}};
  draw();WB=setInterval(draw,1500)}
-function watchCard(i,minR=0,fid=null){const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
+function watchCard(i,minR=0,fid=null){if(S.replay)leaveWatch(true);const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
  if(fid!=null&&s.id!==fid){setW('That fight is over. The next fight on this card is taking wagers.');return}
  const nr=nextRound(c,s,minR);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
@@ -2209,11 +2213,133 @@ function renderStats(){
   if(m&&m.aA+m.aB>0n){const net=(Number(s.amtA)+Number(s.amtB))*KEEP,pay=k=>{const t=Number(k?s.shB:s.shA);return t?BigInt(Math.floor(net*Number(k?m.sB:m.sA)/t)):0n};
    yh='YOUR PAYOUT IF YOU WIN, RIGHT NOW<br>'+[[0,G.a.t,m.aA],[1,G.b.t,m.aB]].filter(x=>x[2]>0n).map(([k,t,a])=>{const p=pay(k);return `${esc(t)} wins: ${usd(p)} on ${usd(a)} (${(Number(p)/Number(a)).toFixed(2)}x)`}).join('<br>')+'<br><span style="color:var(--mute)">Changes as bets come in.</span>'}}
  if(yb.__h!==yh){yb.__h=yh;yb.innerHTML=yh;yb.hidden=!yh}
- if(!S.watch){$('#mspot').textContent='POINTS FIGHT';$('#mswag').innerHTML=`<li class="me"><span class="tm"></span><span>You backed <b>${esc((S.side==='b'?G.b:G.a).t)}</b></span><span class="mv">${fmt(S.stake)} pts</span></li>`}
+ if(S.replay){const P=S.replay,R=P.R;if(MS.id!=='rp'+P.rec.file){MS.id='rp'+P.rec.file;MS.logV=-1;
+  $('#mspot').textContent=`REPLAY · ${G.a.t} $${R.pot[0].toFixed(2)} · ${G.b.t} $${R.pot[1].toFixed(2)}`;
+  $('#mswag').innerHTML=R.backed.length?R.backed.slice().reverse().map(x=>{const w=String(x.args.who||'').toLowerCase();return `<li class="${w===me?'me':''}"><span class="tm"></span><span>${w===me?'You':esc(short(w))} backed <b>${esc(+x.args.side?G.b.t:G.a.t)}</b></span><span class="mv"><a href="${SCAN}/tx/${esc(x.tx)}" target="_blank" rel="noopener">$${(Number(x.args.amount)/1e6).toFixed(2)} ↗</a></span></li>`}).join(''):'<li>Wagers are in the fight record.</li>'}}
+ else if(!S.watch){$('#mspot').textContent='POINTS FIGHT';$('#mswag').innerHTML=`<li class="me"><span class="tm"></span><span>You backed <b>${esc((S.side==='b'?G.b:G.a).t)}</b></span><span class="mv">${fmt(S.stake)} pts</span></li>`}
  if(G.logV!==MS.lv){MS.lv=G.logV;const L=G.log||[];
   $('#mslog').innerHTML=L.length?L.slice(0,40).map(e=>`<li><span class="tm">${tm(e.t)}</span><span class="${e.buy?'buy':'sell'}">${e.buy?'BUY':'SELL'} ${esc(e.side)}${e.usd!=null?' $'+(e.usd>=1000?(e.usd/1000).toFixed(1)+'k':e.usd.toFixed(0)):''}</span><span class="mv">${e.tx?`<a href="${SCAN}/tx/${esc(e.tx)}" target="_blank" rel="noopener">${esc(e.mv)} ↗</a>`:esc(e.mv)}</span></li>`).join(''):'<li><span class="tm"></span>Waiting for the first trade…</li>'}
 }
 setInterval(renderStats,700);
+/* ---------- replays: a finished USDC fight played back in the arena from its saved record (keeper/records.js) ----------
+   Every recorded swap lands at its moment in its round and throws the move it threw live. Each round ends with the
+   contract's own call from the record (RoundDone, Stoppage, Settled), never the arena's guess. A replay only reads the
+   record: it never touches a live fight, a wager or the chain. Opened from My wagers or /fight/<tag>/<card>/<index>?replay. */
+const rpTag=a=>String(a||'').toLowerCase().slice(2,8);
+const rpPath=P=>`/fight/${rpTag(P.rec.contract)}/${P.rec.card}/${P.rec.index}`;
+/* the record, round by round: each trade's offset (seconds into its round) and the onchain call that ended the round */
+function rpPrep(rec){
+ const ch=rec.chain||[],ev=n=>ch.filter(e=>e.event===n),T=rec.trades||[],ST=rec.states||[];
+ const bell=(ST.find(s=>s.bell>0)||{}).bell||0,done=ev('RoundDone'),stp=ev('Stoppage')[0]||null,set=ev('Settled')[0]||null;
+ const n=Math.max(1,Math.min(rec.bo||1,Math.max(done.length,stp?+stp.args.round:0,...T.map(t=>t.round||1))));
+ const at=t=>Number.isFinite(t.ts)?t.ts:Date.parse(t.t)/1000-1.5; /* older records: when the recorder saw it, a second or two late */
+ const rounds=[];
+ for(let r=0;r<n;r++){const S0=bell?bell+120*r:null,L=T.filter(t=>(t.round||1)===r+1);
+  const t0=S0??(L.length?at(L[0]):0);let prev=0;
+  /* trades in one block second are spread across it, in order, so they don't all land on one frame */
+  const per=new Map();for(const t of L){const k=Math.floor(at(t));per.set(k,(per.get(k)||0)+1)}const seen=new Map();
+  const tr=L.map(t=>{const a=at(t),k=Math.floor(a),j=seen.get(k)||0;seen.set(k,j+1);
+   const o=Number.isFinite(t.ts)?t.ts-t0+(j+.5)/per.get(k):a-t0;prev=Math.max(prev,Math.min(59.9,Math.max(0,o)));return{...t,o:prev,at:a}});
+  const rd=done.find(e=>+e.args.round===r+1),sx=ST.find(s=>s.round===r+1&&s.lastA!=null);
+  const score=rd?{a:Number(rd.args.scoreA)/1e12,b:Number(rd.args.scoreB)/1e12,tx:rd.tx}:sx?{a:Number(sx.lastA)/1e12,b:Number(sx.lastB)/1e12,tx:null}:null; /* no events saved: the state the recorder read after scoring */
+  const stop=stp&&+stp.args.round===r+1?{kind:+stp.args.kind===3?'out':'tko',sec:+stp.args.second,loser:+stp.args.loser===1?'a':'b',tx:stp.tx}:null;
+  rounds.push({trades:tr,score,stop})}
+ const last=ST[ST.length-1]||{};
+ return{bell,rounds,settled:set,pot:[last.usdA||0,last.usdB||0],backed:ev('Backed')};
+}
+function rpSource(P,r){
+ const rec=P.rec,T=P.R.rounds[r].trades,name=[rec.A,rec.B];let i=0;
+ const ret=(t,k)=>(k?t.retB:t.retA)||0;
+ /* each side's dollar price at the bell: a dollar-quoted trade's price, less the move since the bell */
+ const base=[0,1].map(k=>{const t=T.find(x=>x.side===name[k]&&x.stablePool&&!(rec.bridges&&rec.bridges[k?'B':'A'])&&x.price>0);
+  return t?t.price/(1+ret(t,k)):F[name[k]]&&F[name[k]].p>0?F[name[k]].p:1});
+ const cur=[...base],now=()=>G.elapsed/1000;
+ const src={mode:'replay',label:`REPLAY · ROUND ${r+1}${rec.bo===3?'/3':''} · ${T.length} SWAPS`,ko:P.ko,len:60000,first:[...base],ev:null,
+  /* one trade per tick, more when the round is running ahead of them (a burst, or 4x speed) */
+  next(){let t=null;while(i<T.length&&T[i].o<=now()){t=T[i++];cur[0]=base[0]*(1+ret(t,0));cur[1]=base[1]*(1+ret(t,1));if(!(i<T.length&&T[i].o<=now()-1.5))break}
+   if(t)src.ev={side:t.side===rec.A?'a':'b',buy:t.buy,usd:t.usd,tx:t.tx,ts:t.at};return[...cur]},
+  /* knockdowns: the per-second lead in ticks the record implies (the move each side had made by the end of that second) */
+  now:()=>now()+KD_LAG,
+  lead(S0){const n=Math.min(60,Math.floor(now()-S0));if(!(n>=2)||!window.KD)return null;const out=[];let j=0,g=0;
+   for(let s=0;s<n;s++){while(j<T.length&&T[j].o<s+1){g=Math.log((1+ret(T[j],0))/(1+ret(T[j],1)))/Math.log(1.0001);j++}out.push(g)}return out},
+  close(){}};
+ return src;
+}
+async function rpOpen(L){
+ const tag=rpTag(L.c||RADDR),f=`${tag}-${L.card}-${L.idx}.json`;
+ try{const r=await fetchT('/api/fights/'+f,8000);if(!r.ok)throw new Error('HTTP '+r.status);const rec=await r.json();
+  if(!rec.final){toast('This fight is still going. Watch it live instead.',null,6000);return false}
+  rpStart(rec);return true}
+ catch(e){console.warn('[replay]',e);toast('No saved replay for this fight. Replays cover real-money fights recorded by the site.',null,7000);return false}
+}
+function rpStart(rec){try{
+ if(S.watch||S.replay||S.phase!=='sel')leaveWatch(true);
+ for(const t of [rec.A,rec.B])if(!F[t])addFighter({t});
+ const kd=rec.kd??((rec.chain||[]).some(e=>e.event==='Stoppage')||rec.bo===3&&rec.koLead>0&&rpTag(rec.contract)===rpTag(RADDR)&&(RC.cards||[]).some(c=>c.kd));
+ const when=new Date(Date.parse(rec.startedAt)||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).toUpperCase();
+ S.replay={rec,R:rpPrep(rec),r:0,bo:rec.bo||1,ko:rec.koLead||.01,koOn:rec.bo===3&&rec.koLead>0,kd:!!kd,A:rec.A,B:rec.B,speed:1,when};
+ audioInit();AC&&AC.resume&&AC.resume();
+ resetScene();$('#sel').hidden=true;$('#resv').hidden=true;$('#flink').hidden=true;$('#hud').hidden=false;$('#leave').hidden=false;$('#rpctl').hidden=false;$('#rpspd').textContent='1×';
+ try{($('#stage')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}catch(e){}
+ rpLaunch()}catch(e){console.warn('[replay]',e);toast("Couldn't play this replay.",null,6000);S.replay=null}}
+/* one round: a short countdown (the break between rounds shows the last round's onchain call), then the minute */
+function rpLaunch(){
+ const P=S.replay;S.phase='intro';G.t0=performance.now();const t0=G.t0,wait=P.r?6000:2100;G.waitUntil=t0+wait;
+ [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},wait-2100+t));
+ G.ldr=null;if(!P.r)G.rw={a:0,b:0};
+ if(P.r)annRound(P.r,P.bo,G.rw,G.a,G.b);else annIntro(P.A,P.B,{bo:P.bo},0);
+ setTimeout(()=>{if(G.t0!==t0||S.replay!==P)return;
+  G.brk=null;G.src=rpSource(P,P.r);G.len=60000;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];
+  $('#feedtag').textContent=G.src.label;play('fight');annBell(P.r,P.bo);S.phase='fight';G.start=performance.now()},wait);
+}
+/* the record has a stoppage the arena's own read of it hasn't called yet: the ref steps in at its second */
+function rpStopCheck(){try{const P=S.replay,st=P&&P.R.rounds[P.r].stop;
+ if(st&&!G.kdV&&!G.kdOff&&G.elapsed/1000>=st.sec+1)kdVerify({s:st.sec,kind:st.kind,winner:st.loser==='a'?'b':'a'})}catch(e){flairErr('replay stoppage',e)}}
+/* the round is over (time, or a stoppage the ref confirmed): play the contract's call from the record */
+function rpOver(){
+ const P=S.replay,t0=G.t0,R=P.R,rd=R.rounds[P.r],fin0=P.r>=R.rounds.length-1,res=P.rec.final||{};
+ S.phase='ko';G.over={w:null,ko:false,t:0,scoring:1};G.slow=1;play('decision');if(!rd.stop)annRoundBell(P.r);
+ let ow=null,oko=false,label,fin=fin0;
+ if(rd.stop){ow=rd.stop.loser==='a'?'b':'a';oko=true;fin=true;G.kdEnd=rd.stop.kind;label=`${G[ow].t} WINS ${rd.stop.kind==='tko'?'BY TKO':'BY KO · OUT COLD'}`}
+ else{if(rd.score){G.onc={a:rd.score.a,b:rd.score.b,r:P.r}}
+  if(fin&&(res.result==='A'||res.result==='B')){ow=res.result==='A'?'a':'b';oko=!!res.ko;G.kdEnd=null;
+   label=`${G[ow].t} WINS ${oko?'BY KO':res.winsA===res.winsB?'ON TOTAL MARGIN':'THE FIGHT'}`}
+  else if(fin&&res.result==='refund'){label='NO CONTEST'}
+  else if(rd.score){ow=rd.score.a>rd.score.b?'a':rd.score.b>rd.score.a?'b':null;label=ow?`${G[ow].t} WINS ROUND ${P.r+1}`:`ROUND ${P.r+1} LEVEL ONCHAIN`}
+  else label=`ROUND ${P.r+1} · NO ONCHAIN SCORE SAVED`}
+ setTimeout(()=>{if(G.t0!==t0||S.replay!==P)return;
+  G.over={w:ow,ko:oko,t:0,label,on:1,kd:oko?G.kdEnd:null};const L=ow?G[ow==='a'?'b':'a']:null;
+  if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=L.ko||.001;L.kdn=0;L.rise=0;play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
+  if(!fin&&ow&&G.rw)G.rw[ow]++;
+  setTimeout(()=>{if(G.t0!==t0)return;if(oko)annKO(G[ow],L);else if(fin&&ow)annWin(G[ow],/TOTAL MARGIN/.test(label)?'on total margin':'on the scorecards');else if(ow)annRoundWin(G[ow],P.r);else if(label==='NO CONTEST')annNoContest();else if(/LEVEL/.test(label))annEven(P.r)},oko?600:200);
+  setTimeout(()=>{if(G.t0!==t0||S.replay!==P)return;if(fin)rpResult(label);else rpNext(label)},(ow?(oko?5200:fin?4600:3800):2200)/Math.min(2,P.speed))},rd.stop?300:1600);
+}
+function rpNext(label){const P=S.replay;P.r++;
+ G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;G.vol=0;G.nmv=0;
+ G.src=null;G.len=0;
+ for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,kdn:0,rise:0,kdp:0,combo:0,punch:0,hit:0,st:0,warn:0});
+ G.brk={label,r:P.r,sub:oncTxt()};G.onc=null;rpLaunch()}
+/* the end card: the result, every round's onchain score, the pot, and links to the proof */
+function rpResult(label){
+ const P=S.replay,rec=P.rec,R=P.R,res=rec.final||{};S.phase='res';$('#hud').hidden=true;
+ const pc=x=>(x>=0?'+':'−')+Math.abs(x*100).toFixed(3)+'%',tx=h=>h?` <a href="${SCAN}/tx/${esc(h)}" target="_blank" rel="noopener" style="color:var(--y)">↗</a>`:'';
+ const rows=R.rounds.map((rd,i)=>rd.stop?`<div class="line">R${i+1} · ${esc(rd.stop.loser==='a'?rec.B:rec.A)} BY ${rd.stop.kind==='tko'?'TKO':'KO'} AT ${rd.stop.sec}s${tx(rd.stop.tx)}</div>`
+  :rd.score?`<div class="line">R${i+1} · ${esc(rec.A)} ${pc(rd.score.a)} · ${esc(rec.B)} ${pc(rd.score.b)} · ${rd.score.a>rd.score.b?esc(rec.A):rd.score.b>rd.score.a?esc(rec.B):'LEVEL'}${tx(rd.score.tx)}</div>`:'').join('');
+ const url=location.origin+rpPath(P)+'?replay',W_=res.winner;
+ const text=W_?`Replay: ${W_} ${res.ko?'KO\'d':'beat'} ${W_===rec.A?rec.B:rec.A} on Ticker Kombat. Every punch is a real swap on Base.`:`Replay: ${rec.A} vs ${rec.B} on Ticker Kombat. Every punch is a real swap on Base.`;
+ const gif=imgOf(rec.contract,rec.card,String(rec.index));prefetchGif(gif);
+ $('#rescard').innerHTML=`<div class="mono rmsg" style="color:var(--mute)">REPLAY · FIGHT #${esc(rec.index)} · ${esc(P.when)} · SCORED ONCHAIN</div>
+  <div class="big">${esc(label||'FIGHT OVER')}</div>${rows}
+  <div class="line" style="color:var(--mute)">POT $${(R.pot[0]+R.pot[1]).toFixed(2)} · ${esc(rec.A)} $${R.pot[0].toFixed(2)} / ${esc(rec.B)} $${R.pot[1].toFixed(2)}${R.settled?' · SETTLED'+tx(R.settled.tx):''}</div>
+  <div class="row"><button id="again">BACK TO FIGHT CARDS</button><button class="ghost" id="rpagain">WATCH AGAIN</button><button class="go" id="bshare" style="margin-left:0">SHARE REPLAY ↗</button></div>
+  <p class="note"><a href="/api/fights/${encodeURIComponent(rec.file)}" target="_blank" rel="noopener">Every swap in this fight (JSON) ↗</a></p>`;
+ $('#resv').hidden=false;
+ $('#again').onclick=()=>leaveWatch();
+ $('#rpagain').onclick=()=>{play('select');rpStart(rec)};
+ $('#bshare').onclick=()=>shareAny({text,url,gif,name:`ticker-kombat-replay-${rec.card}-${rec.index}.gif`});
+}
+$('#rpspd').onclick=()=>{const P=S.replay;if(!P)return;P.speed=P.speed>=4?1:P.speed*2;$('#rpspd').textContent=P.speed+'×';play('select')};
+$('#rpskip').onclick=()=>{if(S.replay&&S.phase==='fight'&&!G.kdV){G.kdOff=1;G.kdDown=null;G.elapsed=Math.max(G.elapsed,G.len-TICK);play('select')}};
 function watchFail(){S.watch=null;S.phase='sel';$('#hud').hidden=true;$('#sel').hidden=false;resetScene();renderSel();setW("Couldn't read this fight's pools right now. Try Watch again in a moment.",'bad')}
 /* ---------- shareable fight links: /fight/<contract tag>/<card>/<fight> (the server fills in the link preview) ---------- */
 const ftag=a=>String(a).toLowerCase().slice(2,8);
@@ -2246,12 +2372,14 @@ async function shareFight({addr=RADDR,card,idx,text}){const gif=imgOf(addr,card,
 const curShare=ci=>{const c=RC.cards.find(x=>x.i===ci),s=RC.st[ci];if(!c||!s)return null;return{card:ci,idx:(s.id&MASK).toString(),text:shareText(c,s)}};
 $('#rshare').onclick=()=>{const x=curShare(RS.card);if(x)shareFight(x)};
 for(const ev of ['pointerenter','touchstart','focus'])$('#rshare').addEventListener(ev,()=>{const x=curShare(RS.card);if(x)prefetchGif(imgOf(RADDR,x.card,x.idx))},{passive:true});
-$('#share').onclick=()=>{const W_=S.watch;if(!W_)return;const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
+$('#share').onclick=()=>{if(S.replay){const P=S.replay;shareAny({text:`Replay: ${P.A} vs ${P.B} on Ticker Kombat. Every punch is a real swap on Base.`,url:location.origin+rpPath(P)+'?replay',gif:imgOf(P.rec.contract,P.rec.card,String(P.rec.index)),name:`ticker-kombat-replay-${P.rec.card}-${P.rec.index}.gif`});return}
+ const W_=S.watch;if(!W_)return;const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
  shareFight({card:W_.card,idx:(BigInt(W_.id)&MASK).toString(),text:s&&s.id===W_.id?shareText(c,s):`${W_.A} vs ${W_.B} on Ticker Kombat. Who you got?`})};
 /* the address bar follows the fight being watched, so copying it shares the fight too */
 let urlFight=false;
-setInterval(()=>{const W_=S.watch;$('#share').hidden=!W_;
- const q=new URLSearchParams(location.search);q.delete('watch');const qs=q.toString()?'?'+q:'';
+setInterval(()=>{const W_=S.watch;$('#share').hidden=!W_&&!S.replay;
+ if(S.replay){const p=rpPath(S.replay);if(location.pathname!==p){const q=new URLSearchParams(location.search);q.delete('watch');q.set('replay','');try{history.replaceState(null,'',p+'?'+q.toString().replace(/=(&|$)/g,'$1'))}catch(e){}}urlFight=true;return}
+ const q=new URLSearchParams(location.search);q.delete('watch');q.delete('replay');const qs=q.toString()?'?'+q:'';
  if(W_){const p=fightPath(RADDR,W_.card,(BigInt(W_.id)&MASK).toString());prefetchGif(imgOf(RADDR,W_.card,(BigInt(W_.id)&MASK).toString()));if(location.pathname!==p){try{history.replaceState(null,'',p+qs)}catch(e){}}urlFight=true}
  else if(urlFight&&$('#flink').hidden){urlFight=false;try{history.replaceState(null,'','/'+qs)}catch(e){}}},800);
 /* Opened from a shared link: go straight to the fight if it is on now, else show how it ended */
@@ -2283,14 +2411,19 @@ async function openFightLink(L){
    <p class="mono" style="color:var(--mute);margin:0">SHARED FIGHT · ${logo(A)}${esc(A)} vs ${logo(B)}${esc(B)} · FIGHT #${idx}</p>
    <h2 style="margin:6px 0">${esc(big)}</h2><p style="margin:0 0 6px">${line}</p>
    <p class="mono" style="margin:0 0 8px">POT ${usd(aA+aB)} · ${esc(A)} ${usd(aA)} / ${esc(B)} ${usd(aB)}</p>
-   <div class="row">${live?`<button class="go" data-fl="next" style="margin-left:0">THIS CARD'S NEXT FIGHT ▶</button>`:''}<button class="ghost" data-fl="share">SHARE ↗</button><button class="ghost" data-fl="close">CLOSE</button></div>`;
+   <div class="row"><button class="go" data-fl="replay" style="margin-left:0" hidden>▶ WATCH THE REPLAY</button>${live?`<button class="go" data-fl="next" style="margin-left:0">THIS CARD'S NEXT FIGHT ▶</button>`:''}<button class="ghost" data-fl="share">SHARE ↗</button><button class="ghost" data-fl="close">CLOSE</button></div>`;
+  /* a settled fight the site recorded can be replayed in the arena */
+  if(res)fetchT(`/api/fights/${rpTag(addr)}-${ci}-${idx}.json`,8000).then(r=>r.ok?r.json():null).then(j=>{const b=el.querySelector('[data-fl="replay"]');if(j&&j.final&&b)b.hidden=false}).catch(()=>{});
   el.onclick=e=>{const b=e.target.closest('[data-fl]');if(!b)return;const a=b.dataset.fl;
    if(a==='share')shareFight({addr,card:ci,idx:idx.toString(),text:res===1||res===2?`${A} vs ${B}: ${res===1?A:B} took it. The next fight is open on Ticker Kombat.`:`${A} vs ${B} on Ticker Kombat.`});
+   if(a==='replay'){rpOpen({c:addr,card:ci,idx:idx.toString()});return}
    if(a==='close'||a==='next')el.hidden=true;
    if(a==='next'){RS.card=ci;renderRounds();const c=RC.cards.find(x=>x.i===ci),s=RC.st[ci];if(c&&s&&inFight(c,s)){audioInit();watchCard(ci)}}};
  }catch(e){el.innerHTML=`<p class="mono">Couldn't read that fight from Base right now. Reload in a moment.</p>`;console.warn('[fightlink]',e)}}
 $('#rclaim').onclick=claimRounds;
-(async()=>{
+/* /fight/<tag>/<card>/<index>?replay: play that finished fight back from its record */
+const RPQ=!!(window.TKFIGHT&&TKFIGHT.idx!=null&&new URLSearchParams(location.search).has('replay'));
+const BOOT=(async()=>{
  if(!RQ)try{const k=await(await fetch('/api/contracts')).json();if(/^0x[0-9a-fA-F]{40}$/.test(k?.rounds?.live||''))RADDR=k.rounds.live}catch(e){}
  try{const b=Number(u(words(await call(RADDR,'0x24a9d853'))[0]));if(b>=0&&b<=1500)KEEP=1-b/1e4}catch(e){}
  if(!/^0x[0-9a-fA-F]{40}$/.test(RADDR)){$('#rclock').textContent='Live fights open as soon as the fights contract is deployed.';return}
@@ -2301,7 +2434,7 @@ $('#rclaim').onclick=claimRounds;
  const wq=new URLSearchParams(location.search).get('watch');
  if(wq!==null&&RC.st[+wq]){setHero('usdc');RS.card=+wq;renderRounds();watchCard(+wq)}
  /* /fight/...: opened from a shared link */
- else if(window.TKFIGHT)openFightLink(window.TKFIGHT).catch(e=>console.warn('[fightlink]',e));
+ else if(window.TKFIGHT&&!RPQ)openFightLink(window.TKFIGHT).catch(e=>console.warn('[fightlink]',e));
  setInterval(renderRounds,1000);
  setInterval(()=>loadStatus().then(renderRounds),4000);
  /* pick up rotated cards: new ones get their status read before they show, retired ones drop off */
@@ -2316,6 +2449,7 @@ $('#rclaim').onclick=claimRounds;
   renderRounds();if(S.watch&&away>3000){try{resyncWatch()}catch(e){console.warn('[resync]',e)}}});
  setInterval(renderMine,15000);
 })();
+if(RPQ)BOOT.catch(()=>{}).then(()=>rpOpen(window.TKFIGHT)).then(ok=>{if(!ok)openFightLink(window.TKFIGHT).catch(e=>console.warn('[fightlink]',e))});
 $('#wbtn').onclick=connect;
 /* stay connected across pages and reloads: ask the wallet picked last time for its accounts, no popup */
 (async()=>{if(!window.TKWallet)return;const r=await TKWallet.restore();if(!r||acct)return;
