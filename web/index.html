@@ -541,7 +541,9 @@ function annSpeak(beats,pri=1,{after=false,deadline=0}={}){
  if(after&&ANN.busy){ANN.q=beats.slice();ANN.dl=deadline;return true}
  annStop();ANN.pri=pri;ANN.q=beats.slice();ANN.dl=deadline;ANN.busy=true;annNext(ANN.gen);return true}
 /* about how long a beat takes to say, in ms (names are drawn out, so slower pace means longer) */
-const bEst=B=>typeof B==='string'?B.length*70+140:B.s?B.s.length*68/Math.max(.5,B.r??.92)+(B.pause??140):(B.pause||300);
+const bEst=B=>{if(typeof B==='string')B={s:B};if(!B.s)return B.pause||300;
+ /* real voice clips: use the measured ms per character of the clips played so far (with headroom); speech: an estimate */
+ const per=VOX.on&&VOX.spc?VOX.spc*1.15:68/Math.max(.5,B.r??.92);return B.s.length*per+(B.pause??140)+150};
 function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=false;ANN.pri=-1;return}
  const B=typeof b==='string'?{s:b}:b;
  /* a line racing a deadline (the intro before the bell) drops its optional beats once the rest would not fit */
@@ -554,7 +556,8 @@ function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=
   if(!buf){vlog((got?'no clip':'clip slow (>2.5s)')+', browser voice: "'+B.s+'"');if(got&&++VOX.miss>=4){VOX.on=false;vlog('4 misses: clips off for this visit')}return annTalk(B,g)}
   VOX.miss=0;
   if(AC.state!=='running'){vlog('audio '+AC.state+', browser voice: "'+B.s+'"');try{AC.resume()}catch(e){}return annTalk(B,g)}
-  vlog('play '+buf.duration.toFixed(1)+'s "'+B.s+'"'); /* audio asleep (phone switched apps): use speech, never stall */
+  vlog('play '+buf.duration.toFixed(1)+'s "'+B.s+'"');
+  {const per=buf.duration*1000/Math.max(4,B.s.length);VOX.spc=VOX.spc?VOX.spc*.8+per*.2:per} /* learn how long this voice takes per character */ /* audio asleep (phone switched apps): use speech, never stall */
   const src=AC.createBufferSource();src.buffer=buf;src.connect(vOut());ANN.src=src;
   let fin=false;const end=()=>{if(fin||g!==ANN.gen)return;fin=true;clearTimeout(ANN.timer);ANN.src=null;ANN.timer=setTimeout(()=>annNext(g),(B.pause??140)*.6)}; /* clips carry their own breath */
   src.onended=end;
@@ -597,7 +600,7 @@ function annIntro(A,B,W_,lvl){
   if(p&&long)out.push({s:pick(['weighing in at','tipping the scales at','coming in at']),r:.92,pause:40,opt:1},{s:p+' a share,',r:.92,pause:260,opt:1}); /* the price is its own beat: one clip per price, shared by every fighter */
   if(k)out.push({s:k+'!',r:.82,p:1.05,pause:140,opt:1});
   out.push({s:ringName(t)+'!',r:.6,p:1.18,pause:600,fx:'roar'});return out};
- const dl=G.waitUntil?G.waitUntil-400:0;
+ const dl=G.waitUntil?G.waitUntil-1200:0; /* finish a beat early: the bell line follows */
  if(!lvl){const [w1,w2]=pick([['versus','!'],['against','!'],['taking on','!'],['and','... let us go!']]);
   return annSpeak([{s:ringName(A),r:.72,p:1.12,pause:120},{s:w1,r:.8,p:.85,pause:120},{s:ringName(B)+w2,r:.68,p:1.15,fx:'roar'}],3)}
  const open=pick([[{s:'Ladies and gentlemen...',r:.72,p:.92,pause:300},{s:'traders of every time zone!',r:.85,pause:450}],
@@ -624,7 +627,8 @@ function annRound(r,bo,rw,A,B){
 function annBell(r,bo){annSpeak([{s:r&&r+1===bo?pick(['Final round... fight!','Last round... let it fly!','Final round... leave it all in the ring!','This is it... fight!'])
   :r?pick(['Fight!','Back to work... fight!','Round underway!','Here we go again!','Touch gloves... and fight!'])
   :pick(['Fight!','Ring the bell... and fight!','Let the trading... begin!','Here we go!','And we are underway!','Bell time... fight!']),r:.78,p:1.12}],4,{after:true})}
-function annRoundBell(r){annSpeak([{s:pick(["That's the bell!",'There goes the bell!','Ding ding ding!','And that is the round!','Time!','Saved by the bell!']),r:.8,p:1.05,pause:250},
+function annRoundBell(r){let rc=null;try{rc=paceRecap()}catch(e){}
+ annSpeak([{s:pick(["That's the bell!",'There goes the bell!','Ding ding ding!','And that is the round!','Time!','Saved by the bell!']),r:.8,p:1.05,pause:250},...(rc?[rc]:[]),
  {s:pick([RN(r)+' is in the books... and the scorecards are on the chain.',RN(r)+' is done... the chain is counting.','End of round '+(ORD[r]||r+1)+'... let us check the scorecards.',RN(r)+' is over... the judges are onchain.']),r:.9}],3)}
 function annRoundWin(W,r){annSpeak([{s:pick([RN(r)+' goes to...','The judges give round '+(ORD[r]||r+1)+' to...',RN(r)+'... belongs to...','Taking round '+(ORD[r]||r+1)+'...']),r:.78,pause:450},{s:ringName(W)+'!',r:.62,p:1.15,fx:'roar'}],4)}
 function annEven(r){annSpeak([{s:pick([RN(r)+' is dead even!',RN(r)+'... too close to call. It is even!','Nobody takes round '+(ORD[r]||r+1)+'!']),r:.85}],4)}
@@ -655,6 +659,46 @@ function annCall(kind,f,x){
  if(kind==='move'&&now-ANN.last2<5000)return;
  if(annSpeak([{s:pick(L),r:kind==='move'?.8:.95,p:1.05}],pri)){ANN.last1=now;if(pri===2)ANN.last2=now}}
 function say(text){annSpeak([{s:text,r:.85}],2)}
+/* ---------- pace commentary ----------
+   The announcer reads the fight's tempo: trades, how far the prices swing (in units of the KO lead) and how often
+   the lead changes hands, over the last 15 seconds and over the whole round. A wild stretch or a seesaw gets hype,
+   a dead one gets a nudge at the traders, and each round bell gets a one-line verdict on the round. */
+const PACE_L={
+ hot:['What a war!','This is a slugfest!','Non-stop action in there!','The order books are on fire!','Neither one is backing down!','These two came to fight!','The crowd is on its feet!'],
+ seesaw:['Back and forth we go!','The lead keeps changing hands!','What a seesaw battle!','You cannot look away from this one!','Nobody can hold the lead!'],
+ quiet:['Not much happening in there...','These two are feeling each other out.','The crowd is getting restless!','Somebody throw a punch!','Quiet in the ring... the traders are thinking.','A real chess match so far.','Wake up, traders!'],
+ rHot:['What a round!','What a round that was!','An absolute war in that round!','Fireworks in that round!'],
+ rSeesaw:['A back and forth round!','The lead swapped all round long!','What a tug of war that round was!'],
+ rQuiet:['A cagey round... not much action.','A quiet round in there.','Not a lot of fireworks that round.','The traders took that round off.'],
+ rMid:['A solid round of trading.','A competitive round.','Some good exchanges in that round.']};
+function annPace(trade,sw,lead){
+ const P=G.pace&&G.elapsed>=G.pace.el?G.pace:(G.pace={el:0,w:[],n:0,sw:0,lc:0,sg:0,said:0,lastKind:''}),now=G.elapsed;P.el=now;
+ if(trade)P.n++;P.sw+=sw;
+ const sg=lead>.05?1:lead<-.05?-1:0;let flip=0;if(sg&&P.sg&&sg!==P.sg){P.lc++;flip=1}if(sg)P.sg=sg;
+ if(trade||sw>0||flip)P.w.push([now,trade?1:0,sw,flip]);while(P.w.length&&P.w[0][0]<now-15000)P.w.shift();
+ if(now<12000||now-P.said<(P.lastKind==='quiet'?30000:16000))return;
+ const n=P.w.reduce((t,x)=>t+x[1],0),s=P.w.reduce((t,x)=>t+x[2],0),lc=P.w.reduce((t,x)=>t+x[3],0),rate=P.n/(now/15000);
+ const kind=lc>=2?'seesaw':(s>=.35||n>=Math.max(8,rate*2.2))?'hot':(n<=1&&s<.04)?'quiet':'';
+ if(!kind)return;
+ if(annSpeak([{s:pick(PACE_L[kind]),r:kind==='quiet'?.9:.95,p:kind==='quiet'?1:1.08}],1)){P.said=now;P.lastKind=kind}}
+/* the round bell's verdict on the round just finished, from the same tempo numbers */
+function paceRecap(){const P=G.pace;if(!P||P.el<20000)return null;const tpm=P.n/(P.el/60000);
+ const k=P.lc>=3?'rSeesaw':(P.sw>=.8||tpm>=30)?'rHot':(P.sw<.15&&tpm<8)?'rQuiet':Math.random()<.5?'rMid':null;
+ G.lastPace=k;return k?{s:pick(PACE_L[k]),r:.9,pause:250}:null}
+/* between rounds: a couple of lines across the one-minute break, about the scorecards, the corners, the last round's
+   tempo and the open wagers (beat 0 early in the break, beat 1 later) */
+function annBreak(W_,beat){
+ const A=G.a,B=G.b,rw=G.rw||{a:0,b:0},nx=ORD[W_.r]||W_.r+1,lp=G.lastPace;
+ const lead=rw.a===rw.b?null:rw.a>rw.b?[A,B]:[B,A],L=lead&&ringName(lead[0]),T=lead&&ringName(lead[1]),X=pick([A,B]),Y=X===A?B:A;
+ const lines=beat===0?[
+   ...(lead?[`${L} is ahead on the cards... ${T} needs a big round ${nx}.`,`${T} is down on the scorecards... time to dig deep.`,`${L} is one round away... can ${T} hold on?`]
+     :[`All square heading into round ${nx}... anybody's fight.`,`Even on the cards... this next round could decide it.`]),
+   `In the ${ringName(X)} corner... they are screaming buy the dip!`,`The ${ringName(X)} corner wants more volume!`,`The cutman is busy with ${ringName(Y)}.`,
+   ...(lp==='rQuiet'?[`Let us hope round ${nx} brings more action.`,'The traders need to wake up for this next one.']:[]),
+   ...(lp==='rHot'||lp==='rSeesaw'?['Catch your breath, folks... that was wild.','Can they keep up this pace?']:[])]
+  :[`Wagers are open at live odds!`,`Still time to back your fighter for round ${nx}!`,`The odds are moving... get your picks in.`,
+   `${ringName(X)} is pacing the corner... ready to go.`,`${ringName(Y)} takes a deep breath.`,`Seconds out... round ${nx} is coming up.`];
+ annSpeak([{s:pick(lines),r:.9,p:1.02}],2)}
 /* ---------- flair never breaks the fight ----------
    The announcer, celebrations, specials and particle bursts are called from inside the fight's own code (the bell,
    each trade, the decision). A bug in any of them must never stop the round, the trades or the moves, so each runs
@@ -665,7 +709,7 @@ function flair(name,fn){return function(...a){try{return fn.apply(this,a)}catch(
 annSpeak=flair('announcer',annSpeak);annNext=flair('announcer',annNext);annIntro=flair('intro',annIntro);annRound=flair('round call',annRound);
 annBell=flair('bell call',annBell);annRoundBell=flair('round bell call',annRoundBell);annRoundWin=flair('round winner call',annRoundWin);
 annEven=flair('even call',annEven);annNoContest=flair('no contest call',annNoContest);annWin=flair('winner call',annWin);annDraw=flair('draw call',annDraw);annKO=flair('KO call',annKO);
-annCall=flair('commentary',annCall);say=flair('announcer',say);special=flair('special move',special);celebrate=flair('celebration',celebrate);burst=flair('burst',burst);
+annCall=flair('commentary',annCall);annPace=flair('pace commentary',annPace);annBreak=flair('break commentary',annBreak);say=flair('announcer',say);special=flair('special move',special);celebrate=flair('celebration',celebrate);burst=flair('burst',burst);
 const play=(k,...a)=>{if(!AC||MUTE||CATCHUP)return;try{SFX[k](...a)}catch(e){}};
 function crowdBed(){}
 
@@ -753,6 +797,7 @@ function tick(){
   if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
  if(ev){G.log.unshift({t:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
+ annPace(!!ev,ad/(KO||.01),raw/(KO||.01)); /* flair: pace commentary (guarded, never blocks the tick) */
  /* a watched round's health is the contract's own KO measure: the tick lead so far (start-to-end averages on the
     card's pools, 1 tick = 0.01%) against the card's KO, so a bar only empties on a lead the contract would call a KO.
     Without tick data it falls back to the true return gap, never the punch-capped running total. */
@@ -1020,8 +1065,11 @@ function launchRound(){
  [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
  G.ldr=null;if(!W_||!W_.r)G.rw={a:0,b:0};
  /* the announcer: the full ring intro when there is time before the first bell, a quick face-off otherwise, a round call between rounds */
- if(W_&&W_.r)setTimeout(()=>{if(G.t0===t0)annRound(W_.r,W_.bo,G.rw,G.a,G.b)},Math.max(0,wait-6500));
- else{const lvl=wait>=40000?2:wait>=15000?1:0,ms=[0,15000,40000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
+ if(W_&&W_.r){setTimeout(()=>{if(G.t0===t0)annRound(W_.r,W_.bo,G.rw,G.a,G.b)},Math.max(0,wait-6500));
+  /* break commentary: early in the break, then again around halfway, leaving room for the round call */
+  if(wait>40000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,0)},Math.max(0,wait-42000));
+  if(wait>24000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,1)},wait-22000)}
+ else{const lvl=wait>=75000?2:wait>=30000?1:0,ms=[0,30000,75000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
   if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
