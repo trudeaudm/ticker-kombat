@@ -864,7 +864,7 @@ const kdShow=flair('kdShow',e=>{const f=G[e.who],o=G[e.who==='a'?'b':'a'];if(!f|
 const kdTrade=flair('kdTrade',d=>{const D=G.kdDown;if(!D)return;const f=G[D.who],o=G[D.who==='a'?'b':'a'];if(!f||!o)return;
  const mine=D.who==='a'?d>0:d<0;
  if(mine){f.punch=0;f.kdp=Math.min(1,(f.kdp||0)+.3);G.txt.push({x:VW/2-f.dir*118+f.x,y:300,s:'PUSHING UP',c:'#00e58f',t:0})}
- else{o.punch=1;f.hit=1;f.kdp=Math.max(0,(f.kdp||0)-.3);G.shake=Math.max(G.shake||0,8);G.txt.push({x:VW/2-f.dir*118+f.x,y:300,s:'HIT WHILE DOWN',c:'#ff3b5c',t:0})}});
+ else{o.punch=1;o.gp=1;f.hit=1;f.kdp=Math.max(0,(f.kdp||0)-.3);G.shake=Math.max(G.shake||0,8);G.txt.push({x:VW/2-f.dir*118+f.x,y:300,s:'HIT WHILE DOWN',c:'#ff3b5c',t:0})}});
 /* Real-money fight: the screen saw a TKO or one-hit KO. Ask the contract (a free check through the server) whether
    it agrees, while the ref waits. Yes: it's over (the keeper sends the stoppage). No: the fighter gets back up. */
 function kdVerify(end){try{
@@ -884,6 +884,10 @@ function kdVerify(end){try{
   if(n<4)setTimeout(()=>ask(n+1),1500);else settle(null)}; /* couldn't ask: fight on; the round's scoring still decides */
  ask(0);
 }catch(e){flairErr('kdVerify',e)}}
+/* ground and pound: while the other fighter is down, a trade against them has the standing fighter step in,
+   crouch and strike down at them (f.gp, set by kdTrade, fades out over about half a second) */
+const gpAdd=flair('groundPound',(f,CP,dir)=>{const k=f.gp||0;if(k<=0||isDown(f))return;const o=f===G.a?G.b:G.a;if(!o||!isDown(o))return;
+ const e=Math.sin(Math.min(1,k)*Math.PI/2);CP.dx+=dir*150*e;CP.dy+=60*e;CP.rot+=dir*.6*e});
 /* the referee's count over a downed fighter */
 const kdCount=flair('kdCount',()=>{
  if(G.kdV&&G.kdV.state==='ask'&&S.phase==='fight'){const f=G[G.kdV.loser];bigText(G.kdV.end.kind==='tko'?'10':'K.O.?','#fff',300,G.kdV.end.kind==='tko'?100:80);
@@ -992,6 +996,7 @@ const SP_HIT={dash:.45,slam:.72,beam:.35,spin:.5,warp:.62,rain:.45,rocket:.78,gr
 function isDown(f){try{return !!(f&&(f.kdn||(S.phase==='fight'&&f.ko>0&&!f.rise)))}catch(e){return false}}
 function special(atk,def,n,why){
  if(isDown(atk)){try{atk.punch=0;atk.kdp=Math.min(1,(atk.kdp||0)+.3)}catch(e){}return false}
+ if(S.phase==='fight'&&isDown(def)){try{atk.punch=1;atk.gp=1;def.hit=1;G.shake=Math.max(G.shake||0,14);burst(VW/2-def.dir*118+def.x,400,atk.f.c,30);play('heavy')}catch(e){}return false} /* big swing on a downed fighter: a heavy ground strike, not a stand-up special */
  if(G.sp&&G.sp.t<G.sp.dur)return false;
  const [name,k,glyph]=moveset(atk.t)[n];G.sp={atk,def,k,glyph:glyph||'$',t:0,dur:SP_DUR[k],hit:false};
  G.banner={s:name,c:atk.f.c,t:0,sub:why};G.flash=.45;G.crowd=1;play('special',name);
@@ -1398,6 +1403,7 @@ function drawFighter(f,t){
  const quiet=M||S.phase!=='fight'?0:Math.min(1,(performance.now()-(G.lastHit||G.start||0))/1800),shuffle=quiet*Math.sin(t/260+(dir>0?0:1.3))*14;
  const SP=M?{dx:0,dy:0,rot:0,a:1}:spPose(f),CP0=M?{dx:0,dy:0,rot:0,arm:0}:celPose(f,t),IP=M||f.ko?{dx:0,dy:0,rot:0,arm:0}:idlePose(f);
  const CP={dx:CP0.dx+IP.dx,dy:CP0.dy+IP.dy,rot:CP0.rot+IP.rot,arm:CP0.arm};
+ if(!M)gpAdd(f,CP,dir);
  if(CP.arm)f.punch=Math.max(f.punch,CP.arm*.9);
  const fake=IP.arm*.9; // taunts and feints: shadow punches at half reach, so they never look like they land
  const Z=(!M&&f.spr)||{bx:0,hd:0,wr:0,lu:0},sq=Math.min(.08,Math.abs(Z.vbx||0)*.06); // squash on a hard knock
@@ -1626,6 +1632,7 @@ function frame_(now){
  if(S.phase==='sel'){G.a.punch=G.b.punch=0}
  stepCorners(dt,now);
  for(const f of [G.a,G.b]){stepSprings(f,dt);f.punch=Math.max(0,f.punch-dt/260);f.hit=Math.max(0,f.hit-dt/300);if(f.ghost>f.hp)f.ghost=Math.max(f.hp,f.ghost-dt*.03);if(f.kdn&&G.kdDown&&G[G.kdDown.who]===f)f.kdp=(f.kdp||0)+(G.kdDown.prog-(f.kdp||0))*Math.min(1,dt/400); /* eases toward how far back they are */
+  if(f.gp)f.gp=Math.max(0,f.gp-dt/550);
   if(f.rise){f.ko=Math.max(0,f.ko-dt/550);if(!f.ko){f.rise=0;f.kdp=0}}else if(f.ko)f.ko=Math.min(1,f.ko+dt/700)}
  G.crowd=Math.max(0,G.crowd-dt/2500);stepIdle(dt);
  if(G.sp){const S_=G.sp,was=S_.t/S_.dur;S_.t+=dt;const u=S_.t/S_.dur;
