@@ -53,3 +53,23 @@ test('several voices: each announcer renders its own clip, the index wraps', asy
   assert.match(urls[1], /voiceBBBBBBBB/);
   delete process.env.ELEVENLABS_VOICE_ID;
 });
+
+test('a voice ElevenLabs refuses is benched; its fights use another voice and the day is not charged', async () => {
+  process.env.ELEVENLABS_VOICE_ID = 'voiceGOODGOOD,voiceBADBADBA';
+  const urls = [];
+  global.fetch = async (url) => {
+    urls.push(url);
+    if (/voiceBADBADBA/.test(url)) return { ok: false, status: 404, text: async () => '{"detail":{"status":"voice_not_found"}}' };
+    return { ok: true, arrayBuffer: async () => new Uint8Array(1000).buffer };
+  };
+  const before = voice._test.stats.chars;
+  const r1 = await voice.clip('Fight!', 1, '4.4.4.4', null, 1);
+  assert.ok(r1.buf); // the bad voice failed, and the same request was served by the good one
+  assert.equal(urls.length, 2);
+  assert.match(urls[1], /voiceGOODGOOD/);
+  assert.equal(voice._test.stats.chars, before + 'Fight!'.length); // only the clip that was made counts
+  await voice.clip('Round one!', 1, '4.4.4.4', null, 1); // benched: straight to the good voice
+  assert.equal(urls.length, 3);
+  assert.match(urls[2], /voiceGOODGOOD/);
+  delete process.env.ELEVENLABS_VOICE_ID;
+});
