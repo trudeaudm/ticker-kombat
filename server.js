@@ -382,7 +382,9 @@ async function api(url, res) {
       const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})(~0x[0-9a-f]{40})?$/.test(a)).slice(0, 16);
       if (!list.length) return json(res, 400, { error: 'pools=0x…,0x…' });
       const after = url.searchParams.get('after') || '';
-      return json(res, 200, require('./swaps').swaps(list, /^\d+$/.test(after) ? after : ''));
+      const S = require('./swaps'), w = Math.min(10, Math.max(0, Number(url.searchParams.get('wait')) || 0));
+      if (w && /^\d+$/.test(after)) { S.swaps(list, after); await S.wait(list, after, w * 1000); } // long poll: answer on the next trade
+      return json(res, 200, S.swaps(list, /^\d+$/.test(after) ? after : ''));
     }
     if (url.pathname === '/api/pair') {
       // Live price of one specific Base pool (the exact pool a KombatRounds card reads onchain).

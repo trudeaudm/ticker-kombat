@@ -3,8 +3,11 @@
 // Aerodrome v2 pools (by address, Sync+Swap), and Uniswap v4 pools (by 32-byte pool id, logged by
 // the v4 PoolManager).
 //
-// GET /api/swaps?pools=<addr|poolId>,…&after=<cursor>
-//   -> { cursor, head, pools: { id: { p, sym, kind, rate } }, events: [{ pool, k, p, usd, buy }] }
+// GET /api/swaps?pools=<addr|poolId>,…&after=<cursor>[&wait=<seconds>]
+//   -> { cursor, head, live, pools: { id: { p, sym, kind, rate } }, events: [{ pool, k, p, usd, buy }] }
+// With wait, the reply is held until a new trade lands in one of the pools (long polling), so trades reach the
+// browser as soon as the server has them. The server gets them from an Alchemy websocket subscription when it
+// can (see "websocket" below), else by polling getLogs every 2s. GET /api/swaps/status shows which.
 // p is the stock's price in the pool's quote token (relative moves are what matter; null for a v4
 // pool until its first swap), usd is the trade size when the quote is USDC, buy = the trade bought
 // the stock, rate = swaps seen in the last minute.
@@ -60,15 +63,18 @@ const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, ev
 // An RPC's newest block is often not in its log index yet (and load-balanced nodes disagree), so a getLogs
 // on the head silently returns nothing and those swaps were lost for good. Each poll now stops LAG blocks
 // short of the head and re-reads the last OVERLAP blocks, skipping swaps already seen.
-const LAG = 1, OVERLAP = 8;
+// Base makes a block every 200ms, so a poll can cover several CHUNKs of blocks when it has fallen behind.
+const LAG = 1, OVERLAP = 8, CHUNK = 200, CHUNKS = 5;
+const SAFETY_MS = Math.max(5000, +process.env.SWAPS_SAFETY_MS || 30000); // getLogs safety poll while the websocket is live
+const MISS_BLOCKS = 25; // a trade this many blocks (5s) old that only the safety poll saw was missed by the socket
 let seq = 0;
-let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0;
+let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0, polledAt = 0;
 // Block timestamps: every swap carries the real timestamp of its block (read from the chain, never assumed from a
 // block interval), so the arena can place each price change at the moment the pool's oracle saw it: the same clock
 // the contract scores rounds on. `now` in each reply is the chain's clock, so the browser can line its clock up.
 let tsRef = null, rate = null; // rate: measured seconds per block
 const bTs = new Map();
-const est = (n) => (tsRef ? tsRef.ts + (n - tsRef.n) * (rate || 2) : Math.floor(Date.now() / 1000));
+const est = (n) => (tsRef ? tsRef.ts + (n - tsRef.n) * (rate || 0.2) : Math.floor(Date.now() / 1000));
 const chainNow = () => (tsRef ? tsRef.ts + (Date.now() - tsRef.at) / 1000 : Date.now() / 1000);
 async function blockTs(n, hint) {
   if (hint) { const t = parseInt(hint, 16); if (t > 0) return t; }
@@ -125,72 +131,103 @@ function price2(r0, r1, P) { const a = Number(r0), b = Number(r1); return P.stoc
 async function getLogs(filter) {
   return rpc('eth_getLogs', [filter]);
 }
+const TOPICS23 = [T_SWAP3, T_SWAP_PCS, T_SYNC, T_SWAP2, T_SYNC_AERO, T_SWAP_AERO];
+const readyIds = () => [...pools.keys()].filter((a) => pools.get(a).ready);
 
-async function poll() {
+// Turns Swap / Sync logs (from a getLogs poll or the websocket, in any mix and any order of arrival) into trades.
+// A trade already delivered is skipped, and a pool's current price only moves forward (an old log read late by a
+// catch-up poll never rolls it back). Returns the trades that were new.
+const pend = new Map(); // v2: a Swap follows its Sync in the same tx, possibly in the next websocket message
+async function ingest(logs) {
+  logs = logs.filter((l) => l && !l.removed && l.topics && l.topics.length)
+    .sort((x, y) => parseInt(x.blockNumber, 16) - parseInt(y.blockNumber, 16) || parseInt(x.logIndex, 16) - parseInt(y.logIndex, 16));
+  const tsOf = new Map(); // each block's real timestamp (from the log when the RPC includes it, else the block)
+  for (const l of logs) { const n = parseInt(l.blockNumber, 16); if (!tsOf.has(n)) tsOf.set(n, await blockTs(n, l.blockTimestamp)); }
+  const out = [];
+  for (const l of logs) {
+    const a = l.topics[0] === T_SWAP4 ? String(l.topics[1]).toLowerCase() : String(l.address).toLowerCase(), P = pools.get(a);
+    if (!P || !P.ready) continue;
+    const n = parseInt(l.blockNumber, 16), li = parseInt(l.logIndex, 16), k = n + ':' + li, ts = tsOf.get(n);
+    const order = n * 1e5 + li, newer = order > (P.at || 0);
+    if (n > head) head = n;
+    if (l.topics[0] === T_SWAP3 || l.topics[0] === T_SWAP_PCS || l.topics[0] === T_SWAP4) {
+      if (P.keys.has(k)) continue;
+      const a0 = sInt(word(l.data, 0)), a1 = sInt(word(l.data, 1));
+      const p = price3(BigInt('0x' + word(l.data, 2)), P);
+      const tk = l.topics[0] !== T_SWAP4 ? stockTick(sInt(word(l.data, 4)), P) : P.tk;
+      if (newer) { P.p = p; P.tk = tk; P.at = order; }
+      // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
+      const stockAmt = P.stock0 ? a0 : a1, quoteAmt = P.stock0 ? a1 : a0;
+      const stockIn = P.kind === 'v4' ? stockAmt < 0n : stockAmt > 0n; // stock went into the pool = someone sold it
+      const e = { pool: a, k, ts, tx: l.transactionHash, p, tk, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) };
+      if (push(P, e)) out.push(e);
+    } else if (l.topics[0] === T_SYNC || l.topics[0] === T_SYNC_AERO) {
+      if (P.keys.has(k)) continue;
+      const p = price2(BigInt('0x' + word(l.data, 0)), BigInt('0x' + word(l.data, 1)), P);
+      if (newer) { P.p = p; P.at = order; }
+      pend.set(l.transactionHash + a, { pool: a, k, ts, tx: l.transactionHash, p });
+      if (pend.size > 2000) pend.delete(pend.keys().next().value);
+    } else {
+      const e0 = pend.get(l.transactionHash + a);
+      if (!e0) continue;
+      pend.delete(l.transactionHash + a);
+      const in0 = BigInt('0x' + word(l.data, 0)), in1 = BigInt('0x' + word(l.data, 1));
+      const out0 = BigInt('0x' + word(l.data, 2)), out1 = BigInt('0x' + word(l.data, 3));
+      const stockIn = P.stock0 ? in0 > 0n : in1 > 0n;
+      const q = P.stock0 ? in1 + out1 : in0 + out0;
+      const e = { ...e0, buy: !stockIn, usd: STABLES.includes(P.quote) ? Number(q) / 1e6 : null, usdq: STABLES.includes(P.quote) };
+      if (push(P, e)) out.push(e);
+    }
+  }
+  if (out.length) notify();
+  return out;
+}
+
+// getLogs over the blocks since the last poll. With the websocket live this is the safety net (every SAFETY_MS, and
+// right after each (re)subscribe to backfill whatever happened while the socket was down); without it, the feed.
+async function poll(why = 'poll') {
   if (busy) return;
   busy = true;
+  polledAt = Date.now();
+  if (why !== 'safety') W.backfill = false;
   try {
-    const now = Date.now();
-    for (const [a, P] of pools) if (now - P.seen > 60000) pools.delete(a);
-    if (!pools.size) { clearInterval(timer); timer = null; from = 0; return; }
-    for (const [a, P] of pools) if (!P.ready && !P.setting) {
-      P.setting = true;
-      setup(a, P).then(() => console.log(`[swaps] watching ${P.sym} ${P.kind} pool ${a}`))
-        .catch((e) => { P.err = String(e.message || e); console.log(`[swaps] cannot read pool ${a}: ${P.err}`); })
-        .finally(() => { P.setting = false; });
-    }
-    head = parseInt(await rpc('eth_blockNumber', []), 16);
+    const h = parseInt(await rpc('eth_blockNumber', []), 16);
+    if (h > head) head = h;
     if (!tsRef || Date.now() - tsRef.at > 30000) {
       try {
-        const [b, o] = await Promise.all([rpc('eth_getBlockByNumber', ['0x' + head.toString(16), false]), rpc('eth_getBlockByNumber', ['0x' + (head - 600).toString(16), false])]);
+        const [b, o] = await Promise.all([rpc('eth_getBlockByNumber', ['0x' + h.toString(16), false]), rpc('eth_getBlockByNumber', ['0x' + (h - 600).toString(16), false])]);
         if (b && b.timestamp) {
-          tsRef = { n: head, ts: parseInt(b.timestamp, 16), at: Date.now() };
+          tsRef = { n: h, ts: parseInt(b.timestamp, 16), at: Date.now() };
           if (o && o.timestamp) rate = (tsRef.ts - parseInt(o.timestamp, 16)) / 600;
         }
       } catch (e) { /* keep the old reference */ }
     }
-    if (!from) from = head - 3;
-    const to = Math.min(head - LAG, from + 200), lo = Math.max(1, Math.min(from, to + 1) - OVERLAP);
-    if (lo > to) return;
-    const ready = [...pools.keys()].filter((a) => pools.get(a).ready);
+    if (!from) from = h - 3;
+    const ready = readyIds();
     const addrs = ready.filter((a) => !isV4(a)), ids = ready.filter(isV4);
-    const range = { fromBlock: '0x' + lo.toString(16), toBlock: '0x' + to.toString(16) };
-    const [l23, l4] = await Promise.all([
-      addrs.length ? getLogs({ ...range, address: addrs, topics: [[T_SWAP3, T_SWAP_PCS, T_SYNC, T_SWAP2, T_SYNC_AERO, T_SWAP_AERO]] }) : [],
-      ids.length ? getLogs({ ...range, address: POOL_MANAGER, topics: [T_SWAP4, ids] }) : [],
-    ]);
-    const logs = [...l23, ...l4].sort((x, y) => parseInt(x.blockNumber, 16) - parseInt(y.blockNumber, 16) || parseInt(x.logIndex, 16) - parseInt(y.logIndex, 16));
-    const tsOf = new Map(); // each block's real timestamp (from the log when the RPC includes it, else the block)
-    for (const l of logs) { const n = parseInt(l.blockNumber, 16); if (!tsOf.has(n)) tsOf.set(n, await blockTs(n, l.blockTimestamp)); }
-    const pend = new Map(); // v2: a Swap follows its Sync in the same tx
-    for (const l of logs) {
-      const a = l.topics[0] === T_SWAP4 ? l.topics[1].toLowerCase() : l.address.toLowerCase(), P = pools.get(a);
-      if (!P) continue;
-      const k = parseInt(l.blockNumber, 16) + ':' + parseInt(l.logIndex, 16), ts = tsOf.get(parseInt(l.blockNumber, 16));
-      if (l.topics[0] === T_SWAP3 || l.topics[0] === T_SWAP_PCS || l.topics[0] === T_SWAP4) {
-        const a0 = sInt(word(l.data, 0)), a1 = sInt(word(l.data, 1));
-        P.p = price3(BigInt('0x' + word(l.data, 2)), P);
-        if (l.topics[0] !== T_SWAP4) P.tk = stockTick(sInt(word(l.data, 4)), P);
-        // v3 amounts are the pool's deltas (+ = pool received); v4 amounts are the swapper's (- = swapper paid)
-        const stockAmt = P.stock0 ? a0 : a1, quoteAmt = P.stock0 ? a1 : a0;
-        const stockIn = P.kind === 'v4' ? stockAmt < 0n : stockAmt > 0n; // stock went into the pool = someone sold it
-        push(P, { pool: a, k, ts, tx: l.transactionHash, p: P.p, tk: P.tk, buy: !stockIn, usd: STABLES.includes(P.quote) ? Math.abs(Number(quoteAmt)) / 1e6 : null, usdq: STABLES.includes(P.quote) });
-      } else if (l.topics[0] === T_SYNC || l.topics[0] === T_SYNC_AERO) {
-        P.p = price2(BigInt('0x' + word(l.data, 0)), BigInt('0x' + word(l.data, 1)), P);
-        pend.set(l.transactionHash + a, { pool: a, k, ts, tx: l.transactionHash, p: P.p });
-      } else {
-        const e = pend.get(l.transactionHash + a);
-        if (!e) continue;
-        const in0 = BigInt('0x' + word(l.data, 0)), in1 = BigInt('0x' + word(l.data, 1));
-        const out0 = BigInt('0x' + word(l.data, 2)), out1 = BigInt('0x' + word(l.data, 3));
-        const stockIn = P.stock0 ? in0 > 0n : in1 > 0n;
-        const q = P.stock0 ? in1 + out1 : in0 + out0;
-        push(P, { ...e, buy: !stockIn, usd: STABLES.includes(P.quote) ? Number(q) / 1e6 : null, usdq: STABLES.includes(P.quote) });
-      }
+    let late = 0, got = 0;
+    for (let c = 0; c < CHUNKS; c++) {
+      const to = Math.min(h - LAG, from + CHUNK), lo = Math.max(1, Math.min(from, to + 1) - OVERLAP);
+      if (lo > to) break;
+      const range = { fromBlock: '0x' + lo.toString(16), toBlock: '0x' + to.toString(16) };
+      const [l23, l4] = await Promise.all([
+        addrs.length ? getLogs({ ...range, address: addrs, topics: [TOPICS23] }) : [],
+        ids.length ? getLogs({ ...range, address: POOL_MANAGER, topics: [T_SWAP4, ids] }) : [],
+      ]);
+      got += l23.length + l4.length;
+      const fresh = await ingest([...l23, ...l4]);
+      // a trade the socket should have delivered long ago: count it, and reconnect if the socket has gone quiet
+      if (why === 'safety') late += fresh.filter((e) => +e.k.split(':')[0] < h - MISS_BLOCKS).length;
+      from = Math.max(from, to + 1);
+      if (to >= h - LAG) break;
     }
-    from = Math.max(from, to + 1);
+    if (late && wsLive()) {
+      W.missed += late;
+      console.log(`[swaps] safety poll found ${late} trade(s) the websocket never delivered; reconnecting it`);
+      wsRestart('missed trades');
+    }
     lastErr = '';
-    Object.assign(health, { okAt: Date.now(), head, logs: health.logs + logs.length });
+    Object.assign(health, { okAt: Date.now(), head, logs: health.logs + got });
   } catch (e) {
     lastErr = String(e.message || e);
     errs++;
@@ -201,26 +238,198 @@ async function poll() {
   }
 }
 function push(P, e) {
-  if (P.keys.has(e.k)) return; // already delivered from an earlier, overlapping poll
+  if (P.keys.has(e.k)) return false; // already delivered (by the socket, or an earlier, overlapping poll)
   P.keys.add(e.k); P.keyQ.push(e.k); if (P.keyQ.length > 4000) P.keys.delete(P.keyQ.shift());
   e.s = ++seq;
   P.events.push(e); if (P.events.length > 600) P.events.splice(0, P.events.length - 600);
   const t = Date.now(); P.times.push(t); while (P.times.length && t - P.times[0] > 60000) P.times.shift();
+  return true;
 }
 
+// ---- websocket: Alchemy pushes each Swap log the moment its block lands (eth_subscribe "logs") ----
+// One socket for all watched pools (one subscription for the v2/v3 pools, one for v4 pool ids). If it drops it
+// reconnects with backoff, resubscribes and backfills the gap with one getLogs; while it is down the 2s polling
+// above carries the feed. A keepalive every 15s restarts a socket that has silently stalled, and the 30s safety
+// poll restarts it if it ever misses a trade. BASE_WSS sets the socket URL (wss://…), or "off"; unset, it is
+// derived from BASE_RPC for Alchemy and QuickNode URLs (same host and key, wss://). No URL = polling only.
+const WSS = (() => {
+  const v = (process.env.BASE_WSS || '').trim();
+  if (v === 'off') return null;
+  if (/^wss?:\/\//.test(v)) return v;
+  try {
+    const u = new URL(process.env.BASE_RPC || '');
+    if (u.protocol === 'https:' && /(^|\.)(alchemy\.com|quiknode\.pro)$/.test(u.hostname)) { u.protocol = 'wss:'; return u.toString(); }
+  } catch (e) { /* no BASE_RPC */ }
+  return null;
+})();
+const W = { sock: null, open: false, subs: [], key: null, subbing: false, backfill: false, calls: new Map(), rid: 0, retry: 1000, timer: null, ping: null,
+  since: 0, msgs: 0, drops: 0, missed: 0, lastErr: '', lastMsgAt: 0, connects: 0 };
+const wsLive = () => W.open && W.key !== null;
+function wsImpl() {
+  if (globalThis.WebSocket) return globalThis.WebSocket; // Node 22+
+  try { return require('ws'); } catch (e) { return null; } // older Node: ethers ships the ws package
+}
+function wsStart() {
+  if (!WSS || W.sock || W.timer || !pools.size) return;
+  const WS = wsImpl();
+  if (!WS) { W.lastErr = 'no WebSocket support in this Node'; return; }
+  let s;
+  try { s = new WS(WSS); } catch (e) { W.lastErr = String(e.message || e); return wsAgain(); }
+  W.sock = s;
+  const opening = setTimeout(() => { if (W.sock === s && !W.open) wsRestart('connect timed out'); }, 10000);
+  s.onopen = () => {
+    if (W.sock !== s) return;
+    clearTimeout(opening);
+    Object.assign(W, { open: true, since: Date.now(), key: null, subs: [] });
+    W.connects++;
+    W.ping = setInterval(wsPing, 15000);
+    wsSync();
+  };
+  s.onmessage = (m) => { if (W.sock === s) wsMsg(m.data); };
+  s.onerror = (e) => { if (W.sock === s) W.lastErr = String((e && (e.message || (e.error && e.error.message))) || 'socket error'); };
+  s.onclose = () => { clearTimeout(opening); if (W.sock === s) wsDrop(W.lastErr || 'closed'); };
+}
+// forget the socket (and fail its open calls); the caller decides whether to reconnect
+function wsForget() {
+  const s = W.sock;
+  W.sock = null;
+  const was = W.open;
+  Object.assign(W, { open: false, key: null, subs: [], subbing: false });
+  clearInterval(W.ping); W.ping = null;
+  for (const [, c] of W.calls) { clearTimeout(c.t); c.reject(new Error('socket closed')); }
+  W.calls.clear();
+  try { if (s) s.close(); } catch (e) { /* already closed */ }
+  return was;
+}
+function wsAgain() {
+  if (W.timer || !pools.size) return;
+  W.timer = setTimeout(() => { W.timer = null; wsStart(); }, W.retry);
+  W.retry = Math.min(W.retry * 2, 60000);
+}
+function wsDrop(why) {
+  if (wsForget()) { W.drops++; console.log(`[swaps] websocket dropped (${why}); polling every 2s until it reconnects`); }
+  wsAgain();
+}
+const wsRestart = (why) => { W.lastErr = why; wsDrop(why); };
+function wsStop() { clearTimeout(W.timer); W.timer = null; wsForget(); }
+function wsCall(method, params, ms = 10000) {
+  return new Promise((resolve, reject) => {
+    if (!W.sock || !W.open) return reject(new Error('socket not open'));
+    const id = ++W.rid;
+    const t = setTimeout(() => { W.calls.delete(id); reject(new Error(method + ' timed out')); }, ms);
+    W.calls.set(id, { resolve, reject, t });
+    try { W.sock.send(JSON.stringify({ jsonrpc: '2.0', id, method, params })); } catch (e) { clearTimeout(t); W.calls.delete(id); reject(e); }
+  });
+}
+let wsBuf = [], wsFlushing = false;
+function wsMsg(data) {
+  let j;
+  try { j = JSON.parse(String(data)); } catch (e) { return; }
+  W.msgs++; W.lastMsgAt = Date.now();
+  if (j.method === 'eth_subscription' && j.params && j.params.result) {
+    wsBuf.push(j.params.result);
+    if (!wsFlushing) { wsFlushing = true; setImmediate(wsFlush); }
+    return;
+  }
+  const c = j.id != null && W.calls.get(j.id);
+  if (!c) return;
+  W.calls.delete(j.id); clearTimeout(c.t);
+  if (j.error) c.reject(new Error(j.error.message || 'rpc error')); else c.resolve(j.result);
+}
+async function wsFlush() { // in arrival order, one batch at a time
+  while (wsBuf.length) {
+    const b = wsBuf; wsBuf = [];
+    try { await ingest(b); } catch (e) { console.log('[swaps] websocket log not read:', e.message || e); }
+  }
+  wsFlushing = false;
+}
+function wsPing() {
+  wsCall('eth_blockNumber', []).then((h) => { const n = parseInt(h, 16); if (n > head) head = n; })
+    .catch((e) => { if (W.open) wsRestart('keepalive: ' + (e.message || e)); });
+}
+// subscribe to exactly the pools that are ready; resubscribe when that set changes
+async function wsSync() {
+  if (!WSS) return;
+  if (!pools.size) return wsStop();
+  if (!W.sock) return wsStart();
+  if (!W.open || W.subbing) return;
+  const ready = readyIds();
+  const addrs = ready.filter((a) => !isV4(a)).sort(), ids = ready.filter(isV4).sort();
+  const key = addrs.join(',') + '|' + ids.join(',');
+  if (key === W.key) return;
+  W.subbing = true;
+  const s = W.sock;
+  try {
+    const fresh = [];
+    if (addrs.length) fresh.push(await wsCall('eth_subscribe', ['logs', { address: addrs, topics: [TOPICS23] }]));
+    if (ids.length) fresh.push(await wsCall('eth_subscribe', ['logs', { address: POOL_MANAGER, topics: [T_SWAP4, ids] }]));
+    if (W.sock !== s) return;
+    const old = W.subs, first = W.key === null;
+    Object.assign(W, { subs: fresh, key, retry: 1000, lastErr: '' });
+    for (const id of old) wsCall('eth_unsubscribe', [id]).catch(() => {});
+    if (first) console.log(`[swaps] websocket live on ${new URL(WSS).host}: ${ready.length} pool(s), safety poll every ${SAFETY_MS / 1000}s`);
+    W.backfill = true; // catch whatever landed before the subscription started
+    poll('backfill');
+  } catch (e) {
+    if (W.sock === s) wsRestart('subscribe: ' + (e.message || e));
+  } finally {
+    if (W.sock === s) W.subbing = false;
+  }
+}
 
-function swaps(spec, after) {
+// every 2s: drop pools nobody has asked about for a minute, read new pools, keep the socket subscribed, and poll
+// (every time without the socket; with it, only the backfill and the slow safety net)
+function startSetup(a, P) {
+  P.setting = true;
+  setup(a, P).then(() => { console.log(`[swaps] watching ${P.sym} ${P.kind} pool ${a}`); wsSync(); })
+    .catch((e) => { P.err = String(e.message || e); console.log(`[swaps] cannot read pool ${a}: ${P.err}`); })
+    .finally(() => { P.setting = false; });
+}
+function loop() {
+  const now = Date.now();
+  for (const [a, P] of pools) if (now - P.seen > 60000) pools.delete(a);
+  if (!pools.size) { clearInterval(timer); timer = null; from = 0; wsStop(); return; }
+  for (const [a, P] of pools) if (!P.ready && !P.setting) startSetup(a, P);
+  wsSync();
+  if (wsLive() && !W.backfill && now - polledAt < SAFETY_MS) return;
+  poll(wsLive() && !W.backfill ? 'safety' : 'poll');
+}
+
+// Long polling: a browser that passes ?wait=N gets its reply the moment a new trade lands in one of its pools
+// (or after N seconds with none), instead of polling every second.
+const waiters = new Set();
+const newest = (a) => { const P = pools.get(a); return P && P.events.length ? P.events[P.events.length - 1].s : 0; };
+function notify() {
+  for (const w of waiters) if (w.pools.some((a) => newest(a) > w.after)) { waiters.delete(w); clearTimeout(w.t); w.done(); }
+}
+function wait(spec, after, ms) {
+  const list = spec.map((x) => x.split('~')[0]), aft = /^\d+$/.test(after || '') ? +after : null;
+  if (aft === null || aft > seq || waiters.size >= 1000 || list.some((a) => newest(a) > aft)) return Promise.resolve();
+  return new Promise((done) => {
+    const w = { pools: list, after: aft, done };
+    w.t = setTimeout(() => { waiters.delete(w); done(); }, Math.max(0, Math.min(ms, 15000)));
+    waiters.add(w);
+  });
+}
+
+// who: 'viewer' (a browser watching the fight) or 'recorder' (keeper/records.js, which follows every fight with
+// USDC staked whether or not anyone is watching). Either keeps the pool on the shared feed; everyone reads the same one.
+function swaps(spec, after, who = 'viewer') {
   const now = Date.now(), list = [];
   for (const x of spec) {
     const [a, stock] = x.split('~');
     list.push(a);
-    if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [], keys: new Set(), keyQ: [], stock: stock || null });
-    pools.get(a).seen = now;
+    if (!pools.has(a)) pools.set(a, { seen: now, ready: false, events: [], times: [], keys: new Set(), keyQ: [], stock: stock || null, by: {} });
+    const P = pools.get(a);
+    P.seen = now; P.by[who] = now;
+    if (!P.ready && !P.setting && timer) startSetup(a, P);
   }
-  if (!timer) { timer = setInterval(poll, 2000); poll(); }
-  const aft = /^\d+$/.test(after || '') ? +after : null; // old block:log cursors restart from now
-  // ts: the block time the pools' current prices are as of (the last block read)
-  const out = { head, ts: from ? Math.min(est(from - 1), chainNow()) : Math.floor(now / 1000), now: chainNow(), cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined };
+  if (!timer) { timer = setInterval(loop, 2000); loop(); }
+  let aft = /^\d+$/.test(after || '') ? +after : null; // old block:log cursors restart from now
+  if (aft !== null && aft > seq) aft = 0; // a cursor from before a server restart: everything since the restart is new
+  // ts: the block time the pools' current prices are as of (now with the socket live, else the last block polled)
+  const out = { head, ts: wsLive() ? chainNow() - 0.5 : from ? Math.min(est(from - 1), chainNow()) : Math.floor(now / 1000), now: chainNow(), cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined,
+    live: wsLive() ? 'websocket' : 'polling', waits: true };
   for (const a of list) {
     const P = pools.get(a);
     out.pools[a] = P.ready ? { p: P.p, tk: P.tk, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
@@ -232,9 +441,13 @@ function swaps(spec, after) {
 }
 
 function status() {
-  const now = Date.now();
-  return { ...health, rpc: health.rpc && new URL(health.rpc).host, okAgoS: health.okAt ? Math.round((now - health.okAt) / 1000) : null, endpoints: RPCS.map((u) => ({ host: new URL(u).host, resting: (rest.get(u) || 0) > now })),
-    pools: [...pools].map(([id, P]) => ({ id, sym: P.sym, kind: P.kind, ready: !!P.ready, err: P.err, rate: P.times.filter((t) => now - t < 60000).length })) };
+  const now = Date.now(), ago = (t) => (t ? Math.round((now - t) / 1000) : null);
+  return { ...health, rpc: health.rpc && new URL(health.rpc).host, okAgoS: ago(health.okAt), endpoints: RPCS.map((u) => ({ host: new URL(u).host, resting: (rest.get(u) || 0) > now })),
+    websocket: WSS ? { host: new URL(WSS).host, live: wsLive(), upS: wsLive() ? ago(W.since) : null, connects: W.connects, drops: W.drops, missedTrades: W.missed,
+      messages: W.msgs, lastMsgAgoS: ago(W.lastMsgAt), lastErr: W.lastErr || undefined, subscriptions: W.subs.length } : { off: 'set BASE_WSS, or an Alchemy / QuickNode BASE_RPC' },
+    mode: wsLive() ? `websocket + safety poll every ${SAFETY_MS / 1000}s` : 'polling every 2s', lastPollAgoS: ago(polledAt), waiting: waiters.size,
+    pools: [...pools].map(([id, P]) => ({ id, sym: P.sym, kind: P.kind, ready: !!P.ready, err: P.err, rate: P.times.filter((t) => now - t < 60000).length,
+      viewerAgoS: ago(P.by && P.by.viewer), recorderAgoS: ago(P.by && P.by.recorder) })) };
 }
 
-module.exports = { swaps, status };
+module.exports = { swaps, wait, status, _test: { pools, ingest, W, wsLive, stop() { clearInterval(timer); timer = null; pools.clear(); wsStop(); } } };
