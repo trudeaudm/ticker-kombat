@@ -369,6 +369,7 @@ async function api(url, res) {
     }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
+    if (url.pathname === '/api/knockdowns') return json(res, 200, require('./keeper/knockdowns').report(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/fights') return json(res, 200, { fights: require('./keeper/records').list() });
     if (url.pathname.startsWith('/api/fights/')) {
       const body = require('./keeper/records').read(url.pathname.slice('/api/fights/'.length));
@@ -478,6 +479,16 @@ if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
     require('./keeper/records').startRecords({ rounds: process.env.ROUNDS, rpc: process.env.BASE_RPC || undefined, stockPools, roster });
   } catch (e) {
     console.log('[records] not started:', e.message);
+  }
+}
+
+// Knockdown dry run: replays the live cards' pools second by second to show how often knockdowns, TKOs and
+// one-hit KOs would happen (GET /api/knockdowns). Read-only; no transactions.
+if (process.env.ROUNDS && process.env.KD_COUNTER !== 'off') {
+  try {
+    require('./keeper/knockdowns').startKnockdowns({ rounds: process.env.ROUNDS, provider: baseProvider() });
+  } catch (e) {
+    console.log('[knockdowns] not started:', e.message);
   }
 }
 
