@@ -492,7 +492,11 @@ let lastSay=0,CATCHUP=false;
    on the server and in the browser, and played through WebAudio with the arena PA echo. Lines stay templates here,
    so new fighters and new lines just work. A beat whose clip can't be had in time falls back to browser speech. */
 const ANN={q:[],pri:-1,busy:false,gen:0,timer:0,last1:0,last2:0,voice:null};
-const pick=a=>a[Math.floor(Math.random()*a.length)];
+/* pick a variant, never one of the last few said from the same list, so calls don't repeat back to back */
+const PICKED=new Map();
+const pick=a=>{if(a.length<2)return a[0];const id=x=>typeof x==='string'?x:JSON.stringify(x),k=id(a[0]).slice(0,80),last=PICKED.get(k)||[];
+ let c=a.filter(x=>!last.includes(id(x)));if(!c.length)c=a;const v=c[Math.floor(Math.random()*c.length)];
+ PICKED.set(k,[id(v),...last].slice(0,Math.min(3,a.length-1)));if(PICKED.size>500)PICKED.delete(PICKED.keys().next().value);return v};
 const VOICE_BAD=/female|zira|aria|jenny|samantha|karen|moira|tessa|fiona|victoria|susan|hazel|libby|sonia|natasha|emma|ava\b|michelle|allison|serena|kathy|princess|whisper|bad news|bells|bubbles|cellos|jester|organ|trinoids|zarvox|boing|albert|wobble|superstar|good news|junior|shelley|sandy|flo\b|grandma|eddy|rocko|reed|grandpa|fred|ralph|novelty/i;
 const VOICE_PREF=[[/(guy|davis|christopher|eric|andrew|brian|roger|steffan|tony|jason|ryan|thomas|william|liam|connor).*(online|natural)/i,100],
  [/google uk english male/i,90],[/^daniel\b/i,80],[/(alex|aaron|arthur|oliver|tom|evan|nathan|lee|rishi)\b/i,70],
@@ -524,20 +528,24 @@ function vClip_(B){
 /* the arena PA: cut the low rumble, a short slap-back off the far wall and a longer tail off the roof */
 function vOut(){if(VOX.out)return VOX.out;const g=AC.createGain(),hp=AC.createBiquadFilter();g.gain.value=1.15;hp.type='highpass';hp.frequency.value=110;
  g.connect(hp).connect(OUT);hp.connect(echo(.09,.18,.16));hp.connect(echo(.23,.3,.1));return VOX.out=g}
-function annStop(){ANN.gen++;ANN.q=[];ANN.busy=false;ANN.pri=-1;clearTimeout(ANN.timer);try{ANN.src&&ANN.src.stop()}catch(e){}ANN.src=null;try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
+function annStop(){ANN.gen++;ANN.q=[];ANN.dl=0;ANN.busy=false;ANN.pri=-1;clearTimeout(ANN.timer);try{ANN.src&&ANN.src.stop()}catch(e){}ANN.src=null;try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
 /** Speak a line made of beats: strings or {s, r (pace), p (pitch), pause (ms after), fx ('pa' | 'roar')}.
     pri 1 = color, 2 = moves, 3 = round calls, 4 = bell and winners, 5 = KO. after:true lets the beat that is
     talking finish, drops what was queued behind it, then speaks this line (the bell after an intro that ran long). */
-function annSpeak(beats,pri=1,{after=false}={}){
+function annSpeak(beats,pri=1,{after=false,deadline=0}={}){
  if(MUTE||CATCHUP||!(window.speechSynthesis||(VOX.on&&AC))){vlog('line skipped: '+(MUTE?'muted':CATCHUP?'catching up':'no voice')+' "'+((beats.find(b=>b.s||typeof b==='string')||{}).s||beats[0])+'"');return false}
  if(ANN.busy&&(pri<ANN.pri||(pri===ANN.pri&&pri<3)))return false;
  vlog('line pri '+pri+': voice='+VOX.on+' audio='+(AC?AC.state:'none')+' "'+beats.map(b=>typeof b==='string'?b:b.s||'').filter(Boolean).join(' ').slice(0,70)+'"');
  ANN.pri=pri;
  for(const b of beats)vClip(typeof b==='string'?{s:b}:b); /* fetch every beat now so the next one is ready when this one ends */
- if(after&&ANN.busy){ANN.q=beats.slice();return true}
- annStop();ANN.pri=pri;ANN.q=beats.slice();ANN.busy=true;annNext(ANN.gen);return true}
+ if(after&&ANN.busy){ANN.q=beats.slice();ANN.dl=deadline;return true}
+ annStop();ANN.pri=pri;ANN.q=beats.slice();ANN.dl=deadline;ANN.busy=true;annNext(ANN.gen);return true}
+/* about how long a beat takes to say, in ms (names are drawn out, so slower pace means longer) */
+const bEst=B=>typeof B==='string'?B.length*70+140:B.s?B.s.length*68/Math.max(.5,B.r??.92)+(B.pause??140):(B.pause||300);
 function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=false;ANN.pri=-1;return}
  const B=typeof b==='string'?{s:b}:b;
+ /* a line racing a deadline (the intro before the bell) drops its optional beats once the rest would not fit */
+ if(B.opt&&ANN.dl){const need=bEst(B)+ANN.q.reduce((t,x)=>t+(x.opt?0:bEst(x)),0);if(performance.now()+need>ANN.dl){vlog('trimmed for time: "'+(B.s||'')+'"');return annNext(g)}}
  if(B.fx==='roar')play('cheer',1.3);else if(B.fx)play(B.fx);
  if(!B.s){ANN.timer=setTimeout(()=>annNext(g),B.pause||300);return}
  const cp=vClip(B);if(!cp)return annTalk(B,g);
@@ -581,47 +589,67 @@ function dollars(p){if(!(p>0))return null;return p>=10?Math.round(p)+' dollars':
 /* the big pre-fight introduction. lvl 2: the full ring intro (about 30 seconds), 1: both corners with nicknames
    (about 10 seconds), 0: a quick face-off. */
 function annIntro(A,B,W_,lvl){
- const long=lvl>=2,intro=(t,first)=>{const out=[{s:first?pick(['Introducing first,','In the green corner,','In this corner,']):pick(['And their opponent,','And in the opposite corner,','And across the ring,']),r:.86,pause:220}];
+ /* beats marked opt are trimmed when the bell is close, so the names always land before the fight starts */
+ const long=lvl>=2,intro=(t,first)=>{const out=[{s:first?pick(['Introducing first,','In the green corner,','In this corner,','First to the ring,','Making their way to the ring,','In the near corner,'])
+   :pick(['And their opponent,','And in the opposite corner,','And across the ring,','And the challenger,','And standing across from them,','And waiting in the far corner,']),r:.86,pause:220}];
   const home=RING[t]?.[1],p=F[t]?.live?dollars(F[t].p):null,k=ringNick(t);
-  if(home&&long)out.push({s:'fighting out of '+home+',',r:.92,pause:160});
-  if(p&&long)out.push({s:'weighing in at',r:.92,pause:40},{s:p+' a share,',r:.92,pause:260}); /* the price is its own beat: one clip per price, shared by every fighter */
-  if(k)out.push({s:k+'!',r:.82,p:1.05,pause:140});
-  out.push({s:ringName(t)+'!',r:.6,p:1.18,pause:700,fx:'roar'});return out};
- if(!lvl)return annSpeak([{s:ringName(A),r:.72,p:1.12,pause:120},{s:'versus',r:.8,p:.85,pause:120},{s:ringName(B)+'!',r:.68,p:1.15,fx:'roar'}],3);
+  if(home&&long)out.push({s:pick(['fighting out of ','hailing from ','all the way from ','representing '])+home+',',r:.92,pause:160,opt:1});
+  if(p&&long)out.push({s:pick(['weighing in at','tipping the scales at','coming in at']),r:.92,pause:40,opt:1},{s:p+' a share,',r:.92,pause:260,opt:1}); /* the price is its own beat: one clip per price, shared by every fighter */
+  if(k)out.push({s:k+'!',r:.82,p:1.05,pause:140,opt:1});
+  out.push({s:ringName(t)+'!',r:.6,p:1.18,pause:600,fx:'roar'});return out};
+ const dl=G.waitUntil?G.waitUntil-400:0;
+ if(!lvl){const [w1,w2]=pick([['versus','!'],['against','!'],['taking on','!'],['and','... let us go!']]);
+  return annSpeak([{s:ringName(A),r:.72,p:1.12,pause:120},{s:w1,r:.8,p:.85,pause:120},{s:ringName(B)+w2,r:.68,p:1.15,fx:'roar'}],3)}
  const open=pick([[{s:'Ladies and gentlemen...',r:.72,p:.92,pause:300},{s:'traders of every time zone!',r:.85,pause:450}],
   [{s:'Live...',r:.65,p:.9,pause:250},{s:'from the order books of Base...',r:.8,pause:300},{s:'this is Ticker Kombat!',r:.78,p:1.1,pause:450,fx:'roar'}],
   [{s:'The pools are deep...',r:.8,pause:200},{s:'the gas is cheap...',r:.8,pause:200},{s:'and this arena is sold out!',r:.82,p:1.1,pause:450,fx:'roar'}],
-  [{s:'Welcome...',r:.65,p:.9,pause:250},{s:'to the main event!',r:.78,p:1.08,pause:450,fx:'roar'}]]);
- const bo=W_?.bo===3?[{s:'This contest is scheduled... for three rounds!',r:.82,pause:450}]:W_?[{s:'One round. One minute. Winner takes all!',r:.85,pause:450}]:[];
- if(!long)return annSpeak([{fx:'pa',pause:250},...intro(A,1),...intro(B,0)],3);
- annSpeak([{fx:'pa',pause:350},...open,...bo,...intro(A,1),...intro(B,0),{s:pick(['Traders... lock in your picks!','Back your fighter... the bell is coming!','Place your bets... and hold on tight!']),r:.85,pause:200}],3)}
+  [{s:'Welcome...',r:.65,p:.9,pause:250},{s:'to the main event!',r:.78,p:1.08,pause:450,fx:'roar'}],
+  [{s:'Are you ready...',r:.7,p:.95,pause:250},{s:'for some onchain violence?',r:.82,p:1.08,pause:450,fx:'roar'}],
+  [{s:'Two stocks enter...',r:.75,pause:250},{s:'one stock leaves a winner!',r:.8,p:1.08,pause:450,fx:'roar'}],
+  [{s:'Buckle up, traders...',r:.78,pause:250},{s:'the order books are open!',r:.82,p:1.05,pause:450}],
+  [{s:'From the floor of the blockchain...',r:.78,pause:250},{s:'it is fight time!',r:.75,p:1.1,pause:450,fx:'roar'}]]).map(b=>({...b,opt:1}));
+ const bo=W_?.bo===3?[{s:pick(['This contest is scheduled... for three rounds!','Three rounds... one minute each!','Best of three... who wants it more?']),r:.82,pause:450,opt:1}]
+  :W_?[{s:pick(['One round. One minute. Winner takes all!','One minute... no second chances!','A single round... sudden death!']),r:.85,pause:450,opt:1}]:[];
+ if(!long)return annSpeak([{fx:'pa',pause:250},...intro(A,1),...intro(B,0)],3,{deadline:dl});
+ annSpeak([{fx:'pa',pause:350},...open,...bo,...intro(A,1),...intro(B,0),
+  {s:pick(['Traders... lock in your picks!','Back your fighter... the bell is coming!','Place your bets... and hold on tight!','Last call for wagers!','Get your picks in... now!']),r:.85,pause:200,opt:1}],3,{deadline:dl})}
+const RN=r=>'Round '+(ORD[r]||r+1);
 function annRound(r,bo,rw,A,B){
- const s=[{s:'Round '+(ORD[r]||r+1)+'!',r:.62,p:1.12,pause:300}];
- if(rw&&rw.a!==rw.b){const [l,w1,w2]=rw.a>rw.b?[A,rw.a,rw.b]:[B,rw.b,rw.a];s.push({s:ringName(l)+' leads, '+ORD[w1-1]+' round'+(w1>1?'s':'')+' to '+(w2?ORD[w2-1]:'none')+'!',r:.88,pause:250})}
- else if(rw&&rw.a+rw.b>0)s.push({s:'All square on the scorecards!',r:.88,pause:250});
- if(r+1===bo)s.push({s:'The final round... everything on the line!',r:.8,p:1.05});
+ const R=ORD[r]||r+1,s=[{s:pick([RN(r)+'!','Here comes round '+R+'!','Get ready for round '+R+'!',RN(r)+'... coming up!']),r:.62,p:1.12,pause:300}];
+ if(rw&&rw.a!==rw.b){const [l,w1,w2]=rw.a>rw.b?[A,rw.a,rw.b]:[B,rw.b,rw.a],sc=ORD[w1-1]+' round'+(w1>1?'s':'')+' to '+(w2?ORD[w2-1]:'none');
+  s.push({s:pick([ringName(l)+' leads, '+sc+'!',ringName(l)+' is ahead on the cards, '+sc+'!','The scorecards favor '+ringName(l)+'... '+sc+'!']),r:.88,pause:250})}
+ else if(rw&&rw.a+rw.b>0)s.push({s:pick(['All square on the scorecards!','It is all even!','Nothing to separate them so far!','Dead level going in!']),r:.88,pause:250});
+ if(r+1===bo)s.push({s:pick(['The final round... everything on the line!','This is it... the final round!','One round left... winner takes all!']),r:.8,p:1.05});
  annSpeak(s,3)}
-function annBell(r,bo){annSpeak([{s:r&&r+1===bo?pick(['Final round... fight!','Last round... let it fly!']):r?pick(['Fight!','Back to work... fight!']):pick(['Fight!','Ring the bell... and fight!','Let the trading... begin!']),r:.78,p:1.12}],4,{after:true})}
-function annRoundBell(r){annSpeak([{s:pick(["That's the bell!",'There goes the bell!']),r:.8,p:1.05,pause:250},{s:'Round '+(ORD[r]||r+1)+' is in the books... and the scorecards are on the chain.',r:.9}],3)}
-function annRoundWin(W,r){annSpeak([{s:'Round '+(ORD[r]||r+1)+' goes to...',r:.78,pause:450},{s:ringName(W)+'!',r:.62,p:1.15,fx:'roar'}],4)}
-function annEven(r){annSpeak([{s:'Round '+(ORD[r]||r+1)+' is dead even!',r:.85}],4)}
-function annNoContest(){annSpeak([{s:'No contest!',r:.75,p:1.05,pause:250},{s:'Every bet goes back to its owner.',r:.9}],4)}
+function annBell(r,bo){annSpeak([{s:r&&r+1===bo?pick(['Final round... fight!','Last round... let it fly!','Final round... leave it all in the ring!','This is it... fight!'])
+  :r?pick(['Fight!','Back to work... fight!','Round underway!','Here we go again!','Touch gloves... and fight!'])
+  :pick(['Fight!','Ring the bell... and fight!','Let the trading... begin!','Here we go!','And we are underway!','Bell time... fight!']),r:.78,p:1.12}],4,{after:true})}
+function annRoundBell(r){annSpeak([{s:pick(["That's the bell!",'There goes the bell!','Ding ding ding!','And that is the round!','Time!','Saved by the bell!']),r:.8,p:1.05,pause:250},
+ {s:pick([RN(r)+' is in the books... and the scorecards are on the chain.',RN(r)+' is done... the chain is counting.','End of round '+(ORD[r]||r+1)+'... let us check the scorecards.',RN(r)+' is over... the judges are onchain.']),r:.9}],3)}
+function annRoundWin(W,r){annSpeak([{s:pick([RN(r)+' goes to...','The judges give round '+(ORD[r]||r+1)+' to...',RN(r)+'... belongs to...','Taking round '+(ORD[r]||r+1)+'...']),r:.78,pause:450},{s:ringName(W)+'!',r:.62,p:1.15,fx:'roar'}],4)}
+function annEven(r){annSpeak([{s:pick([RN(r)+' is dead even!',RN(r)+'... too close to call. It is even!','Nobody takes round '+(ORD[r]||r+1)+'!']),r:.85}],4)}
+function annNoContest(){annSpeak([{s:pick(['No contest!','This one is called off!','No decision!']),r:.75,p:1.05,pause:250},{s:pick(['Every bet goes back to its owner.','All wagers are refunded.','Everybody gets their money back.']),r:.9}],4)}
+function annDraw(){annSpeak([{s:pick(["That's the bell! This one is a draw!","It's a draw!",'The judges call it even... a draw!',"Nobody wins this one... it's a draw!"]),r:.85}],4)}
 function annWin(W,how){const k=ringNick(W);
- annSpeak([{s:pick(['And your winner...','Ladies and gentlemen... your winner...','The fight is over... and your winner...']),r:.72,pause:550},
+ annSpeak([{s:pick(['And your winner...','Ladies and gentlemen... your winner...','The fight is over... and your winner...','Here is your winner...','After a hard fought battle... your winner...','The judges have spoken... your winner...']),r:.72,pause:550},
   ...(how?[{s:how+',',r:.85,pause:250}]:[]),...(k?[{s:k+'!',r:.8,p:1.05,pause:150}]:[]),{s:ringName(W)+'!',r:.58,p:1.2,fx:'roar'}],4)}
-function annKO(W,L){const k=ringNick(W);
- annSpeak([{s:pick([ringName(L)+' hits the canvas!',ringName(L)+' is down!','Timber! '+ringName(L)+' goes down!']),r:.9,p:1.12,pause:250},
-  {s:pick(["It's all over!","Stop the fight! It's over!",'They will not get up!']),r:.8,p:1.08,pause:450},{s:'Your winner... by knockout...',r:.72,pause:450},
+function annKO(W,L){const k=ringNick(W),N=ringName(L);
+ annSpeak([{s:pick([N+' hits the canvas!',N+' is down!','Timber! '+N+' goes down!','Down goes '+N+'!',N+' is out cold!',N+' cannot answer the count!']),r:.9,p:1.12,pause:250},
+  {s:pick(["It's all over!","Stop the fight! It's over!",'They will not get up!','Wave it off!','That is the end!','Good night!']),r:.8,p:1.08,pause:450},
+  {s:pick(['Your winner... by knockout...','Winner by knockout...','By way of knockout... your winner...']),r:.72,pause:450},
   ...(k?[{s:k+'!',r:.8,p:1.05,pause:150}]:[]),{s:ringName(W)+'!',r:.56,p:1.2,fx:'roar'}],5)}
 /* color commentary: small, throttled callouts during the round */
 function annCall(kind,f,x){
  const N=ringName(f),now=performance.now(),mv=String(x||'').split(' ').map(w=>/^[A-Z0-9]{2,3}$/.test(w)?w:w.toLowerCase()).join(' ');
- const L={big:[`What a shot by ${N}!`,`${N} lands a haymaker!`,`${N} with a bomb!`,`Oh! ${N} rocks them!`],
-  move:[`${N}... with the ${mv}!`,`${mv}! from ${N}!`],
-  whale:[`A whale just jumped in for ${N}!`,`Big money for ${N}!`],
-  combo3:[`${N} is stringing them together!`,`${N} with the combination!`],combo5:[`Five straight! ${N} is on fire!`],combo8:[`${N} is unstoppable!`,`Somebody stop ${N}!`],
-  stumble:[`${N} is wobbled!`,`${N} is on shaky legs!`],lead:[`${N} takes the lead!`,`And now ${N} is in front!`],
-  danger:[`${N} is in big trouble!`,`${N} is hanging on by a thread!`]}[kind];if(!L)return;
+ const L={big:[`What a shot by ${N}!`,`${N} lands a haymaker!`,`${N} with a bomb!`,`Oh! ${N} rocks them!`,`Huge hit from ${N}!`,`${N} connects!`,`Right on the chin, courtesy of ${N}!`],
+  move:[`${N}... with the ${mv}!`,`${mv}! from ${N}!`,`Here comes the ${mv}!`,`${N} breaks out the ${mv}!`],
+  whale:[`A whale just jumped in for ${N}!`,`Big money for ${N}!`,`Somebody just bet the farm on ${N}!`,`The whales are backing ${N}!`],
+  combo3:[`${N} is stringing them together!`,`${N} with the combination!`,`One, two, three from ${N}!`,`${N} is finding a rhythm!`],
+  combo5:[`Five straight! ${N} is on fire!`,`Five in a row for ${N}!`,`${N} will not stop swinging!`],
+  combo8:[`${N} is unstoppable!`,`Somebody stop ${N}!`,`This is a beating from ${N}!`],
+  stumble:[`${N} is wobbled!`,`${N} is on shaky legs!`,`${N} is stumbling!`,`${N} felt that one!`],
+  lead:[`${N} takes the lead!`,`And now ${N} is in front!`,`${N} moves ahead!`,`The momentum swings to ${N}!`],
+  danger:[`${N} is in big trouble!`,`${N} is hanging on by a thread!`,`${N} is running out of time!`,`${N} needs a miracle!`]}[kind];if(!L)return;
  const pri=kind==='move'||kind==='whale'||kind==='combo8'?2:1;
  if(pri===1&&(now-ANN.last1<6000||Math.random()>.65))return;
  if(kind==='move'&&now-ANN.last2<5000)return;
@@ -636,7 +664,7 @@ function flairErr(name,e){if(!FLAIR_ERR.has(name)){FLAIR_ERR.add(name);try{conso
 function flair(name,fn){return function(...a){try{return fn.apply(this,a)}catch(e){flairErr(name,e)}}}
 annSpeak=flair('announcer',annSpeak);annNext=flair('announcer',annNext);annIntro=flair('intro',annIntro);annRound=flair('round call',annRound);
 annBell=flair('bell call',annBell);annRoundBell=flair('round bell call',annRoundBell);annRoundWin=flair('round winner call',annRoundWin);
-annEven=flair('even call',annEven);annNoContest=flair('no contest call',annNoContest);annWin=flair('winner call',annWin);annKO=flair('KO call',annKO);
+annEven=flair('even call',annEven);annNoContest=flair('no contest call',annNoContest);annWin=flair('winner call',annWin);annDraw=flair('draw call',annDraw);annKO=flair('KO call',annKO);
 annCall=flair('commentary',annCall);say=flair('announcer',say);special=flair('special move',special);celebrate=flair('celebration',celebrate);burst=flair('burst',burst);
 const play=(k,...a)=>{if(!AC||MUTE||CATCHUP)return;try{SFX[k](...a)}catch(e){}};
 function crowdBed(){}
@@ -993,7 +1021,7 @@ function launchRound(){
  G.ldr=null;if(!W_||!W_.r)G.rw={a:0,b:0};
  /* the announcer: the full ring intro when there is time before the first bell, a quick face-off otherwise, a round call between rounds */
  if(W_&&W_.r)setTimeout(()=>{if(G.t0===t0)annRound(W_.r,W_.bo,G.rw,G.a,G.b)},Math.max(0,wait-6500));
- else{const lvl=wait>=34000?2:wait>=13000?1:0,ms=[0,13000,34000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
+ else{const lvl=wait>=40000?2:wait>=15000?1:0,ms=[0,15000,40000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
   if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
@@ -1011,7 +1039,7 @@ function end(w,ko){
  if(w&&!G.mar){const W_=G[w],L_=G[w==='a'?'b':'a'];G.sp=null;if(ko){special(W_,L_,0,'FINISHER');setTimeout(()=>{G.slow=1;celebrate(W_,true)},1300)}else setTimeout(()=>celebrate(W_,!S.watch),700)}
  const L=w?G[w==='a'?'b':'a']:null;if(L&&ko)L.ko=.001;
  play(!w?'decision':ko?(G.mar?'lapped':'ko'):(G.mar?'closing':'decision'));
- if(!G.mar)setTimeout(()=>{if(!w)annSpeak([{s:"That's the bell! This one is a draw!",r:.85}],4);else if(ko)annKO(G[w],G[w==='a'?'b':'a']);else annWin(G[w],'by decision')},ko?600:300);
+ if(!G.mar)setTimeout(()=>{if(!w)annDraw();else if(ko)annKO(G[w],G[w==='a'?'b':'a']);else annWin(G[w],'by decision')},ko?600:300);
  setTimeout(()=>result(w,ko),(ko?3600:2800)+(w&&!G.mar&&!S.watch?3200:0)); // fight wins: let the victory routine play first
 }
 /* A watched round's minute is over. The arena's own read can differ from the contract's (it scores the
