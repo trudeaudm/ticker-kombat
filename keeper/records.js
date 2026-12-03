@@ -115,7 +115,7 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const bside = new Map();
     brs.forEach((b, k) => { if (b) bside.set(b, [...(bside.get(b) || []), k]); });
     const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
-    const r = swapsFn([...spec.map((x) => (stockOf[x.k] ? x.p + '~' + stockOf[x.k] : x.p)), ...[...bside.keys()].map((b) => b + '~' + USDC)], F.cursor);
+    const r = swapsFn([...spec.map((x) => (stockOf[x.k] ? x.p + '~' + stockOf[x.k] : x.p)), ...[...bside.keys()].map((b) => b + '~' + USDC)], F.cursor, 'recorder');
     const first = !F.cursor;
     F.cursor = r.cursor;
     for (const [p, info] of Object.entries(r.pools)) if (info && info.usdq && side.has(p)) F.hasUsd[side.get(p)] = true;

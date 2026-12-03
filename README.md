@@ -134,6 +134,15 @@ Rules: `duration` can't exceed `period`, `closeBefore` must be at least 300, and
 
 - **Deploy:** `script/DeployMarathon.s.sol` with `M_STOCKS`, `M_POOLS`, `M_TICKS` and `M_SIGMAS`. The step-by-step is in the Cursor prompt.
 
+## Live trade feed
+
+The arena throws one punch per real trade in the pool each side is scored on. `swaps.js` reads those trades from Base:
+
+- **Websocket first.** With `BASE_RPC` on Alchemy (or QuickNode) the server opens one websocket to the same endpoint and subscribes to the Swap logs of every watched pool (`eth_subscribe` logs), so each trade arrives the moment its block lands. `BASE_WSS` sets the socket URL explicitly (`wss://…`), or `off` for polling only.
+- **Never loses trades.** If the socket drops it reconnects with backoff, resubscribes and backfills the gap with one `eth_getLogs`; while it is down the feed polls every 2s. A keepalive every 15s restarts a stalled socket, and a safety poll every 30s (`SWAPS_SAFETY_MS`) restarts it if it ever missed a trade. Trades are deduplicated by block and log index.
+- **Wagered fights are always watched.** The fight recorder (`keeper/records.js`) follows every fight with USDC staked whether or not anyone is watching, so records, share images and My wagers history are complete. Points fights run in the player's own browser, which watches them. Everyone watching a fight reads the same shared feed.
+- **Browsers long-poll** `/api/swaps?…&wait=8`: the reply comes as soon as a trade lands. `GET /api/swaps/status` shows the websocket, drops, missed trades and who is watching each pool.
+
 ## House seed
 
 If a fight or race has bets on only one side 30 seconds before its bell, the house wallet backs the empty side with a small stake. The lone player then gets a real contest instead of a refund. `keeper/house.js` runs inside `server.js` and calls the normal `back()`, so the contracts are unchanged.
