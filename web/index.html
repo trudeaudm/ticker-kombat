@@ -1069,7 +1069,7 @@ function launchRound(){
   /* break commentary: early in the break, then again around halfway, leaving room for the round call */
   if(wait>40000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,0)},Math.max(0,wait-42000));
   if(wait>24000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,1)},wait-22000)}
- else{const lvl=wait>=75000?2:wait>=30000?1:0,ms=[0,30000,75000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
+ else{const lvl=wait>=65000?2:wait>=30000?1:0,ms=[0,30000,65000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
   if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
