@@ -77,6 +77,16 @@ main{padding-block:16px 40px}
 .chip{background:var(--panel);color:#fff;border:2px solid var(--edge);box-shadow:none;min-width:64px;font:11px/1 'Press Start 2P',monospace}
 .tester{margin-top:12px;padding:10px 12px;border:1px dashed var(--edge);border-radius:10px;font-size:14px;color:var(--mute);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tester b{color:#fff}.tester #tjoin{margin-left:auto}
 #brk p.mono{font-size:11px;margin:10px 0}#brk{margin-bottom:10px}
+.rtab{margin:12px auto 4px;border-collapse:separate;border-spacing:3px 4px;width:100%;max-width:420px;table-layout:fixed;font:700 15px/1.2 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.rtab th{font:9px/1.3 'Press Start 2P',monospace;color:var(--mute);padding:0 4px 4px;text-align:center}
+.rtab th:first-child{width:23%;text-align:left;font-size:8px}
+.rtab td{padding:9px 2px;text-align:center;color:#dfe6ff;background:#0a1f66;white-space:nowrap;border-radius:6px}
+.rtab td:first-child{text-align:left;padding-left:8px;font:11px/1 'Press Start 2P',monospace;color:#fff}
+.rtab td.w{color:var(--deep);background:var(--y)}
+.rtab td.lv{color:var(--mute)}
+.rtab td.tot{color:#fff;background:#14308a}.rtab td.tot.w{color:var(--deep);background:var(--y)}
+.rcap{font-size:12px;color:var(--mute);margin:0 0 6px}
+@media (max-width:380px){.rtab{font-size:13px}.rtab td:first-child{font-size:9px;padding-left:6px}.rtab th{font-size:8px}}
 #feedtag,#rclock{font-size:11px!important;margin:0 0 12px!important}
 #stockbox>span{flex:1}
 #herotabs{display:flex;gap:8px}#herotabs .chip{flex:1;min-height:44px;font-size:11px}
@@ -1103,11 +1113,11 @@ function endWatched(w,ko){
   setTimeout(()=>{if(G.t0!==t0||S.watch!==W_)return;if(fin||W_.r+1>=W_.bo)result(ow,oko,{label,fin});else nextWatched(label)},ow?(oko?5200:fin?4600:3800):2200)};
  const id=W_.id,ask=async()=>{if(G.t0!==t0||S.watch!==W_)return;
   try{if(RADDR){const f=words(await call(RADDR,'0x46d8090e'+id.toString(16).padStart(64,'0'))),n=Number(u(f[4])),res=Number(u(f[8]));
-   if(res===1||res===2||(res===3&&n>W_.r)){if(n>W_.r)G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
+   if(res===1||res===2||(res===3&&n>W_.r)){if(n>W_.r){G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};if(n===W_.r+1)noteScore(id,W_.r,G.onc.a,G.onc.b)}const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
     const lvl=!kk&&u(f[6])===u(f[7]);return done(ow,kk,ow?`${G[ow].t} WINS ${kk?'BY KO':lvl?'ON TOTAL MARGIN':'THE FIGHT'}`:'NO CONTEST',true)}
    if(res===3)return done(null,false,'NO CONTEST',true);
    if(n>W_.r){const rw=rwin(sgn(u(f[11])),sgn(u(f[12]))),ow=rw==='A'?'a':rw==='B'?'b':null;
-    G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};
+    G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};if(n===W_.r+1)noteScore(id,W_.r,G.onc.a,G.onc.b);
     return done(ow,false,ow?`${G[ow].t} WINS ROUND ${W_.r+1}`:`ROUND ${W_.r+1} LEVEL ONCHAIN`,false)}}}catch(e){}
   if(W_.r+1<W_.bo&&Date.now()>(W_.start+120-14)*1000)return done(null,false,`ROUND ${W_.r+1} · SCORING…`,false); /* don't hold up the next round */
   if(performance.now()-G.endAt>150000)return done(null,false,null,false);
@@ -1130,7 +1140,7 @@ function result(w,ko,on){
  let pay=0,msg;
  const watching=!!S.watch;
  const last=watching&&(S.watch.r>=S.watch.bo-1||!!(on&&on.fin));
- if(watching&&on&&on.label)msg=on.fin?'FIGHT OVER · SCORED ONCHAIN FROM EACH POOL':`ROUND ${S.watch.r+1} OF ${S.watch.bo} · SCORED ONCHAIN FROM EACH POOL`;
+ if(watching&&on&&on.label)msg=on.fin?'FIGHT OVER · SCORED ONCHAIN':`ROUND ${S.watch.r+1} OF ${S.watch.bo} · SCORED ONCHAIN FROM EACH POOL`;
  else if(watching){msg=last?`FINAL ROUND OVER · THE ARENA HAD ${w&&!(Math.abs((G.a.p/G.a.p0)-(G.b.p/G.b.p0))<1e-4)?G[w].t+' AHEAD':'IT TOO CLOSE TO CALL'}. THE CONTRACT DECIDES THE FIGHT FROM EACH POOL'S TIME-WEIGHTED PRICE`:`ROUND ${S.watch.r+1} OVER · THE ARENA'S CALL. THE CONTRACT SCORES IT FROM EACH POOL'S TIME-WEIGHTED PRICE`}
  else if(!w){pay=S.stake;msg='DRAW · STAKE BACK'}
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
@@ -1146,10 +1156,10 @@ function result(w,ko,on){
  const bragURL=wIdx!=null?fightURL(RADDR,S.watch.card,wIdx):location.origin+'/';
  const bragGif=wIdx!=null?imgOf(RADDR,S.watch.card,wIdx):W_&&okT(G.a.t)&&okT(G.b.t)?`/og/vs/${G.a.t}/${G.b.t}.gif?w=${w}${ko?'&ko=1':''}&s=${secs}`:null;
  if(bragGif)prefetchGif(bragGif);
- $('#rescard').innerHTML=`<div class="mono" style="color:var(--mute)">${msg}</div>
+ $('#rescard').innerHTML=`<div class="mono rmsg" style="color:var(--mute)">${msg}</div>
   <div class="big">${watching&&on&&on.label?on.label:watching?(last?'SCORING…':close?'TOO CLOSE':W_?`${W_.t} ${ko?'KO?':'AHEAD'}`:'LEVEL'):W_?(G.mar?(ko?'LAPPED':'CLOSING BELL'):`${W_.t} WINS${ko?' BY KO':''}`):'DRAW'}</div>
-  <div class="line" style="color:var(--mute)">${G.src?G.src.label:''}</div>
-  <div class="line">${watching&&G.onc?esc(oncTxt()).replace('ONCHAIN · ',`ROUND ${G.onc.r+1} ONCHAIN · `):W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
+  <div class="line rsrc" style="color:var(--mute)">${G.src?G.src.label:''}</div>
+  <div class="line ronc">${watching&&G.onc?esc(oncTxt()).replace('ONCHAIN · ',`ROUND ${G.onc.r+1} ONCHAIN · `):W_?`${W_.t} ${sh>=0?'+':''}${sh.toFixed(2)}% vs ${L_.t} ${((L_.p/L_.p0-1)*100).toFixed(2)}% · ${secs}s`:''}</div>
   ${watching?'':`<div class="line" style="color:${pay>S.stake?'var(--grn)':pay?'#fff':'var(--red)'}">${pay?`+${fmt(pay)} PTS`:`-${fmt(S.stake)} PTS`}</div>`}
   <div id="brk"></div>
   <div class="row"><button id="again">NEXT BOUT</button>${W_?'<button class="go" id="bshare" style="margin-left:0">SHARE ↗</button>':''}<button class="ghost" id="copy">Copy brag</button><a class="ghost" style="display:inline-grid;place-items:center;min-height:44px;padding:0 16px;border-radius:10px;background:#fff;color:#00113d;font-weight:800;text-decoration:none" href="https://warpcast.com/~/compose?text=${encodeURIComponent(share)}${bragGif&&wIdx==null?'&embeds[]='+encodeURIComponent(location.origin+bragGif):''}&embeds[]=${encodeURIComponent(bragURL)}" target="_blank" rel="noopener">Cast it</a></div>
@@ -1496,7 +1506,7 @@ function drawHUD(t){
   if(POOL[f.t]?.pair){const tw=cx.measureText(f.t).width;cx.font='9px "Press Start 2P"';cx.fillStyle=HOVER===f?'#ffd60a':'#7f8fd6';cx.fillText('↗',al>0?x+tw+3:x+bw-tw-3,66);HIT.push({f,x0:al>0?x:x+bw-tw-14,x1:al>0?x+tw+14:x+bw})}
   cx.font='10px "Press Start 2P"';cx.fillStyle=r>=0?'#00e58f':'#ff3b5c';
   cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(tq||oc?3:2)}%${oc?' ✓':''}`,al>0?x:x+bw,98);
-  if(tq&&f===G.a){const d=Math.round((tq.a-tq.b)*100)/100;cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillStyle=d?'#ffd60a':'#c9d3ff';
+  if(tq&&f===G.a&&!G.over){const d=Math.round((tq.a-tq.b)*100)/100;cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillStyle=d?'#ffd60a':'#c9d3ff';
    cx.fillText(d?`ONCHAIN SCORE SO FAR · ${d>0?G.a.t:G.b.t} BY ${Math.abs(d).toFixed(2)} TICKS`:'ONCHAIN SCORE SO FAR · LEVEL (UNDER 1 TICK)',VW/2,154);cx.textAlign=al>0?'left':'right'}
   {cx.font='20px Bungee';const tw=cx.measureText(f.t).width+18;cx.font='10px "Press Start 2P"';let nk=f.f.nick.toUpperCase();const room=bw-tw-4;
    while(nk.length>3&&cx.measureText(nk).width>room)nk=nk.slice(0,-2).trim()+'…';
@@ -1505,7 +1515,7 @@ function drawHUD(t){
  cx.textAlign='center';cx.fillStyle='#ffd60a';rr(VW/2-42,12,84,48,10);cx.fill();
  cx.fillStyle='#00113d';cx.font='22px "Press Start 2P"';
  const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
- if(G.src){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
+ if(G.src&&!G.over){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
   cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
   cx.font='8px "Press Start 2P"';const k=S.watch&&S.watch.bo!==3?'ONE ROUND · LEAD AT THE BELL WINS':S.watch&&!S.watch.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
  cx.textAlign='left';
@@ -1756,6 +1766,7 @@ function noteRounds(c,s,f){const k=s.id.toString();let h=RH[k];const n=s.round;
  if(!h){h=RH[k]=[];if(n>0&&s.winsA===n)h.push(...Array(n).fill('A'));else if(n>0&&s.winsB===n)h.push(...Array(n).fill('B'))}
  while(h.length<n-1)h.push('?');
  if(h.length<n)h.push(rwin(s.lastA,s.lastB));
+ try{const sk=RSC[k];if(n>0&&(!sk||!sk[n-1]))noteScore(s.id,n-1,Number(s.lastA)/1e12,Number(s.lastB)/1e12)}catch(e){}
  if(h.includes('?')&&!h.fetching){h.fetching=1;const idx=s.id&MASK;
   fetchT(`/api/fights/${c.i}-${idx}.json`,6000).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.states)return;let pa=0,pb=0,pr=0;
    for(const x of j.states){if(x.round===pr+1){h[pr]=x.winsA>pa?'A':x.winsB>pb?'B':'D'}if(x.round>pr){pr=x.round;pa=x.winsA;pb=x.winsB}}}).catch(()=>{})}
@@ -1764,6 +1775,27 @@ function roundsLine(c,id,upto){const h=RH[id.toString()]||[];if(c.bo!==3&&!h.len
  const out=[];for(let r=0;r<Math.max(h.length,upto||0)&&r<c.bo;r++){const w=h[r];
   out.push(`R${r+1} `+(w==='A'?esc(c.A)+' ✓':w==='B'?esc(c.B)+' ✓':w==='D'?'LEVEL':w==='?'?'?':'…'))}
  return out.join(' · ')}
+/* Each round's onchain score per fighter, per fight id: RSC[id][r]=[a,b], the start-to-end move as a fraction
+   (contract score / 1e12). Filled as rounds are scored, and from the server's fight record for rounds missed. */
+const RSC={};
+function noteScore(id,r,a,b){try{if(id==null||!(r>=0)||!Number.isFinite(a)||!Number.isFinite(b))return;const k=id.toString();(RSC[k]||(RSC[k]=[]))[r]=[a,b]}catch(e){}}
+const sc12=v=>Number(BigInt(v))/1e12;
+function scoreFill(c,id){try{const k=id.toString(),h=RSC[k]||(RSC[k]=[]);
+  return fetchT(`/api/fights/${c.i}-${BigInt(id)&MASK}.json`,6000).then(r=>r.ok?r.json():null).then(j=>{if(!j)return;
+   for(const e of j.chain||[])try{if(e.event==='RoundDone'&&e.args){const r=Number(e.args.round)-1;noteScore(id,r,sc12(e.args.scoreA),sc12(e.args.scoreB))}}catch(_){}
+   let pr=0;for(const x of j.states||[])try{if(x.round>pr){if(x.round===pr+1&&h[pr]==null&&x.lastA!=null)noteScore(id,pr,sc12(x.lastA),sc12(x.lastB));pr=x.round}}catch(_){}}).catch(()=>{})}catch(e){return Promise.resolve()}}
+/* The scorecard: one row per fighter, one column per round fought (% move, round winner ticked), and a TOTAL column
+   (the tie-break when the rounds are level). tb ('A' | 'B') marks that side's total as the decider. */
+function scoreTable(c,id,tb){try{
+ const k=id.toString(),h=RSC[k]||[],w=RH[k]||[],n=Math.min(c.bo,Math.max(h.length,w.length));if(!n||!h.some(Boolean))return '';
+ const p=x=>x==null?'?':(x>0?'+':x<0?'−':'')+Math.abs(x*100).toFixed(3);
+ const won=r=>{const x=h[r];if(x)return x[0]>x[1]?'A':x[1]>x[0]?'B':'D';return w[r]};
+ let tA=0,tB=0,full=true;for(let r=0;r<n;r++){if(h[r]){tA+=h[r][0];tB+=h[r][1]}else full=false}
+ const tot=c.bo===3&&n>1;
+ const head=`<tr><th>% MOVE</th>${Array.from({length:n},(_,r)=>`<th>R${r+1}</th>`).join('')}${tot?'<th class="tot">TOTAL</th>':''}</tr>`;
+ const row=(si,t)=>`<tr><td>${esc(t)}</td>${Array.from({length:n},(_,r)=>{const x=h[r],v=x?x[si]:null,o=won(r);
+   return `<td class="${o==='D'?'lv':o===(si?'B':'A')?'w':''}">${p(v)}</td>`}).join('')}${tot?`<td class="tot${tb&&full&&tb===(si?'B':'A')?' w':''}">${full?p(si?tB:tA):'?'}</td>`:''}</tr>`;
+ return `<table class="rtab">${head}${row(0,c.A)}${row(1,c.B)}</table><p class="rcap">% price move in each round, start to end, scored onchain. Yellow = round winner${Array.from({length:n},(_,r)=>won(r)).includes('D')?'. Level = under a tick apart':''}</p>`}catch(e){return ''}}
 /* Where a fight is, by the clock (the contract scores each round on its own minute and takes bets only
    before the bell and in the one-minute breaks): pre | live (round r scoring now) | break (before round r) | end */
 function phaseOf(c,s){const t=nowS(),bell=s.fbell||s.bell;
@@ -2053,23 +2085,27 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
  const draw=async()=>{if(!document.body.contains(el)||$('#resv').hidden){clearInterval(BRK);return}
   if(!busy){busy=true;try{await loadStatus()}catch(e){}busy=false}
   const s=RC.st[ci];if(!s)return;
-  if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='FIGHT OVER',big=null,you='';
+  if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='',big=null,you='',TB=false;
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
-    {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))))}
-    if(res===3){m=u(f[0])===0n||u(f[1])===0n?'REFUNDED · ONLY ONE SIDE WAS BACKED AT THE BELL, SO THE FIGHT WAS CALLED OFF AND EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN FIGHT · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS AND LEVEL ON TOTAL MARGIN, SO EVERY STAKE GOES BACK`:'REFUNDED · THE FIGHT COULD NOT BE SCORED, SO EVERY STAKE GOES BACK');big='NO CONTEST'}
+    {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))));
+     if(n>0)noteScore(fid,n-1,Number(sgn(u(f[11])))/1e12,Number(sgn(u(f[12])))/1e12);const sk=RSC[k]||[];let miss=false;for(let r=0;r<n;r++)if(!sk[r])miss=true;if(miss)await scoreFill(c,fid)}
+    if(res===3){m=u(f[0])===0n||u(f[1])===0n?'ONLY ONE SIDE BACKED AT THE BELL · EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS, LEVEL ON TOTAL · EVERY STAKE GOES BACK`:'COULD NOT BE SCORED · EVERY STAKE GOES BACK');big='NO CONTEST'}
     else if(res===1||res===2){const lv=Math.max(0,Number(u(f[4]))-wa-wb),wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}${lv?`, ${lv} LEVEL`:''}`:'',tb=c.bo===3&&!ko&&wa===wb;
-     m=tb?`ONCHAIN RESULT · LEVEL ${wa}–${wb} ON ROUNDS, SO THE TIE-BREAK DECIDED IT: ${wn} HAD THE BIGGER TOTAL PRICE LEAD ACROSS ALL ROUNDS`:`ONCHAIN RESULT · ${wn} WINS${ko?' BY KO':''}${sc}${c.bo===3?` · ROUNDS ${c.A} ${wa}, ${c.B} ${wb}${lv?`, LEVEL ${lv} (A ROUND IS LEVEL WHEN NEITHER STOCK OUTMOVES THE OTHER BY A TICK)`:''}`:''}`;big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`}
+     m=tb?`LEVEL ${wa}–${wb} ON ROUNDS · BIGGER TOTAL WINS`:ko?`KO · A ${c.ko?(c.ko*100).toFixed(2)+'% ':''}LEAD IN ONE ROUND ENDS IT`:'';big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`;TB=tb?(res===1?'A':'B'):false}
     const mine=myR.filter(r=>BigInt(r.id)===fid&&raddrOf(r)===RADDR.toLowerCase());
     if(mine.length&&acct){const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(fid))+pad(acct)))[0]);
      you=res===3?`YOUR STAKE COMES BACK${cl>0n?' · '+usd(cl):''}`:cl>0n?`YOU WON ${usd(cl)} · COLLECT IT ON THE FIGHT CARDS`:mine.some(r=>r.side===res-1)?'YOU WON · PAID':'YOUR SIDE LOST THIS ONE'}}catch(e){}
    const bg=$('#rescard .big');if(big&&bg)bg.textContent=big;const ag=$('#again');if(ag){ag.textContent='BACK TO FIGHT CARDS';ag.onclick=async()=>{$('#resv').hidden=true;$('#sel').hidden=false;S.phase='sel';S.watch=null;renderSel();resetScene();await loadStatus().catch(()=>{});renderRounds();($('#sel')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}}
-   const RLf=c.bo===3?roundsLine(c,fid):'';
-   el.innerHTML=`<p class="mono" style="color:var(--y)">${m}</p>${RLf?`<p class="mono" style="color:#fff">${RLf}</p>`:''}${you?`<p class="mono" style="color:var(--grn)">${you}</p>`:''}<p class="note">The next fight on this card is already taking wagers on the fight cards.</p>`;return}
+   const ST=scoreTable(c,fid,TB),RLf=!ST&&c.bo===3?roundsLine(c,fid):'';
+   /* the scorecard says it all: drop the round label, feed rate and last-round line above it */
+   try{const mm=$('#rescard .rmsg');if(mm)mm.textContent='FIGHT OVER · SCORED ONCHAIN';for(const q of ['.rsrc','.ronc']){const x=$('#rescard '+q);if(x&&(ST||q==='.rsrc'))x.hidden=true}}catch(e){}
+   el.innerHTML=`${ST}${m?`<p class="mono" style="color:var(--y)">${m}</p>`:''}${RLf?`<p class="mono" style="color:#fff">${RLf}</p>`:''}${you?`<p class="mono" style="color:var(--grn)">${you}</p>`:''}<p class="note">The next fight on this card is already taking wagers on the fight cards.</p>`;return}
   /* the contract has scored the round we watched: replace the arena's guess with the onchain call */
   const wr=S.watch?.r??null;if(wr!=null&&s.round>wr&&!el.__scored){el.__scored=1;const bg=$('#rescard .big');
    if(bg)bg.textContent=s.round===wr+1?(s.lastA>s.lastB?`${c.A} WINS ROUND ${wr+1}`:s.lastB>s.lastA?`${c.B} WINS ROUND ${wr+1}`:`ROUND ${wr+1} LEVEL ONCHAIN`):bg.textContent.replace('?','')}
   const lead=leadOf(c,s).toUpperCase();myStake(s.id);
-  const RL=c.bo===3?`<p class="mono" style="color:#fff">${roundsLine(c,s.id,(S.watch?.r??0)+1)}</p>`:'';
+  const ST=c.bo===3?scoreTable(c,s.id,false):'';if(ST){try{const x=$('#rescard .ronc');if(x)x.hidden=true}catch(e){}}
+  const RL=ST||(c.bo===3?`<p class="mono" style="color:#fff">${roundsLine(c,s.id,(S.watch?.r??0)+1)}</p>`:'');
   if(!s.open){el.innerHTML=`<p class="mono" style="color:var(--y)">${s.round>(S.watch?.r??0)?'NEXT ROUND IS LIVE':'SCORING THE ROUND ONCHAIN…'} · ${lead}</p>${RL}`;return}
   const left=(s.fbell||s.bell)+120*s.round-nowS();
   if(left<=4&&S.watch&&S.watch.r<s.round&&!el.__adv){const ag=$('#again');if(ag&&/NEXT ROUND/.test(ag.textContent)){el.__adv=1;clearInterval(BRK);ag.click();return}}
