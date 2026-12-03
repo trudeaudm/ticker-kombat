@@ -819,6 +819,7 @@ function tick(){
   if(atk.combo===3||atk.combo===5||atk.combo===8)annCall('combo'+atk.combo,atk);else if(big)annCall('big',atk);
   if(def.hp<def.ghost-0.01&&atk.hp>atk.ghost-0.01&&rnd()<.15)play('cheer',.5);
  }
+ try{for(const f of [a,b])if(isDown(f))f.punch=0}catch(e){}
  if(ev&&ad>0)kdTrade(d);
  if(ev){G.log.unshift({t:ev.ts?ev.ts*1000:Date.now(),side:G[ev.side].t,buy:ev.buy,usd:ev.usd,tx:ev.tx||null,mv:mv||'no hit (price unmoved)'});if(G.log.length>60)G.log.length=60;G.logV=(G.logV||0)+1}
  annPace(!!ev,ad/(KO||.01),raw/(KO||.01)); /* flair: pace commentary (guarded, never blocks the tick) */
@@ -854,7 +855,7 @@ function kdStep(){try{
  return r.end;
 }catch(e){flairErr('knockdown',e);return null}}
 const kdShow=flair('kdShow',e=>{const f=G[e.who],o=G[e.who==='a'?'b':'a'];if(!f||!o)return;
- if(e.kind==='down'){f.kdn=1;f.rise=0;f.ko=f.ko||.001;f.hit=1;o.punch=1;G.shake=18;G.flash=.3;G.crowd=1;burst(VW/2-f.dir*118+f.x,250,o.f.c,40);
+ if(e.kind==='down'){if(G.sp&&G.sp.atk===f)G.sp=null;f.kdn=1;f.rise=0;f.ko=f.ko||.001;f.hit=1;o.punch=1;G.shake=18;G.flash=.3;G.crowd=1;burst(VW/2-f.dir*118+f.x,250,o.f.c,40);
   G.banner={s:'KNOCKDOWN!',c:'#ff3b5c',t:0,sub:`${o.t} PUTS ${f.t} ON THE CANVAS`};play('heavy');play('cheer',1);annCall('knockdown',f)}
  else if(e.kind==='up'){f.kdn=0;f.rise=1;G.banner={s:'BACK UP!',c:'#00e58f',t:0,sub:`${f.t} BEATS THE COUNT`};play('rally');annCall('up',f)}
  else if(e.kind==='out'||e.kind==='tko'){f.kdn=0;f.rise=0;f.ko=f.ko||.001;f.hit=1;o.punch=1;G.shake=24;burst(VW/2-f.dir*118+f.x,250,o.f.c,60)}});
@@ -987,12 +988,15 @@ function dance(t){if(DANCES[t])return DANCES[t];const k=['flex','robot','moonwal
 const SP_DUR={dash:900,slam:1300,beam:1300,spin:1100,warp:1200,rain:1500,rocket:1700,grapple:1500};
 const SP_HIT={dash:.45,slam:.72,beam:.35,spin:.5,warp:.62,rain:.45,rocket:.78,grapple:.8};
 /** Start special n for atk (no extra damage: the price move already decided the hit). */
+/* a fighter on the mat (knocked down, or out and waiting on the ref) throws nothing: its moves become pushes to get up */
+function isDown(f){try{return !!(f&&(f.kdn||(S.phase==='fight'&&f.ko>0&&!f.rise)))}catch(e){return false}}
 function special(atk,def,n,why){
+ if(isDown(atk)){try{atk.punch=0;atk.kdp=Math.min(1,(atk.kdp||0)+.3)}catch(e){}return false}
  if(G.sp&&G.sp.t<G.sp.dur)return false;
  const [name,k,glyph]=moveset(atk.t)[n];G.sp={atk,def,k,glyph:glyph||'$',t:0,dur:SP_DUR[k],hit:false};
  G.banner={s:name,c:atk.f.c,t:0,sub:why};G.flash=.45;G.crowd=1;play('special',name);
  annCall(/^WHALE/.test(why||'')?'whale':'move',atk,name);return true}
-function spPose(f){const P={dx:0,dy:0,rot:0,a:1};const S_=G.sp;if(!S_)return P;
+function spPose(f){const P={dx:0,dy:0,rot:0,a:1};const S_=G.sp;if(!S_||isDown(f))return P;
  const u=Math.min(1,S_.t/S_.dur),dir=f.dir,e=Math.sin(Math.PI*u),gap=236;
  if(f===S_.atk){
   if(S_.k==='dash'){P.dx=dir*150*e}
