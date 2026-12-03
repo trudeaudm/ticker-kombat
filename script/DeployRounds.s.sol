@@ -14,6 +14,7 @@ interface Vm {
     function envUint(string calldata, string calldata) external view returns (uint256[] memory);
     function envOr(string calldata, uint256) external view returns (uint256);
     function envOr(string calldata, string calldata, address[] calldata) external view returns (address[] memory);
+    function getCode(string calldata) external view returns (bytes memory);
 }
 
 interface IPair {
@@ -76,7 +77,16 @@ contract DeployRounds {
         }
         KombatRounds kr = KombatRounds(vm.envOr("ROUNDS", address(0)));
         if (address(kr) == address(0)) {
-            kr = new KombatRounds(IERC20(USDC_BASE), address(0xdead));
+            // Deployed from the compiled artifact rather than `new`, so this script doesn't embed the whole
+            // contract's bytecode and stay over the 24 KB size check itself.
+            bytes memory code =
+                abi.encodePacked(vm.getCode("KombatRounds.sol:KombatRounds"), abi.encode(IERC20(USDC_BASE), address(0xdead)));
+            address a;
+            assembly {
+                a := create(0, add(code, 0x20), mload(code))
+            }
+            require(a != address(0), "deploy failed");
+            kr = KombatRounds(a);
             kr.setFee(uint16(vm.envOr("FEE_BPS", uint256(500))), kr.owner()); // fees go to the deployer; 500 = 5%
         }
         for (uint256 i; i < stocks.length; i += 2) {

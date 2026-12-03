@@ -10,6 +10,7 @@ interface Vm {
     function warp(uint256) external;
     function prank(address) external;
     function expectRevert(bytes4) external;
+    function expectRevert() external;
 }
 
 contract KombatRoundsTest {
@@ -576,5 +577,194 @@ contract KombatRoundsTest {
         _bet(bob, single, 1, 6e6);
         _round(id, 0, 1010, -1995); // NVDA wins
         _eq(kr.claimable(id, alice), 9_500000, "pot 10 minus 5%");
+    }
+
+    // ------------------------------------------------ knockdowns (bo3 card: KO 1% = 100 ticks)
+    // knockdown = 33 ticks against a fighter within 1s, up = 5 back within 10s, one-hit KO = 75 within 2s
+
+    function _staked() internal returns (uint256 id, uint256 s) {
+        id = _bet(alice, bo3, 0, 1e6); // A = NVDA
+        _bet(bob, bo3, 1, 1e6); // B = TSLA (pool inverted: pool tick up = TSLA down)
+        s = kr.roundStart(id, 0);
+    }
+
+    function _at(uint256 t, int256 nvda, int256 tsla) internal {
+        vm.warp(t);
+        nvdaPool.setTick(nvda);
+        tslaPool.setTick(tsla);
+    }
+
+    function test_oneHitKo() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 20, 1080, -2000); // TSLA eats 80 ticks in one second
+        vm.warp(s + 60);
+        _cp(id);
+        (uint8 round,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA wins");
+        require(ko, "stopped");
+        _eq(kr.finishKind(id), 3, "one-hit KO");
+        _eq(round, 1, "in round 1");
+    }
+
+    function test_oneHitKoOverTwoSeconds() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 20, 1000, -1970); // TSLA -30
+        _at(s + 21, 1000, -1920); // -50 more: 80 in 2s, neither second alone is a one-hit
+        vm.warp(s + 60);
+        _cp(id);
+        _eq(kr.finishKind(id), 3, "one-hit KO");
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 1, "NVDA wins");
+    }
+
+    function test_knockdownThenUpFightGoesOn() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 10, 960, -2000); // NVDA -40: down
+        _at(s + 15, 966, -2000); // +6 back within the count: up
+        vm.warp(s + 60);
+        _cp(id);
+        (uint8 round,, uint8 wb, uint8 res,) = _f(id);
+        _eq(res, 0, "fight goes on");
+        _eq(kr.finishKind(id), 0, "not stopped");
+        _eq(round, 1, "round scored");
+        _eq(wb, 1, "TSLA took the round");
+    }
+
+    function test_tko() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 10, 1000, -1960); // TSLA -40, stays down
+        _at(s + 18, 1000, -1957); // and slips a bit more: not back up
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA by TKO");
+        require(ko, "stopped");
+        _eq(kr.finishKind(id), 2, "TKO");
+    }
+
+    function test_savedByTheBell() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 55, 960, -2000); // NVDA down with 5s left
+        vm.warp(s + 60);
+        _cp(id);
+        (uint8 round,, uint8 wb, uint8 res,) = _f(id);
+        _eq(res, 0, "saved by the bell");
+        _eq(round, 1, "round scored");
+        _eq(wb, 1, "but TSLA took the round");
+    }
+
+    function test_smallStepsAreNotKnockdowns() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 10, 980, -2000); // -20
+        _at(s + 12, 960, -2000); // -20 more: 40 in 2s, under 75; each second under 33
+        _at(s + 14, 940, -2000);
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 0, "no stoppage");
+        _eq(kr.finishKind(id), 0, "none");
+    }
+
+    function test_stoppageEndsTheFightMidRound() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 10, 1000, -1960); // TSLA down at second 10, TKO at second 20
+        vm.warp(s + 20);
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 20); // second 20 isn't over yet
+        vm.warp(s + 21);
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 19); // still in the count at 19
+        kr.stoppage(id, 20);
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA by TKO, mid-round");
+        require(ko, "stopped");
+        _eq(kr.finishKind(id), 2, "TKO");
+        (uint256 cur,) = kr.current(bo3);
+        _eq(cur, 1, "card moved on");
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 20); // already over
+    }
+
+    function test_stoppageRevertsWithoutOne() public {
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 10, 1010, -2000);
+        vm.warp(s + 30);
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 29);
+        vm.warp(s - 10); // before the bell
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 0);
+    }
+
+    function test_stoppageInRoundTwo() public {
+        (uint256 id,) = _staked();
+        _round(id, 0, 1005, -2000); // NVDA 1-0
+        uint256 s = kr.roundStart(id, 1);
+        _at(s + 5, 1005, -1915); // TSLA hit for 85 in round 2
+        vm.warp(s + 6);
+        kr.stoppage(id, 5);
+        (uint8 round,,, uint8 res,) = _f(id);
+        _eq(res, 1, "NVDA");
+        _eq(round, 2, "round 2");
+        _eq(kr.finishKind(id), 3, "one-hit KO");
+    }
+
+    function test_wildcardsHaveNoKnockdowns() public {
+        uint256 id = _bet(alice, single, 0, 1e6);
+        _bet(bob, single, 1, 1e6);
+        uint256 s = kr.roundStart(id, 0);
+        _at(s + 20, 900, -2000); // NVDA -100 in one second
+        vm.warp(s + 21);
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 20);
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 2, "TSLA on the round");
+        require(!ko, "no KO");
+        _eq(kr.finishKind(id), 0, "none");
+    }
+
+    function test_roundKoStillCounts() public {
+        (uint256 id, uint256 s) = _staked();
+        for (uint256 i; i < 5; i++) _at(s + 10 + 5 * i, 1000 + int256(25 * (i + 1)), -2000); // +125 in 25-tick steps
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA");
+        require(ko, "KO");
+        _eq(kr.finishKind(id), 1, "KO on the round score");
+    }
+
+    function test_setKnockdowns() public {
+        vm.prank(alice);
+        vm.expectRevert(KombatRounds.NotOwner.selector);
+        kr.setKnockdowns(3300, 7500, 500, 10, 1, 2);
+        vm.expectRevert(KombatRounds.BadParams.selector);
+        kr.setKnockdowns(3300, 7500, 0, 10, 1, 2);
+        kr.setKnockdowns(0, 0, 500, 10, 1, 2); // both off
+        (uint256 id, uint256 s) = _staked();
+        _at(s + 20, 1080, -2000);
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res,) = _f(id);
+        _eq(res, 0, "no stoppage with the rules off");
+        _eq(kr.finishKind(id), 0, "none");
+    }
+
+    function test_bridgedSideKnockdown() public {
+        // a second card: NVDA vs NVDA-via-WETH, so the bridge's move alone drops B
+        address WETH = address(0xE7);
+        MockV3Pool stockWeth = new MockV3Pool(NVDA, WETH, 500); // NVDA/WETH
+        MockV3Pool wethUsd = new MockV3Pool(WETH, address(usdc), 3000); // WETH/USDC
+        uint256 card = kr.addCardVia([NVDA, NVDA], [address(nvdaPool), address(stockWeth)], [address(0), address(wethUsd)], [bytes8("NVDA"), bytes8("NVDW")], 3, 1e10);
+        uint256 id = _bet(alice, card, 0, 1e6);
+        _bet(bob, card, 1, 1e6);
+        uint256 s = kr.roundStart(id, 0);
+        vm.warp(s + 30);
+        wethUsd.setTick(2920); // WETH -80 ticks: B's dollar price drops 80 in one second
+        vm.warp(s + 31);
+        kr.stoppage(id, 30);
+        _eq(kr.finishKind(id), 3, "one-hit KO through the bridge");
     }
 }

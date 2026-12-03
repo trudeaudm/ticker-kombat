@@ -3,16 +3,25 @@
 // Minutes with no bets cost nothing. Runs inside server.js when ROUNDS and KEEPER_PRIVATE_KEY are set.
 const { ethers } = require('ethers');
 
+const { checkStoppages, supportsKnockdowns, ABI: STOP_ABI } = require('./stoppage');
+const { cardBook } = require('./cards');
+
 const ABI = [
   'function dueRounds() view returns (uint256[])',
   'function checkpoint(uint256[] ids)',
+  ...STOP_ABI,
 ];
 
-function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 4000, log = console.log }) {
+// Early stoppages (keeper/stoppage.js): on a contract that scores knockdowns, every pass with nothing due also
+// checks the staked main-card fights in a scoring minute and ends any that already hold a TKO or one-hit KO.
+// STOPPAGE=off disables it. Passes run every 2s then, so a stoppage lands within a few seconds.
+function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 4000, log = console.log, stoppage = process.env.STOPPAGE !== 'off' }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = new ethers.Contract(rounds, ABI, wallet);
-  let busy = false, fails = 0, quietUntil = 0;
+  let busy = false, fails = 0, quietUntil = 0, kd = false;
+  const tried = new Map();
+  const book = cardBook(rounds, provider);
   log(`[keeper] ${wallet.address} watching rounds at ${rounds}`);
   const tick = async () => {
     if (busy || Date.now() < quietUntil) return;
@@ -30,6 +39,8 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
         // A load-balanced RPC can answer the next dueRounds() from a node that hasn't seen this block yet,
         // which used to send a duplicate (no-op) checkpoint. Give the nodes a moment to catch up.
         quietUntil = Date.now() + 6000;
+      } else if (kd) {
+        if (await checkStoppages({ contract: c, provider, book, state: tried, log })) quietUntil = Date.now() + 3000;
       }
       fails = 0;
     } catch (e) {
@@ -41,7 +52,16 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
     }
   };
   tick();
-  return setInterval(tick, everyMs);
+  let timer = setInterval(tick, everyMs);
+  if (stoppage) {
+    supportsKnockdowns(rounds, provider).then((on) => {
+      if (!on) return;
+      kd = true;
+      log('[keeper] knockdowns on: checking for early stoppages');
+      if (everyMs > 2000) { clearInterval(timer); timer = setInterval(tick, 2000); }
+    });
+  }
+  return { stop: () => clearInterval(timer) };
 }
 
 module.exports = { startKeeper };
