@@ -2110,6 +2110,11 @@ $('#wbtn').onclick=connect;
  if(eth.on){eth.on('chainChanged',onChain);eth.on('accountsChanged',onAccts)}
  await refreshChain();loadMain()})();
 const setMute=m=>{MUTE=m;store.mute=m;save();$('#mute').textContent=m?'🔇':'🔊';if(OUT)OUT.gain.value=m?0:.9;if(m)annStop()};
+/* phones put WebAudio to sleep (app switch, lock, a call) and only a tap may wake it: every tap wakes the audio so the
+   announcer's clips can play again; coming back to the tab tries too */
+const wakeAudio=()=>{try{if(AC&&AC.state!=='running')AC.resume()}catch(e){}};
+document.addEventListener('pointerdown',()=>{audioInit();wakeAudio()},{capture:true,passive:true});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeAudio()});
 setMute(MUTE);$('#mute').onclick=()=>{audioInit();setMute(!MUTE);if(!MUTE)play('select')};
 $('#mainread').onclick=readStocks;
 $('#meA').onclick=()=>backMain(0);$('#meB').onclick=()=>backMain(1);$('#meclaim').onclick=claimMain;
