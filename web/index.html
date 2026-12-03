@@ -627,6 +627,17 @@ function annCall(kind,f,x){
  if(kind==='move'&&now-ANN.last2<5000)return;
  if(annSpeak([{s:pick(L),r:kind==='move'?.8:.95,p:1.05}],pri)){ANN.last1=now;if(pri===2)ANN.last2=now}}
 function say(text){annSpeak([{s:text,r:.85}],2)}
+/* ---------- flair never breaks the fight ----------
+   The announcer, celebrations, specials and particle bursts are called from inside the fight's own code (the bell,
+   each trade, the decision). A bug in any of them must never stop the round, the trades or the moves, so each runs
+   in its own try: on an error it is skipped, logged once to the console (and to ?vdebug), and the fight goes on. */
+const FLAIR_ERR=new Set();
+function flairErr(name,e){if(!FLAIR_ERR.has(name)){FLAIR_ERR.add(name);try{console.warn('[flair] '+name+' failed, skipped:',e)}catch(_){}}vlog('flair error in '+name+': '+(e&&e.message||e))}
+function flair(name,fn){return function(...a){try{return fn.apply(this,a)}catch(e){flairErr(name,e)}}}
+annSpeak=flair('announcer',annSpeak);annNext=flair('announcer',annNext);annIntro=flair('intro',annIntro);annRound=flair('round call',annRound);
+annBell=flair('bell call',annBell);annRoundBell=flair('round bell call',annRoundBell);annRoundWin=flair('round winner call',annRoundWin);
+annEven=flair('even call',annEven);annNoContest=flair('no contest call',annNoContest);annWin=flair('winner call',annWin);annKO=flair('KO call',annKO);
+annCall=flair('commentary',annCall);say=flair('announcer',say);special=flair('special move',special);celebrate=flair('celebration',celebrate);burst=flair('burst',burst);
 const play=(k,...a)=>{if(!AC||MUTE||CATCHUP)return;try{SFX[k](...a)}catch(e){}};
 function crowdBed(){}
 
@@ -1435,7 +1446,7 @@ function stepCorners(dt,now){if(G.mar)return;
   const was=f.x,step=dt*.11;f.x=Math.abs(want-f.x)<=step?want:f.x+Math.sign(want-f.x)*step;
   f.walk=Math.abs(f.x-was)>.01;
   const sitWant=out&&!f.walk&&Math.abs(f.x-corner)<1?1:0;f.sit=(f.sit||0)+Math.max(-dt/450,Math.min(dt/450,sitWant-(f.sit||0)))}}
-function frame(now){
+function frame_(now){
  const raw=Math.max(0,now-last);let dt=Math.min(50,raw);last=now;dt*=G.slow;
  const TK=G.mar?MT:TICK;
  /* watchdog: the bell went 10s ago and the round still hasn't started (feed slow, or a timer the browser froze):
@@ -1481,8 +1492,9 @@ function frame(now){
   else if(G.over.on){bigText(G.over.w?(G.over.ko?'K.O.':'TIME!'):'TIME!',G.over.ko?'#ff3b5c':'#ffd60a',sm?118:290,sm?44:110);bigText(G.over.label||'NO DECISION','#fff',sm?150:360,sm?20:30)}
   else{bigText(G.over.w?(G.over.ko?(G.mar?'LAPPED!':'K.O.'):(G.mar?'CLOSING BELL':'TIME!')):'DRAW',G.over.ko?'#ff3b5c':'#ffd60a',sm?118:290,sm?44:110);if(G.over.w)bigText(`${G[G.over.w].t} WINS`,'#fff',sm?150:360,sm?20:36)}}
  if(G.flash>0){cx.fillStyle=`rgba(255,255,255,${G.flash})`;cx.fillRect(0,0,VW,VH);G.flash=Math.max(0,G.flash-dt/300)}
- requestAnimationFrame(frame);
 }
+/* the next frame is always scheduled, even when drawing this one hit a bug: the arena never freezes */
+function frame(now){try{frame_(now)}catch(e){flairErr('frame',e)}requestAnimationFrame(frame)}
 
 /* ---------- leaderboard ---------- */
 async function renderLB(){
