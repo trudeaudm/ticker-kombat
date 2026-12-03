@@ -510,10 +510,11 @@ function vlog(m){if(!VDBG)return;try{if(!vdEl){vdEl=document.createElement('pre'
 fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on;VOX.n=Math.max(1,j.voices|0);vlog('status: on='+VOX.on+' voices='+VOX.n)}).catch(e=>{VOX.on=false;vlog('status failed: '+e)});
 if(VDBG)setTimeout(()=>vlog('ready: '+navigator.userAgent.slice(0,90)),500);
 /* with several announcer voices, each fight gets one, picked from the fight itself so every viewer hears the same one */
-const vWho=()=>{const W_=S.watch;return VOX.n<2?0:((W_?(W_.card|0)*7+(W_.id|0):VOX.f|0)%VOX.n+VOX.n)%VOX.n};
+const vWho=()=>{const W_=S.watch;return VOX.n<2?0:((W_?(Number(W_.card)||0)*7+(Number(W_.id)||0):VOX.f|0)%VOX.n+VOX.n)%VOX.n}; /* fight ids are BigInt: Number(), never |0 */
 const vPace=r=>r<=.75?0:r<=.88?1:2; /* drawn out, hype, quick: the server renders each pace once */
 /** the beat's clip as a promise of an AudioBuffer (null = use browser speech), fetched once per page */
-function vClip(B){
+function vClip(B){try{return vClip_(B)}catch(e){vlog('clip setup error: '+e);return null}} /* a bug here must never silence the announcer */
+function vClip_(B){
  if(!VOX.on||!AC||!B||!B.s)return null;
  const v=vPace(B.r??.92),a=vWho(),k=a+'|'+v+'|'+B.s;let p=VOX.cache.get(k);
  if(!p){p=fetch('/api/voice?v='+v+'&a='+a+'&s='+encodeURIComponent(B.s)).then(r=>{vlog('clip '+r.status+' a='+a+' "'+B.s+'"');return r.ok?r.arrayBuffer():null})
