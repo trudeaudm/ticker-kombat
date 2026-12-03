@@ -280,6 +280,7 @@ function links(w){
   if(w.kind==='marathon'&&MARATHON_ON)out.push(`<a class="btn" href="/marathon.html">Watch the race ▶</a>`);
  }
  if(w.A&&w.B)out.push(`<button class="line" data-share="${esc(w.contract+':'+w.id)}" aria-expanded="false">Share ↗</button>`);
+ if(w.record&&w.kind==='rounds'&&w.outcome!=='open'&&w.outcome!=='live'&&fightLink(w))out.push(`<a class="btn" href="${esc(fightLink(w))}?replay">Replay ▶</a>`);
  if(w.record)out.push(`<button class="line" data-log="${esc(w.record)}" aria-expanded="false">Fight log</button>`);
  if(w.tx)out.push(`<a class="btn line" href="${SCAN}/tx/${esc(w.tx)}" target="_blank" rel="noopener">Bet on Basescan ↗</a>`);
  return out.join('');
