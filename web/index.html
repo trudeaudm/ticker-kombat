@@ -1021,6 +1021,8 @@ function endWatched(w,ko){
 function nextWatched(label){const W_=S.watch;if(!W_)return;
  const r=W_.r+1,st=W_.start+120;Object.assign(W_,{r,start:st,end:st+60});
  G.over=null;G.cel=null;G.sp=null;G.slow=1;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
+ /* the last round's feed is closed: drop it, so its label and clock don't sit over the next round's countdown */
+ try{G.src&&G.src.close&&G.src.close()}catch(e){}G.src=null;G.len=0;G.rescued=0;
  for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,combo:0,punch:0,hit:0,st:0,warn:0});
  G.brk={label,r,sub:oncTxt()};G.onc=null;launchRound()}
 /* the contract's numbers for the round it just scored: each stock's start-to-end move (1 tick is about 0.01%) */
@@ -1427,6 +1429,9 @@ function stepCorners(dt,now){if(G.mar)return;
 function frame(now){
  const raw=Math.max(0,now-last);let dt=Math.min(50,raw);last=now;dt*=G.slow;
  const TK=G.mar?MT:TICK;
+ /* watchdog: the bell went 10s ago and the round still hasn't started (feed slow, or a timer the browser froze):
+    rebuild the watch from the onchain clock rather than wait on it */
+ if(S.watch&&S.phase==='intro'&&G.waitUntil&&now-G.waitUntil>10000&&!G.rescued){G.rescued=1;loadStatus().catch(()=>{}).then(()=>{try{resyncWatch()}catch(e){console.warn('[resync]',e)}})}
  if(S.phase==='fight'){acc_+=G.mar?dt:raw;CATCHUP=acc_>TK*4;
   while(acc_>=TK&&S.phase==='fight'){acc_-=TK;G.elapsed+=TK;tick()}
   if(S.phase!=='fight')acc_=0;CATCHUP=false}
@@ -1459,6 +1464,7 @@ function frame(now){
   if(left>2.1&&left<=10&&S.watch)bigText('SECONDS OUT!','#ff3b5c',170,26);
   else if(left>2.1&&G.brk&&G.brk.label){bigText(G.brk.label,'#fff',158,24);if(G.brk.sub){cx.save();cx.textAlign='center';cx.font='11px "Press Start 2P"';cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(G.brk.sub,VW/2,192);cx.fillStyle="#c9d3ff";cx.fillText(G.brk.sub,VW/2,192);cx.restore()}}
   if(left>2.1){bigText(S.watch.r?'ROUND '+(S.watch.r+1)+' IN':'BELL IN',S.watch.r?'#ffd60a':'#fff',250,60);bigText(mmss(left-2.1+1),'#ffd60a',330,90);cx.save();cx.textAlign='center';cx.font='12px "Press Start 2P"';cx.fillStyle='#fff';if($('#wbet').hidden||innerWidth<=600)cx.fillText(S.watch.r?'BREAK · WAGERS OPEN AT LIVE ODDS':'WAGERS STILL OPEN · REAL USDC',VW/2,390);cx.restore()}
+  else if(S.watch&&G.waitUntil&&left<-1.5){bigText('GETTING THE TRADES…','#fff',290,26)} /* bell rang, the round's feed isn't in yet: never leave FIGHT! hanging over the ring */
   else{const k=(2.1-Math.max(0,left))/.7|0;const kk=G.waitUntil?k:(now-G.t0)/700|0;bigText(['3','2','1'][kk]||'FIGHT!',kk>2?'#ffd60a':'#fff',290,90)}}
  if(S.phase==='sel'){bigText(G.mar?`${G.a.t}  RACE  ${G.b.t}`:`${G.a.t}  VS  ${G.b.t}`,'#fff',G.mar?250:300,54)}
  if(G.over&&!G.banner){G.over.t+=dt;const sm=G.cel&&G.cel.seq&&G.over.t>1400; /* once the dance starts, the call moves up out of the way */
