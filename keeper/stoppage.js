@@ -10,6 +10,7 @@ const ABI = [
   'function getFight(uint256) view returns (tuple(uint128 amtA, uint128 amtB, uint128 shA, uint128 shB, uint8 round, uint8 stage, uint8 winsA, uint8 winsB, uint8 result, bool ko, uint64 bell, int256 lastA, int256 lastB))',
   'function stoppage(uint256 id, uint256 sec)',
   'function kdBps() view returns (uint16)',
+  'function wildcardKnockdowns() view returns (bool)',
   'function finishKind(uint256) view returns (uint8)',
 ];
 const LEG = 30, BREAK = 60;
@@ -31,12 +32,31 @@ async function supportsKnockdowns(rounds, provider) {
   return support.get(k);
 }
 
+/** Does this contract also score KOs and knockdowns on wildcards (one-round cards)? Dec 2026 on. Cached per address. */
+const wildSupport = new Map();
+async function supportsWildcardKnockdowns(rounds, provider) {
+  const k = rounds.toLowerCase();
+  if (!wildSupport.has(k)) {
+    wildSupport.set(k, new ethers.Contract(rounds, ABI, provider).wildcardKnockdowns().then((v) => !!v, () => false));
+  }
+  return wildSupport.get(k);
+}
+
+const wildOf = new WeakMap(); // contract object -> Promise<bool>, asked once per keeper
+
+/** Does a card get KOs and knockdowns on this contract? Main cards with a KO lead always; wildcards on newer contracts. */
+const cardHasKo = (k, wild) => k.ko > 0n && (k.bo === 3 || !!wild);
+
 /**
  * One pass: for each live main card whose staked fight is in a scoring minute, ask the contract whether it has
  * a stoppage up to the latest finished second, and send it if so. `state` keeps the last second tried per fight.
  */
 async function checkStoppages({ contract, provider, book, state, log = console.log }) {
-  const cards = (await book.live()).filter((k) => k.bo === 3 && k.ko > 0n);
+  if (!wildOf.has(contract)) {
+    wildOf.set(contract, typeof contract.wildcardKnockdowns === 'function' ? contract.wildcardKnockdowns().then((v) => !!v, () => false) : Promise.resolve(false));
+  }
+  const wild = await wildOf.get(contract);
+  const cards = (await book.live()).filter((k) => cardHasKo(k, wild));
   if (!cards.length) return 0;
   const head = await provider.getBlock('latest');
   const now = Number(head.timestamp);
@@ -78,4 +98,4 @@ async function wouldStop(rounds, provider, id, sec) {
   }
 }
 
-module.exports = { checkStoppages, wouldStop, supportsKnockdowns, latestSecond, ABI };
+module.exports = { checkStoppages, wouldStop, supportsKnockdowns, supportsWildcardKnockdowns, cardHasKo, latestSecond, ABI };

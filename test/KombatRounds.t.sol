@@ -709,8 +709,8 @@ contract KombatRoundsTest {
         _eq(kr.finishKind(id), 3, "one-hit KO");
     }
 
-    function test_wildcardsHaveNoKnockdowns() public {
-        uint256 id = _bet(alice, single, 0, 1e6);
+    function test_noKoMeansNoKnockdowns() public {
+        uint256 id = _bet(alice, single, 0, 1e6); // wildcard card with ko = 0
         _bet(bob, single, 1, 1e6);
         uint256 s = kr.roundStart(id, 0);
         _at(s + 20, 900, -2000); // NVDA -100 in one second
@@ -723,6 +723,35 @@ contract KombatRoundsTest {
         _eq(res, 2, "TSLA on the round");
         require(!ko, "no KO");
         _eq(kr.finishKind(id), 0, "none");
+    }
+
+    function test_wildcardWithItsOwnKoGetsKnockdowns() public {
+        require(kr.wildcardKnockdowns(), "flag");
+        uint256 wc = kr.addCard(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 1, 2e10); // 2% KO, one round
+        uint256 id = _bet(alice, wc, 0, 1e6);
+        _bet(bob, wc, 1, 1e6);
+        uint256 s = kr.roundStart(id, 0);
+        _at(s + 20, 1000, -1930); // TSLA -70: a knockdown at a 200-tick KO (66), not a one-hit (150)
+        vm.warp(s + 31);
+        kr.stoppage(id, 30); // not up within 10s: TKO, mid-round
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA by TKO");
+        require(ko, "stopped");
+        _eq(kr.finishKind(id), 2, "TKO on a wildcard");
+    }
+
+    function test_wildcardRoundKo() public {
+        uint256 wc = kr.addCard(NVDA, address(nvdaPool), TSLA, address(tslaPool), "NVDA", "TSLA", 1, 2e10);
+        uint256 id = _bet(alice, wc, 0, 1e6);
+        _bet(bob, wc, 1, 1e6);
+        uint256 s = kr.roundStart(id, 0);
+        for (uint256 i; i < 5; i++) _at(s + 10 + 5 * i, 1000 + int256(50 * (i + 1)), -2000); // +250 in 50-tick steps
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA");
+        require(ko, "KO flag on a one-round win by the KO lead");
+        _eq(kr.finishKind(id), 1, "round KO");
     }
 
     function test_roundKoStillCounts() public {

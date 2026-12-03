@@ -49,9 +49,11 @@ const OBS = 500; // oracle slots a scored pool needs (about 15 minutes of histor
 // card, so changing these never touches a card that is already live; the owner's setKo does that).
 //   KO_BPS        default for every main card (default 10 = 0.10%)
 //   KO_BPS_MAIN   main cards (best of three); falls back to KO_BPS
-//   KO_BPS_PAIRS  per-matchup overrides, e.g. "META/GOOGL:15,NVDA/SNDK:20" (either order); win over KO_BPS_MAIN
-// Wildcards (one round) get no KO: the contract only applies a KO on best-of-three cards, and in a one-round fight
-// the leader at the bell wins either way. Contract units: 1e12 = 100%, so 1 bp = 1e8. Decimals like 7.5 are fine.
+//   KO_BPS_PAIRS  per-matchup overrides, e.g. "META/GOOGL:15,NVDA/SNDK:20" (either order); win over KO_BPS_MAIN,
+//                 and over KO_BPS_WILDCARD on a wildcard once that is set
+//   KO_BPS_WILDCARD  wildcards (one round), set on its own: the KO lead that also scales their knockdowns, TKOs and
+//                 one-hit KOs. Unset or 0 = no KO and no knockdowns on wildcards. Only takes effect on a contract that
+//                 scores wildcard KOs (wildcardKnockdowns(), Dec 2026); older contracts ignore a wildcard's ko. Contract units: 1e12 = 100%, so 1 bp = 1e8. Decimals like 7.5 are fine.
 // Typical one-minute leads are 2-5 bp, so 10 bp fires on the big swings.
 const bpsOf = (v) => { const n = Number(v); return v !== undefined && v !== '' && Number.isFinite(n) && n > 0 ? Math.min(10000, n) : null; };
 function koConfig(env = process.env) {
@@ -63,12 +65,13 @@ function koConfig(env = process.env) {
     const b = bpsOf(v);
     if (ab.length === 2 && ab[0] && ab[1] && b) pairs.set([...ab].sort().join('/'), b);
   }
-  return { main, pairs };
+  const wild = bpsOf(env.KO_BPS_WILDCARD) ?? 0;
+  return { main, pairs, wild };
 }
 // KO for a new card, in contract units (0 = no KO).
 function koFor(cfg, A, B, bo) {
-  if (bo !== 3) return 0n;
-  const bps = cfg.pairs.get([A, B].sort().join('/')) ?? cfg.main;
+  if (bo !== 3 && !cfg.wild) return 0n; // wildcards stay KO-free until KO_BPS_WILDCARD is set
+  const bps = cfg.pairs.get([A, B].sort().join('/')) ?? (bo === 3 ? cfg.main : cfg.wild);
   return BigInt(Math.round(bps * 100)) * 10n ** 6n;
 }
 const b8 = (s) => ethers.zeroPadBytes(ethers.toUtf8Bytes(String(s).slice(0, 8)), 8);
@@ -218,7 +221,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
           const [xa, xb] = await bridgesOf(k.i);
           if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
         }
-        const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? `best of three, KO at ${(Number(koNext) / 1e8 / 100).toFixed(2)}%` : 'wildcard, one round'})`;
+        const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'}${koNext ? `, KO at ${(Number(koNext) / 1e8 / 100).toFixed(2)}%` : ', no KO'})`;
         if (old) {
           await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
         } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
@@ -239,7 +242,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       busy = false;
     }
   };
-  log(`[rotate] KO on new main cards ${ko.main} bp${ko.pairs.size ? `; per pair ${[...ko.pairs].map(([k, v]) => `${k} ${v} bp`).join(', ')}` : ''}; wildcards have no KO`);
+  log(`[rotate] KO on new main cards ${ko.main} bp${ko.pairs.size ? `; per pair ${[...ko.pairs].map(([k, v]) => `${k} ${v} bp`).join(', ')}` : ''}; wildcards ${ko.wild ? `${ko.wild} bp` : 'no KO'}`);
   log(`[rotate] ${wallet.address} rotating cards on ${rounds} (out after ${idleWindows} empty window${idleWindows === 1 ? '' : 's'}${afterFights > 0 ? ` or ${afterFights} fights` : ''})`);
   setTimeout(tick, firstMs);
   return setInterval(tick, everyMs);

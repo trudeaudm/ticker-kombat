@@ -1603,7 +1603,7 @@ function drawHUD(t){
  const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
  if(G.src&&!G.over){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
   cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
-  cx.font='8px "Press Start 2P"';const WK=S.watch||S.replay,k=WK&&WK.bo!==3?'ONE ROUND · LEAD AT THE BELL WINS':WK&&!WK.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
+  cx.font='8px "Press Start 2P"';const WK=S.watch||S.replay,k=WK&&WK.bo!==3?(WK.koOn?'ONE ROUND · KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD':'ONE ROUND · LEAD AT THE BELL WINS'):WK&&!WK.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
  cx.textAlign='left';
 }
 function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;
@@ -1942,7 +1942,7 @@ function renderRounds(){
  if(RS.card==null||!cards.some(k=>k.i===RS.card))RS.card=cards[0].i;setTimeout(lobbyArena,0);
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
  setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}${potChip(k,st)}</button>`}).join(''));
- $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'} · ${cardLine(c,s)}`;
+ $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:'')} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  setHTML($('#rsides'),[[0,c.A,s.amtA],[1,c.B,s.amtB]].map(([k,t,amt])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}</em></button>`).join(''));
  const opts=[0.1,1,5,10];
@@ -2286,9 +2286,9 @@ async function rpOpen(L){
 function rpStart(rec){try{
  if(S.watch||S.replay||S.phase!=='sel')leaveWatch(true);
  for(const t of [rec.A,rec.B])if(!F[t])addFighter({t});
- const kd=rec.kd??((rec.chain||[]).some(e=>e.event==='Stoppage')||rec.bo===3&&rec.koLead>0&&rpTag(rec.contract)===rpTag(RADDR)&&(RC.cards||[]).some(c=>c.kd));
+ const kd=rec.kd??((rec.chain||[]).some(e=>e.event==='Stoppage')||rec.koLead>0&&rpTag(rec.contract)===rpTag(RADDR)&&(RC.cards||[]).some(c=>c.kd));
  const when=new Date(Date.parse(rec.startedAt)||Date.now()).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).toUpperCase();
- S.replay={rec,R:rpPrep(rec),r:0,bo:rec.bo||1,ko:rec.koLead||.01,koOn:rec.bo===3&&rec.koLead>0,kd:!!kd,A:rec.A,B:rec.B,speed:1,when};
+ S.replay={rec,R:rpPrep(rec),r:0,bo:rec.bo||1,ko:rec.koLead||.01,koOn:rec.koLead>0&&(rec.bo===3||!!kd),kd:!!kd,A:rec.A,B:rec.B,speed:1,when};
  audioInit();AC&&AC.resume&&AC.resume();
  resetScene();$('#sel').hidden=true;$('#resv').hidden=true;$('#flink').hidden=true;$('#hud').hidden=false;$('#leave').hidden=false;$('#rpctl').hidden=false;$('#rpspd').textContent='1×';
  try{($('#stage')||document.body).scrollIntoView({behavior:'smooth',block:'start'})}catch(e){}

@@ -360,11 +360,14 @@ async function api(url, res) {
       return json(res, 200, await cached('liveCards', 5000, async () => {
         const book = require('./keeper/cards').cardBook(process.env.ROUNDS, baseProvider());
         const cards = [];
-        const kd = await require('./keeper/stoppage').supportsKnockdowns(process.env.ROUNDS, baseProvider()); // knockdowns scored onchain
+        const SP = require('./keeper/stoppage');
+        const kd = await SP.supportsKnockdowns(process.env.ROUNDS, baseProvider()); // knockdowns scored onchain
+        const wild = await SP.supportsWildcardKnockdowns(process.env.ROUNDS, baseProvider()); // ...on wildcards too
         for (const k of await book.live()) {
           const [bridgeA, bridgeB] = await book.bridges(k.i);
-          cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: Number(k.ko) / 1e12, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB,
-            kd: kd && k.bo === 3 && k.ko > 0n });
+          const has = SP.cardHasKo(k, wild); // an older contract ignores a wildcard's ko: show it as no KO
+          cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: has ? Number(k.ko) / 1e12 : 0, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB,
+            kd: kd && has });
         }
         return { rounds: process.env.ROUNDS.toLowerCase(), cards };
       }));

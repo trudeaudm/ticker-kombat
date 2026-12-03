@@ -45,3 +45,15 @@ test('skips settled, one-sided and between-round fights', async () => {
   await checkStoppages({ contract: m.contract, provider: prov(1090), book: m.book, state: new Map(), log: () => {} }); // in the break
   assert.deepEqual(m.asked, []);
 });
+
+test('wildcards with a KO are checked only on contracts that score them', async () => {
+  for (const [wild, n] of [[true, 2], [false, 1], [undefined, 1]]) {
+    const m = mock({ stopAt: 99 });
+    m.book.live = async () => [{ i: 0, bo: 3, ko: 10n ** 9n }, { i: 1, bo: 1, ko: 3n * 10n ** 9n }, { i: 2, bo: 1, ko: 0n }];
+    const ids = [];
+    m.contract.status = async (i) => { ids.push(i); return { id: 7n }; };
+    if (wild !== undefined) m.contract.wildcardKnockdowns = async () => wild;
+    await checkStoppages({ contract: m.contract, provider: prov(1021), book: m.book, state: new Map(), log: () => {} });
+    assert.equal(ids.length, n);
+  }
+});
