@@ -360,15 +360,24 @@ async function api(url, res) {
       return json(res, 200, await cached('liveCards', 5000, async () => {
         const book = require('./keeper/cards').cardBook(process.env.ROUNDS, baseProvider());
         const cards = [];
+        const kd = await require('./keeper/stoppage').supportsKnockdowns(process.env.ROUNDS, baseProvider()); // knockdowns scored onchain
         for (const k of await book.live()) {
           const [bridgeA, bridgeB] = await book.bridges(k.i);
-          cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: Number(k.ko) / 1e12, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB });
+          cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: Number(k.ko) / 1e12, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB,
+            kd: kd && k.bo === 3 && k.ko > 0n });
         }
         return { rounds: process.env.ROUNDS.toLowerCase(), cards };
       }));
     }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
+    // The arena's "is he getting up?" moment: would the contract stop this fight at this second? (a free eth_call)
+    if (url.pathname === '/api/stoppage') {
+      const id = url.searchParams.get('id') || '', sec = url.searchParams.get('sec') || '';
+      if (!process.env.ROUNDS || !/^\d{1,40}$/.test(id) || !/^\d{1,2}$/.test(sec)) return json(res, 400, { error: 'id=<fight id>&sec=<0-59>' });
+      const stop = await require('./keeper/stoppage').wouldStop(process.env.ROUNDS, baseProvider(), id, sec);
+      return json(res, stop === null ? 503 : 200, { stop });
+    }
     if (url.pathname === '/api/knockdowns') return json(res, 200, require('./keeper/knockdowns').report(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/fights') return json(res, 200, { fights: require('./keeper/records').list() });
     if (url.pathname.startsWith('/api/fights/')) {

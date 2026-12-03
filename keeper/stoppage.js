@@ -1,0 +1,81 @@
+// Early stoppages for KombatRounds: ends a fight the moment its pools show a TKO or one-hit KO, instead of when
+// the round's minute is over. The contract decides (stoppage(id, second) re-reads the pools' per-second oracle
+// history and reverts with NoStoppage unless the rules are met), so the keeper can only bring a stoppage
+// forward, never invent or hide one. Each check is a free eth_call; a transaction goes out only when the
+// contract agrees. A stoppage the keeper misses is still found by the round's checkpoint.
+const { ethers } = require('ethers');
+
+const ABI = [
+  'function status(uint256) view returns (uint256 id, uint256 bell, bool open, uint256 wA, uint256 wB)',
+  'function getFight(uint256) view returns (tuple(uint128 amtA, uint128 amtB, uint128 shA, uint128 shB, uint8 round, uint8 stage, uint8 winsA, uint8 winsB, uint8 result, bool ko, uint64 bell, int256 lastA, int256 lastB))',
+  'function stoppage(uint256 id, uint256 sec)',
+  'function kdBps() view returns (uint16)',
+  'function finishKind(uint256) view returns (uint8)',
+];
+const LEG = 30, BREAK = 60;
+
+/** Which second of a round's scoring minute is the latest one fully over, or -1 outside the minute (and its last second). */
+function latestSecond(now, bell, round) {
+  const s = bell + round * (2 * LEG + BREAK);
+  const k = Math.floor(now - s) - 1;
+  return k >= 1 && k < 2 * LEG ? k : -1;
+}
+
+/** Does this contract score knockdowns? (Contracts from before knockdowns have no kdBps.) Cached per address. */
+const support = new Map();
+async function supportsKnockdowns(rounds, provider) {
+  const k = rounds.toLowerCase();
+  if (!support.has(k)) {
+    support.set(k, new ethers.Contract(rounds, ABI, provider).kdBps().then((v) => Number(v) > 0, () => false));
+  }
+  return support.get(k);
+}
+
+/**
+ * One pass: for each live main card whose staked fight is in a scoring minute, ask the contract whether it has
+ * a stoppage up to the latest finished second, and send it if so. `state` keeps the last second tried per fight.
+ */
+async function checkStoppages({ contract, provider, book, state, log = console.log }) {
+  const cards = (await book.live()).filter((k) => k.bo === 3 && k.ko > 0n);
+  if (!cards.length) return 0;
+  const head = await provider.getBlock('latest');
+  const now = Number(head.timestamp);
+  let sent = 0;
+  for (const k of cards) {
+    const st = await contract.status(k.i);
+    const id = st.id;
+    const f = await contract.getFight(id);
+    if (Number(f.result) !== 0 || f.amtA === 0n || f.amtB === 0n) continue;
+    const sec = latestSecond(now, Number(f.bell), Number(f.round));
+    if (sec < 0) continue;
+    const key = id.toString();
+    if ((state.get(key) ?? -1) >= sec) continue;
+    state.set(key, sec);
+    try {
+      await contract.stoppage.staticCall(id, sec);
+    } catch (e) {
+      continue; // NoStoppage (or the RPC hiccuped: the next pass tries again)
+    }
+    const est = await contract.stoppage.estimateGas(id, sec);
+    const tx = await contract.stoppage(id, sec, { gasLimit: (est * 3n) / 2n + 50000n });
+    log(`[keeper] stoppage ${key} at second ${sec} tx ${tx.hash}`);
+    await tx.wait(1, 30000);
+    sent++;
+  }
+  if (state.size > 200) for (const x of [...state.keys()].slice(0, state.size - 100)) state.delete(x);
+  return sent;
+}
+
+/** For the arena: would the contract stop this fight at this second right now? true / false (null = couldn't ask). */
+async function wouldStop(rounds, provider, id, sec) {
+  const c = new ethers.Contract(rounds, ABI, provider);
+  try {
+    await c.stoppage.staticCall(BigInt(id), BigInt(sec));
+    return true;
+  } catch (e) {
+    if (e && (e.code === 'CALL_EXCEPTION' || /revert/i.test(String(e.message)))) return false;
+    return null;
+  }
+}
+
+module.exports = { checkStoppages, wouldStop, supportsKnockdowns, latestSecond, ABI };

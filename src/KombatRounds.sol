@@ -127,6 +127,17 @@ contract KombatRounds {
     mapping(uint256 => mapping(address => bool)) public claimed;
     uint256 public feesOwed;
     mapping(uint256 => uint64) public settledAt;
+    /// @notice How a fight was stopped: 0 not stopped (decision, refund or pending), 1 KO on a round's score,
+    ///         2 TKO (knocked down and not up within the count), 3 one-hit KO.
+    mapping(uint256 => uint8) public finishKind;
+    /// @notice Knockdown rules (main cards with a KO lead only), in basis points of the card's KO lead and seconds.
+    ///         See `_scan`. kdBps or oneBps = 0 turns that rule off.
+    uint16 public kdBps = 3300; // knockdown: the lead swings this much against a fighter within kdWin seconds
+    uint16 public oneBps = 7500; // one-hit KO: this much within oneWin seconds
+    uint16 public upBps = 500; // a downed fighter gets up by winning back this much from where they landed...
+    uint8 public countSecs = 10; // ...within this many seconds, else it's a TKO
+    uint8 public kdWin = 1;
+    uint8 public oneWin = 2;
 
     event CardLive(uint256 indexed card, bool live);
     event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
@@ -134,6 +145,8 @@ contract KombatRounds {
     event Snapped(uint256 indexed id, uint8 round, uint8 stage, uint64 t);
     event RoundDone(uint256 indexed id, uint8 round, int256 scoreA, int256 scoreB, uint8 winsA, uint8 winsB);
     event Settled(uint256 indexed id, uint8 result, bool ko);
+    /// @param kind 2 TKO, 3 one-hit KO; second is the second of the round's scoring minute; loser 1 = A, 2 = B
+    event Stoppage(uint256 indexed id, uint8 round, uint8 kind, uint8 second, uint8 loser);
     event Claimed(uint256 indexed id, address indexed who, uint256 amount);
     event DeliveryFailed(uint256 indexed id, address indexed who, uint256 amount);
 
@@ -147,6 +160,7 @@ contract KombatRounds {
     error OverCap();
     error Nothing();
     error TransferFailed();
+    error NoStoppage();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -312,6 +326,13 @@ contract KombatRounds {
         cards[card].ko = ko;
     }
 
+    /// @notice Knockdown rules, in basis points of the card's KO lead (kd / one = 0 turns that rule off) and seconds.
+    function setKnockdowns(uint16 kd, uint16 one, uint16 up, uint8 count, uint8 kdW, uint8 oneW) external onlyOwner {
+        if (kd > 10_000 || one > 10_000 || up == 0 || up > 10_000 || count == 0 || count > 30) revert BadParams();
+        if (kdW == 0 || kdW > 10 || oneW == 0 || oneW > 10) revert BadParams();
+        (kdBps, oneBps, upBps, countSecs, kdWin, oneWin) = (kd, one, up, count, kdW, oneW);
+    }
+
     function setPaused(bool p) external onlyOwner {
         paused = p;
     }
@@ -452,6 +473,26 @@ contract KombatRounds {
         }
     }
 
+    /// @notice Permissionless. Stops the fight now if the round being fought already holds a TKO or a one-hit KO
+    ///   at or before second `sec` (0-59) of its scoring minute, by the same per-second rules the round's checkpoint
+    ///   applies (so calling it early never changes a result, only when it lands). Reverts with NoStoppage
+    ///   otherwise, so the keeper can try it as a free eth_call first. A missed stoppage is still found when the
+    ///   round is scored.
+    function stoppage(uint256 id, uint256 sec) external {
+        Fight storage f = fights[id];
+        Card storage c = cards[id >> 64];
+        if (f.result != 0 || f.amtA == 0 || f.amtB == 0 || c.bo != 3 || c.ko == 0 || sec >= 2 * LEG || _due(id)) {
+            revert NoStoppage();
+        }
+        uint256 s = roundStart(id, f.round);
+        if (block.timestamp < s + sec + 1) revert NoStoppage(); // that second isn't over yet
+        (bool ok, int256[] memory lead) = _lead(c, s, sec + 1);
+        if (!ok) revert NoStoppage();
+        (uint8 kind, uint256 at, bool loserA) = _scan(lead, c.ko);
+        if (kind == 0) revert NoStoppage();
+        _stop(id, f, kind, at, loserA);
+    }
+
     /// @notice Fights that `checkpoint` would advance right now.
     function dueRounds() external view returns (uint256[] memory out) {
         uint256 n = cards.length;
@@ -556,7 +597,108 @@ contract KombatRounds {
                 snaps[id][i] = Snap(t, xa[i], 0, xb[i], 0);
                 emit Snapped(id, f.round, i, t);
             }
+            if (_stoppedIn(id, f, c, s)) return;
             _roundDone(id, f, c);
+        }
+    }
+
+    /// @dev Scores a finished round's minute second by second for a TKO or one-hit KO; stops the fight on one.
+    function _stoppedIn(uint256 id, Fight storage f, Card storage c, uint256 s) internal returns (bool) {
+        if (c.bo != 3 || c.ko == 0) return false;
+        (bool ok, int256[] memory lead) = _lead(c, s, 2 * LEG);
+        if (!ok) return false;
+        (uint8 kind, uint256 at, bool loserA) = _scan(lead, c.ko);
+        if (kind == 0) return false;
+        _stop(id, f, kind, at, loserA);
+        return true;
+    }
+
+    function _stop(uint256 id, Fight storage f, uint8 kind, uint256 at, bool loserA) internal {
+        f.round += 1;
+        finishKind[id] = kind;
+        emit Stoppage(id, f.round, kind, uint8(at), loserA ? 1 : 2);
+        _finish(id, loserA ? 2 : 1, true);
+    }
+
+    /// @dev Knockdowns, TKOs and one-hit KOs over a round's per-second lead (A's dollar tick minus B's, each second
+    ///   read from the pools' oracles). Mirrors web/knockdown.js scan(); keep the two identical.
+    ///   one-hit KO: the lead swings oneBps of the KO against a fighter within oneWin seconds: over.
+    ///   knockdown: kdBps within kdWin seconds: down. Up if the lead comes back upBps from where they landed within
+    ///   countSecs seconds, else TKO. A count still running when the minute ends is saved by the bell.
+    /// @return kind 0 nothing, 2 TKO, 3 one-hit KO; the second it happened; whether A is the one stopped
+    function _scan(int256[] memory lead, uint256 ko) internal view returns (uint8, uint256, bool) {
+        bool down;
+        bool downA;
+        uint256 downAt;
+        int256 level;
+        for (uint256 i = 1; i < lead.length; i++) {
+            (bool hit, bool hitA) = _hit(lead, i, ko, oneWin, oneBps);
+            if (hit) return (3, i, hitA);
+            if (down) {
+                if (_atLeast(downA ? lead[i] - level : level - lead[i], ko, upBps)) down = false;
+                else if (i - downAt >= countSecs) return (2, i, downA);
+                continue; // a fighter can't rise and be dropped in the same second
+            }
+            (hit, hitA) = _hit(lead, i, ko, kdWin, kdBps);
+            if (hit) (down, downA, downAt, level) = (true, hitA, i, lead[i]);
+        }
+        return (0, 0, false);
+    }
+
+    /// @dev Did the lead swing at least bps of the KO against a fighter at second i, over the previous `win`
+    ///   seconds? If both, the bigger swing; A on an exact tie. bps = 0: off.
+    function _hit(int256[] memory lead, uint256 i, uint256 ko, uint256 win, uint256 bps) internal pure returns (bool, bool) {
+        if (bps == 0) return (false, false);
+        (int256 a, int256 b) = _swing(lead, i, win);
+        bool hA = _atLeast(a, ko, bps);
+        bool hB = _atLeast(b, ko, bps);
+        return (hA || hB, hA && (!hB || a >= b));
+    }
+
+    /// @dev The largest swing against A and against B at second i, over the previous `win` seconds.
+    function _swing(int256[] memory lead, uint256 i, uint256 win) internal pure returns (int256 a, int256 b) {
+        (a, b) = (type(int256).min, type(int256).min);
+        for (uint256 j = i > win ? i - win : 0; j < i; j++) {
+            int256 d = lead[i] - lead[j];
+            if (-d > a) a = -d;
+            if (d > b) b = d;
+        }
+    }
+
+    /// @dev Is a swing of t ticks (1 tick = 1e8 score units) at least bps basis points of the KO lead?
+    function _atLeast(int256 t, uint256 ko, uint256 bps) internal pure returns (bool) {
+        return t > 0 && uint256(t) * 1e12 >= ko * bps;
+    }
+
+    /// @dev The lead of A over B in dollar ticks for each of the n seconds from s: second i's tick is the oracle's
+    ///   tickCumulative difference over [s + i, s + i + 1), i.e. the price left by the last block of that second.
+    function _lead(Card storage c, uint256 s, uint256 n) internal view returns (bool ok, int256[] memory lead) {
+        uint32[] memory q = new uint32[](n + 1);
+        for (uint256 i; i <= n; i++) q[i] = uint32(block.timestamp - s - i);
+        (bool okA, int256[] memory a) = _cumSide(c.a, q);
+        (bool okB, int256[] memory b) = _cumSide(c.b, q);
+        if (!okA || !okB) return (false, lead);
+        lead = new int256[](n);
+        for (uint256 i; i < n; i++) lead[i] = (a[i + 1] - a[i]) - (b[i + 1] - b[i]);
+        return (true, lead);
+    }
+
+    function _cumSide(Side storage sd, uint32[] memory q) internal view returns (bool ok, int256[] memory x) {
+        (ok, x) = _cumN(sd.pool, q, sd.inv);
+        if (!ok || sd.bridge == address(0)) return (ok, x);
+        (bool okB, int256[] memory y) = _cumN(sd.bridge, q, sd.binv);
+        if (!okB) return (false, x);
+        for (uint256 i; i < x.length; i++) x[i] += y[i];
+    }
+
+    function _cumN(address pool, uint32[] memory q, bool inv) internal view returns (bool ok, int256[] memory x) {
+        try IV3Pool(pool).observe(q) returns (int56[] memory tc, uint160[] memory) {
+            if (tc.length != q.length) return (false, x);
+            x = new int256[](q.length);
+            for (uint256 i; i < q.length; i++) x[i] = inv ? -int256(tc[i]) : int256(tc[i]);
+            return (true, x);
+        } catch {
+            return (false, x);
         }
     }
 
@@ -572,6 +714,7 @@ contract KombatRounds {
         emit RoundDone(id, f.round, sa, sb, f.winsA, f.winsB);
         int256 lead = sa - sb;
         if (c.bo == 3 && c.ko > 0 && (lead >= int256(uint256(c.ko)) || -lead >= int256(uint256(c.ko)))) {
+            finishKind[id] = 1;
             return _finish(id, lead > 0 ? 1 : 2, true);
         }
         uint256 need = c.bo / 2 + 1;
