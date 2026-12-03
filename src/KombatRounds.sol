@@ -33,6 +33,7 @@ interface IV3Pool {
 ///   Best-of-three cards (bo = 3, main card):
 ///     wagers 5:00 | R1 1:00 | break 1:00 (wagers) | R2 1:00 | break 1:00 (wagers) | R3 1:00
 ///   First to two round wins takes it. A round won by `ko` or more is a knockout and ends the fight.
+///   Any card with a `ko` lead (wildcards too, with their own value) also has knockdowns, TKOs and one-hit KOs.
 ///   A fight that ends level on rounds (e.g. 1-1 and a drawn round) goes to the side with the larger
 ///   total margin across all its rounds; only an exact tie is refunded.
 ///
@@ -130,7 +131,7 @@ contract KombatRounds {
     /// @notice How a fight was stopped: 0 not stopped (decision, refund or pending), 1 KO on a round's score,
     ///         2 TKO (knocked down and not up within the count), 3 one-hit KO.
     mapping(uint256 => uint8) public finishKind;
-    /// @notice Knockdown rules (main cards with a KO lead only), in basis points of the card's KO lead and seconds.
+    /// @notice Knockdown rules (any card with a KO lead, main or wildcard), in basis points of the card's KO lead and seconds.
     ///         See `_scan`. kdBps or oneBps = 0 turns that rule off.
     uint16 public kdBps = 3300; // knockdown: the lead swings this much against a fighter within kdWin seconds
     uint16 public oneBps = 7500; // one-hit KO: this much within oneWin seconds
@@ -138,6 +139,8 @@ contract KombatRounds {
     uint8 public countSecs = 10; // ...within this many seconds, else it's a TKO
     uint8 public kdWin = 1;
     uint8 public oneWin = 2;
+    /// @notice Wildcards (one round) take a KO lead and knockdowns too, with their own per-card `ko` (0 = none).
+    bool public constant wildcardKnockdowns = true;
 
     event CardLive(uint256 indexed card, bool live);
     event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
@@ -481,7 +484,7 @@ contract KombatRounds {
     function stoppage(uint256 id, uint256 sec) external {
         Fight storage f = fights[id];
         Card storage c = cards[id >> 64];
-        if (f.result != 0 || f.amtA == 0 || f.amtB == 0 || c.bo != 3 || c.ko == 0 || sec >= 2 * LEG || _due(id)) {
+        if (f.result != 0 || f.amtA == 0 || f.amtB == 0 || c.ko == 0 || sec >= 2 * LEG || _due(id)) {
             revert NoStoppage();
         }
         uint256 s = roundStart(id, f.round);
@@ -604,7 +607,7 @@ contract KombatRounds {
 
     /// @dev Scores a finished round's minute second by second for a TKO or one-hit KO; stops the fight on one.
     function _stoppedIn(uint256 id, Fight storage f, Card storage c, uint256 s) internal returns (bool) {
-        if (c.bo != 3 || c.ko == 0) return false;
+        if (c.ko == 0) return false;
         (bool ok, int256[] memory lead) = _lead(c, s, 2 * LEG);
         if (!ok) return false;
         (uint8 kind, uint256 at, bool loserA) = _scan(lead, c.ko);
@@ -713,7 +716,7 @@ contract KombatRounds {
         else if (sb > sa) f.winsB += 1;
         emit RoundDone(id, f.round, sa, sb, f.winsA, f.winsB);
         int256 lead = sa - sb;
-        if (c.bo == 3 && c.ko > 0 && (lead >= int256(uint256(c.ko)) || -lead >= int256(uint256(c.ko)))) {
+        if (c.ko > 0 && (lead >= int256(uint256(c.ko)) || -lead >= int256(uint256(c.ko)))) {
             finishKind[id] = 1;
             return _finish(id, lead > 0 ? 1 : 2, true);
         }

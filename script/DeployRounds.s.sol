@@ -56,6 +56,7 @@ contract DeployRounds {
         string[] memory ticks = vm.envString("TICKS", ",");
         uint256[] memory bos = vm.envUint("BOS", ",");
         uint64 ko = uint64(vm.envOr("KO_BPS", uint256(100)) * 1e8); // 1 bp = 1e-4 = 1e8 score units
+        uint64 koWild = uint64(vm.envOr("KO_BPS_WILDCARD", uint256(0)) * 1e8); // one-round cards: their own KO (0 = none)
         require(stocks.length == pools.length && stocks.length == ticks.length && stocks.length % 2 == 0, "STOCKS, POOLS, TICKS must be equal, even-length lists");
         require(bos.length * 2 == stocks.length, "BOS needs one entry (1 or 3) per card");
         address[] memory bridges = vm.envOr("BRIDGES", ",", new address[](stocks.length));
@@ -93,7 +94,7 @@ contract DeployRounds {
             uint8 bo = uint8(bos[i / 2]);
             kr.addCardVia( // same as addCard when both bridges are 0
                 [stocks[i], stocks[i + 1]], [pools[i], pools[i + 1]], [bridges[i], bridges[i + 1]],
-                [bytes8(bytes(ticks[i])), bytes8(bytes(ticks[i + 1]))], bo, bo == 3 ? ko : 0
+                [bytes8(bytes(ticks[i])), bytes8(bytes(ticks[i + 1]))], bo, bo == 3 ? ko : koWild
             );
         }
         address curator = vm.envOr("CURATOR", address(0)); // the keeper wallet, which rotates the cards
