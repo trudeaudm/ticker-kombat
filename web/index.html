@@ -541,7 +541,9 @@ function annSpeak(beats,pri=1,{after=false,deadline=0}={}){
  if(after&&ANN.busy){ANN.q=beats.slice();ANN.dl=deadline;return true}
  annStop();ANN.pri=pri;ANN.q=beats.slice();ANN.dl=deadline;ANN.busy=true;annNext(ANN.gen);return true}
 /* about how long a beat takes to say, in ms (names are drawn out, so slower pace means longer) */
-const bEst=B=>typeof B==='string'?B.length*70+140:B.s?B.s.length*68/Math.max(.5,B.r??.92)+(B.pause??140):(B.pause||300);
+const bEst=B=>{if(typeof B==='string')B={s:B};if(!B.s)return B.pause||300;
+ /* real voice clips: use the measured ms per character of the clips played so far (with headroom); speech: an estimate */
+ const per=VOX.on&&VOX.spc?VOX.spc*1.15:68/Math.max(.5,B.r??.92);return B.s.length*per+(B.pause??140)+150};
 function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=false;ANN.pri=-1;return}
  const B=typeof b==='string'?{s:b}:b;
  /* a line racing a deadline (the intro before the bell) drops its optional beats once the rest would not fit */
@@ -554,7 +556,8 @@ function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=
   if(!buf){vlog((got?'no clip':'clip slow (>2.5s)')+', browser voice: "'+B.s+'"');if(got&&++VOX.miss>=4){VOX.on=false;vlog('4 misses: clips off for this visit')}return annTalk(B,g)}
   VOX.miss=0;
   if(AC.state!=='running'){vlog('audio '+AC.state+', browser voice: "'+B.s+'"');try{AC.resume()}catch(e){}return annTalk(B,g)}
-  vlog('play '+buf.duration.toFixed(1)+'s "'+B.s+'"'); /* audio asleep (phone switched apps): use speech, never stall */
+  vlog('play '+buf.duration.toFixed(1)+'s "'+B.s+'"');
+  {const per=buf.duration*1000/Math.max(4,B.s.length);VOX.spc=VOX.spc?VOX.spc*.8+per*.2:per} /* learn how long this voice takes per character */ /* audio asleep (phone switched apps): use speech, never stall */
   const src=AC.createBufferSource();src.buffer=buf;src.connect(vOut());ANN.src=src;
   let fin=false;const end=()=>{if(fin||g!==ANN.gen)return;fin=true;clearTimeout(ANN.timer);ANN.src=null;ANN.timer=setTimeout(()=>annNext(g),(B.pause??140)*.6)}; /* clips carry their own breath */
   src.onended=end;
@@ -597,7 +600,7 @@ function annIntro(A,B,W_,lvl){
   if(p&&long)out.push({s:pick(['weighing in at','tipping the scales at','coming in at']),r:.92,pause:40,opt:1},{s:p+' a share,',r:.92,pause:260,opt:1}); /* the price is its own beat: one clip per price, shared by every fighter */
   if(k)out.push({s:k+'!',r:.82,p:1.05,pause:140,opt:1});
   out.push({s:ringName(t)+'!',r:.6,p:1.18,pause:600,fx:'roar'});return out};
- const dl=G.waitUntil?G.waitUntil-400:0;
+ const dl=G.waitUntil?G.waitUntil-1200:0; /* finish a beat early: the bell line follows */
  if(!lvl){const [w1,w2]=pick([['versus','!'],['against','!'],['taking on','!'],['and','... let us go!']]);
   return annSpeak([{s:ringName(A),r:.72,p:1.12,pause:120},{s:w1,r:.8,p:.85,pause:120},{s:ringName(B)+w2,r:.68,p:1.15,fx:'roar'}],3)}
  const open=pick([[{s:'Ladies and gentlemen...',r:.72,p:.92,pause:300},{s:'traders of every time zone!',r:.85,pause:450}],
@@ -1066,7 +1069,7 @@ function launchRound(){
   /* break commentary: early in the break, then again around halfway, leaving room for the round call */
   if(wait>40000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,0)},Math.max(0,wait-42000));
   if(wait>24000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,1)},wait-22000)}
- else{const lvl=wait>=40000?2:wait>=15000?1:0,ms=[0,15000,40000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
+ else{const lvl=wait>=75000?2:wait>=30000?1:0,ms=[0,30000,75000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
  setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
   if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
