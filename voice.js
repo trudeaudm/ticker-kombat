@@ -87,6 +87,22 @@ function readDisk(k) {
 function writeDisk(k, buf) {
   try { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(path.join(DIR, k + '.mp3'), buf); } catch (e) {}
 }
+// A voice ElevenLabs refuses (not in My Voices, needs a higher plan, deleted) is benched for a while and its fights
+// use another voice, so one bad id never silences the announcer. /api/voice/status lists each voice's last error.
+const bench = new Map(); // voice id -> { until, err }
+const BENCH_MS = 10 * 60 * 1000;
+function voiceFor(a) {
+  const L = VOICES(), now = Date.now();
+  for (let i = 0; i < L.length; i++) {
+    const id = L[(a + i) % L.length], b = bench.get(id);
+    if (!b || b.until < now) return id;
+  }
+  return L[a % L.length]; // all benched: keep trying the fight's own voice
+}
+function refund(ip, chars) {
+  stats.chars = Math.max(0, stats.chars - chars);
+  const L = perIp.get(ip); if (L && L.length) L.pop();
+}
 function budget(ip, chars) {
   const day = new Date().toISOString().slice(0, 10);
   if (stats.day !== day) { stats.day = day; stats.chars = 0; }
@@ -99,9 +115,9 @@ function budget(ip, chars) {
   return null;
 }
 
-async function render(s, v, a) {
+async function render(s, v, id) {
   const p = PACE[v];
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(VOICE(a))}?output_format=mp3_44100_128`, {
+  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'xi-api-key': KEY(), 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
     body: JSON.stringify({ text: s, model_id: MODEL(),
@@ -110,14 +126,18 @@ async function render(s, v, a) {
         : { stability: p.stability, similarity_boost: 0.8, style: p.style, use_speaker_boost: true, speed: p.speed } }),
     signal: AbortSignal.timeout(15000),
   });
-  if (!r.ok) throw new Error('elevenlabs HTTP ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 200));
+  if (!r.ok) {
+    const e = new Error('elevenlabs HTTP ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 300));
+    e.status = r.status;
+    throw e;
+  }
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.length < 200) throw new Error('elevenlabs: empty audio');
   return buf;
 }
 
 /** the clip for a line, from memory, disk or ElevenLabs: { buf } or { code, error } */
-async function clip(text, pace, ip, roster, announcer = 0) {
+async function clip(text, pace, ip, roster, announcer = 0, retry = true) {
   if (!enabled()) return { code: 404, error: 'voice off' };
   const s = norm(text), v = Math.max(0, Math.min(PACE.length - 1, Math.round(+pace) || 0));
   let why = refuse(s);
@@ -125,28 +145,39 @@ async function clip(text, pace, ip, roster, announcer = 0) {
     try { setRoster(await Promise.race([roster(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))])); } catch (e) {}
     why = refuse(s);
   }
-  if (why) { stats.refused++; return { code: 400, error: why }; }
-  const a = Math.max(0, Math.floor(+announcer) || 0) % VOICES().length;
-  const k = keyOf(s, v, a);
+  if (why) { stats.refused++; stats.lastRefused = why + ': ' + s.slice(0, 60); return { code: 400, error: why }; }
+  const a = Math.max(0, Math.floor(+announcer) || 0) % VOICES().length, id = voiceFor(a);
+  const k = crypto.createHash('sha1').update([MODEL(), id, v, s].join('|')).digest('hex');
   let buf = mem.get(k);
   if (buf) { stats.hits++; remember(k, buf); return { buf }; }
   if ((buf = readDisk(k))) { stats.disk++; remember(k, buf); return { buf }; }
   if (!pending.has(k)) {
     const over = budget(ip, s.length);
-    if (over) { stats.refused++; return { code: 429, error: over }; }
-    pending.set(k, render(s, v, a).then(
-      (b) => { stats.rendered++; remember(k, b); writeDisk(k, b); pending.delete(k); return b; },
-      (e) => { stats.failed++; stats.lastErr = String(e.message || e); pending.delete(k); throw e; },
+    if (over) { stats.refused++; stats.lastRefused = over; return { code: 429, error: over }; }
+    pending.set(k, render(s, v, id).then(
+      (b) => { stats.rendered++; bench.delete(id); remember(k, b); writeDisk(k, b); pending.delete(k); return b; },
+      (e) => {
+        stats.failed++; stats.lastErr = String(e.message || e); pending.delete(k);
+        refund(ip, s.length); // nothing was spoken: don't count it against the day
+        if (e.status >= 400 && e.status < 500 && e.status !== 429) bench.set(id, { until: Date.now() + BENCH_MS, err: stats.lastErr, at: new Date().toISOString() });
+        throw e;
+      },
     ));
   }
-  try { return { buf: await pending.get(k) }; } catch (e) { return { code: 502, error: 'render failed' }; }
+  try { return { buf: await pending.get(k) }; } catch (e) {
+    if (retry && voiceFor(a) !== id) return clip(text, pace, ip, roster, announcer, false); // that voice was just benched: try another now
+    return { code: 502, error: 'render failed' };
+  }
 }
 
 async function handle(req, res, url, json, { roster } = {}) {
   if (url.pathname === '/api/voice/status') {
     let files = 0;
     try { files = fs.readdirSync(DIR).length; } catch (e) {}
-    return json(res, 200, { on: enabled(), model: MODEL(), voice: VOICE(), voices: VOICES().length, dailyChars: DAILY(), cachedClips: files, ...stats });
+    const now = Date.now();
+    return json(res, 200, { on: enabled(), model: MODEL(), voice: VOICE(), voices: VOICES().length,
+      voiceList: VOICES().map((id) => { const b = bench.get(id); return { id, ok: !b || b.until < now, ...(b ? { err: b.err, at: b.at } : {}) }; }),
+      dailyChars: DAILY(), cachedClips: files, ...stats, lastRefused: stats.lastRefused || null });
   }
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const out = await clip(url.searchParams.get('s'), url.searchParams.get('v'), ip, roster, url.searchParams.get('a'));
