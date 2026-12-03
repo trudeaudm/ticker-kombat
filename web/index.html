@@ -503,7 +503,12 @@ function annVoice(){if(ANN.voice)return ANN.voice;const vs=(window.speechSynthes
  return ANN.voice=best}
 if(window.speechSynthesis)try{speechSynthesis.addEventListener('voiceschanged',()=>{ANN.voice=null})}catch(e){}
 const VOX={on:null,n:1,cache:new Map(),out:null,miss:0};
-fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on;VOX.n=Math.max(1,j.voices|0)}).catch(()=>{VOX.on=false});
+/* ?vdebug in the address shows what the announcer is doing on this device, newest line first */
+const VDBG=/[?&]vdebug\b/.test(location.search);let vdEl=null;
+function vlog(m){if(!VDBG)return;try{if(!vdEl){vdEl=document.createElement('pre');vdEl.style.cssText='position:fixed;left:4px;right:4px;bottom:4px;max-height:38vh;overflow:auto;z-index:99999;margin:0;padding:6px;font:11px/1.35 monospace;background:rgba(0,0,0,.85);color:#7f7;white-space:pre-wrap;pointer-events:none';document.body.appendChild(vdEl)}
+ const t=new Date().toTimeString().slice(0,8);vdEl.textContent=(t+' '+m+'\n'+vdEl.textContent).slice(0,6000)}catch(e){}}
+fetch('/api/voice/status').then(r=>r.json()).then(j=>{VOX.on=!!j.on;VOX.n=Math.max(1,j.voices|0);vlog('status: on='+VOX.on+' voices='+VOX.n)}).catch(e=>{VOX.on=false;vlog('status failed: '+e)});
+if(VDBG)setTimeout(()=>vlog('ready: '+navigator.userAgent.slice(0,90)),500);
 /* with several announcer voices, each fight gets one, picked from the fight itself so every viewer hears the same one */
 const vWho=()=>{const W_=S.watch;return VOX.n<2?0:((W_?(W_.card|0)*7+(W_.id|0):VOX.f|0)%VOX.n+VOX.n)%VOX.n};
 const vPace=r=>r<=.75?0:r<=.88?1:2; /* drawn out, hype, quick: the server renders each pace once */
@@ -511,8 +516,8 @@ const vPace=r=>r<=.75?0:r<=.88?1:2; /* drawn out, hype, quick: the server render
 function vClip(B){
  if(!VOX.on||!AC||!B||!B.s)return null;
  const v=vPace(B.r??.92),a=vWho(),k=a+'|'+v+'|'+B.s;let p=VOX.cache.get(k);
- if(!p){p=fetch('/api/voice?v='+v+'&a='+a+'&s='+encodeURIComponent(B.s)).then(r=>r.ok?r.arrayBuffer():null)
-   .then(a=>a&&new Promise((ok,no)=>AC.decodeAudioData(a,ok,no))).catch(()=>null);
+ if(!p){p=fetch('/api/voice?v='+v+'&a='+a+'&s='+encodeURIComponent(B.s)).then(r=>{vlog('clip '+r.status+' a='+a+' "'+B.s+'"');return r.ok?r.arrayBuffer():null})
+   .then(x=>x&&new Promise((ok,no)=>AC.decodeAudioData(x,ok,no))).catch(e=>{vlog('clip error "'+B.s+'": '+e);return null});
   p.then(b=>{if(!b)VOX.cache.delete(k)});VOX.cache.set(k,p);if(VOX.cache.size>300)VOX.cache.delete(VOX.cache.keys().next().value)}
  return p}
 /* the arena PA: cut the low rumble, a short slap-back off the far wall and a longer tail off the roof */
@@ -523,8 +528,9 @@ function annStop(){ANN.gen++;ANN.q=[];ANN.busy=false;ANN.pri=-1;clearTimeout(ANN
     pri 1 = color, 2 = moves, 3 = round calls, 4 = bell and winners, 5 = KO. after:true lets the beat that is
     talking finish, drops what was queued behind it, then speaks this line (the bell after an intro that ran long). */
 function annSpeak(beats,pri=1,{after=false}={}){
- if(MUTE||CATCHUP||!(window.speechSynthesis||(VOX.on&&AC)))return false;
+ if(MUTE||CATCHUP||!(window.speechSynthesis||(VOX.on&&AC))){vlog('line skipped: '+(MUTE?'muted':CATCHUP?'catching up':'no voice')+' "'+((beats.find(b=>b.s||typeof b==='string')||{}).s||beats[0])+'"');return false}
  if(ANN.busy&&(pri<ANN.pri||(pri===ANN.pri&&pri<3)))return false;
+ vlog('line pri '+pri+': voice='+VOX.on+' audio='+(AC?AC.state:'none')+' "'+beats.map(b=>typeof b==='string'?b:b.s||'').filter(Boolean).join(' ').slice(0,70)+'"');
  ANN.pri=pri;
  for(const b of beats)vClip(typeof b==='string'?{s:b}:b); /* fetch every beat now so the next one is ready when this one ends */
  if(after&&ANN.busy){ANN.q=beats.slice();return true}
@@ -536,9 +542,10 @@ function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=
  const cp=vClip(B);if(!cp)return annTalk(B,g);
  let done=false;const go=(buf,got)=>{if(done||g!==ANN.gen)return;done=true;clearTimeout(ANN.timer);
   /* several clips in a row not arriving: the voice server is down or over budget, so stop waiting on it this visit */
-  if(!buf){if(got&&++VOX.miss>=4)VOX.on=false;return annTalk(B,g)}
+  if(!buf){vlog((got?'no clip':'clip slow (>2.5s)')+', browser voice: "'+B.s+'"');if(got&&++VOX.miss>=4){VOX.on=false;vlog('4 misses: clips off for this visit')}return annTalk(B,g)}
   VOX.miss=0;
-  if(AC.state!=='running'){try{AC.resume()}catch(e){}return annTalk(B,g)} /* audio asleep (phone switched apps): use speech, never stall */
+  if(AC.state!=='running'){vlog('audio '+AC.state+', browser voice: "'+B.s+'"');try{AC.resume()}catch(e){}return annTalk(B,g)}
+  vlog('play '+buf.duration.toFixed(1)+'s "'+B.s+'"'); /* audio asleep (phone switched apps): use speech, never stall */
   const src=AC.createBufferSource();src.buffer=buf;src.connect(vOut());ANN.src=src;
   let fin=false;const end=()=>{if(fin||g!==ANN.gen)return;fin=true;clearTimeout(ANN.timer);ANN.src=null;ANN.timer=setTimeout(()=>annNext(g),(B.pause??140)*.6)}; /* clips carry their own breath */
   src.onended=end;
@@ -548,6 +555,7 @@ function annNext(g){if(g!==ANN.gen)return;const b=ANN.q.shift();if(!b){ANN.busy=
 /* one beat in the browser's own voice */
 function annTalk(B,g){
  if(!window.speechSynthesis){ANN.timer=setTimeout(()=>annNext(g),B.pause??140);return}
+ if(VDBG&&!VOX.on||VDBG&&!AC)vlog('browser voice ('+(!AC?'audio not started':'clips off')+'): "'+B.s+'"');
  const u=new SpeechSynthesisUtterance(B.s),v=annVoice();if(v){u.voice=v;u.lang=v.lang}
  const nat=v&&/natural|online|google|enhanced|premium/i.test(v.name);
  u.rate=Math.max(.5,Math.min(1.6,(B.r??.92)*(nat?1:.95)));u.pitch=Math.max(.1,Math.min(2,(B.p??1)*(nat?.84:.72)));u.volume=1;
