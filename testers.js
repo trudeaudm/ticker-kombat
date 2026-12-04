@@ -150,4 +150,4 @@ async function handle(req, res, url, json) {
   }
 }
 
-module.exports = { handle, flush };
+module.exports = { handle, flush, count: () => Object.keys(db.wallets).length };
