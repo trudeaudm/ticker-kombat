@@ -18,11 +18,17 @@ test('referrer is paid once, only after the new tester logs a fight', () => {
   t.join(A);
   t.join(B, A);
   assert.equal(t.report().totals.referralsPaid, 0, 'nothing paid for an empty sign-up');
+  assert.equal(t.publicStats(A).bonusPts, 0);
+  assert.equal(t.publicStats(B).bonusPts, 2000, 'referred tester is credited on joining');
   const now = Date.parse('2026-12-04T12:00:00Z');
   t.logFight(B, 'loss', false, now);
   t.logFight(B, 'win', true, now);
   const r = t.report();
   assert.equal(r.totals.referralsPaid, 1);
+  assert.equal(t.publicStats(A).bonusPts, 4000, 'referrer gets 4000 points');
+  assert.equal(t.publicStats(B).bonusPts, 2000, 'referred tester gets 2000 points');
+  t.logFight(B, 'win', false, now);
+  assert.equal(t.publicStats(A).bonusPts, 4000, 'paid once');
   assert.equal(r.totals.referred, 1);
   assert.equal(r.totals.testers, 2);
   assert.equal(r.totals.playedAFight, 1);
@@ -37,4 +43,6 @@ test('no self-referral, unknown referrer, or re-referral of an existing wallet',
   t.logFight(C, 'win', false);
   t.logFight('0x' + 'd'.repeat(40), 'win', false);
   assert.equal(t.report().totals.referralsPaid, 1);
+  assert.equal(t.publicStats(C).bonusPts, 0, 'no bonus for self or late referral');
+  assert.equal(t.publicStats('0x' + 'd'.repeat(40)).bonusPts, 0, 'no bonus for an unknown referrer');
 });

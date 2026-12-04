@@ -1741,7 +1741,7 @@ async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method
    (It used to keep one session per browser, so after switching wallets it showed the old wallet's XP.) */
 store.tts=store.tts||{};if(store.tt&&store.tt.addr){store.tts[store.tt.addr]=store.tt;delete store.tt;save()}
 let TT=null,TFID=null,TSHOWN=null;
-/* Referral links: ?ref=0xwallet is remembered until this browser joins; the referrer is paid when the new tester logs a fight. */
+/* Referral links: ?ref=0xwallet is remembered until this browser joins. The new tester gets 2,000 points on joining; the referrer gets 4,000 once the new tester logs a fight. */
 try{const r=(new URLSearchParams(location.search).get('ref')||'').toLowerCase();if(/^0x[0-9a-f]{40}$/.test(r)&&!Object.keys(store.tts).length){store.ref=r;save()}}catch(e){}
 function tref(){if(!TT)return;const u=location.origin+'/?ref='+TT.addr;const ok=()=>{$('#tref').textContent='LINK COPIED'};try{navigator.clipboard.writeText(u).then(ok,()=>prompt('Your invite link',u))}catch(e){}}
 const TDEF='🎁 <b>Tester rewards.</b> Join with your wallet and every points fight you play from then on is logged to it. Early testers will be rewarded later.';
@@ -1749,7 +1749,8 @@ function syncTester(){const a=(typeof acct==='string'&&acct||'').toLowerCase();i
  TT=a&&store.tts[a]||null;$('#tjoin').hidden=!!TT;$('#tjoin').textContent=a?'JOIN':'CONNECT & JOIN';
  if(TT)fetch('/api/tester/me?addr='+TT.addr).then(r=>r.json()).then(j=>{if(TT&&TT.addr===a)tshow(j)}).catch(()=>{});else $('#tmsg').innerHTML=TDEF}
 const tpost=async(op,b)=>{const r=await fetch('/api/tester/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json().then(j=>({ok:r.ok,status:r.status,...j}))};
-function tshow(j){if(!TT)return;$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.xp||0)} XP · ${j?.fights||0} fight${j?.fights===1?"":"s"} logged. Early testers will be rewarded later. <button class="chip" id="tref" onclick="tref()">INVITE · +50 XP</button>${j?.refs?` · ${j.refs} invited`:''}`;$('#tjoin').hidden=true}
+function tbonus(j){try{store.tbp=store.tbp||{};const got=store.tbp[TT.addr]||0,b=+(j&&j.bonusPts)||0;if(b>got){S.pts+=b-got;store.pts=S.pts;store.tbp[TT.addr]=b;save();$('#pts').textContent=fmt(S.pts);renderSel();toast(`🎁 Referral bonus: +${fmt(b-got)} points`)}}catch(e){}}
+function tshow(j){if(!TT)return;tbonus(j);$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.xp||0)} XP · ${j?.fights||0} fight${j?.fights===1?"":"s"} logged. Early testers will be rewarded later. <button class="chip" id="tref" onclick="tref()">INVITE · +4,000 PTS</button>${j?.refs?` · ${j.refs} invited`:''}`;$('#tjoin').hidden=true}
 async function tjoin(){
  if(!acct)await connect();if(!acct)return;
  try{const n=await (await fetch('/api/tester/nonce')).json();

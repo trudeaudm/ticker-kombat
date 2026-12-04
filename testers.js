@@ -14,7 +14,10 @@ const FILE = path.join(DIR, 'testers.json');
 const MIN_FIGHT_MS = 6000; // fastest real KO is a few ticks after the 2s intro
 const MAX_FIGHT_MS = 10 * 60 * 1000;
 const DAILY_FIGHTS = 150;
-const XP = { fight: 10, win: 10, ko: 5, referral: 50 };
+const XP = { fight: 10, win: 10, ko: 5 };
+// Referral bonuses in play points (the arena's PTS balance; everyone starts with 1000). The browser
+// adds any bonusPts it hasn't credited yet when it reads the wallet's stats.
+const REF_PTS = { referrer: 4000, referred: 2000 };
 const REFS_PER_DAY = 10; // most referral bonuses one wallet can earn in a UTC day
 
 let db = { wallets: {}, sessions: {} };
@@ -55,11 +58,11 @@ function wallet(addr) {
 const daily = (d) => (db.daily[d] ||= { fights: 0 });
 
 /** Opts a wallet in. A brand-new wallet can name the tester who referred it; the referrer is paid
- *  once the new wallet logs its first fight, so empty sign-ups earn nothing. */
+ *  once the new wallet logs its first fight, so empty sign-ups earn the referrer nothing. */
 function join(addr, ref) {
   const fresh = !db.wallets[addr], w = wallet(addr);
   ref = String(ref || '').toLowerCase();
-  if (fresh && isAddr(ref) && ref !== addr && db.wallets[ref] && db.wallets[ref].ref !== addr) { w.ref = ref; w.refPaid = false; }
+  if (fresh && isAddr(ref) && ref !== addr && db.wallets[ref] && db.wallets[ref].ref !== addr) { w.ref = ref; w.refPaid = false; w.bonusPts = (w.bonusPts || 0) + REF_PTS.referred; }
   dirty = true;
   return w;
 }
@@ -79,7 +82,7 @@ function logFight(addr, outcome, ko, now = Date.now()) {
     if (r) {
       if (r.refDay !== d) { r.refDay = d; r.refToday = 0; }
       r.refs = (r.refs || 0) + 1;
-      if (r.refToday < REFS_PER_DAY) { r.refToday++; r.refXp = (r.refXp || 0) + XP.referral; r.xp += XP.referral; }
+      if (r.refToday < REFS_PER_DAY) { r.refToday++; r.bonusPts = (r.bonusPts || 0) + REF_PTS.referrer; }
     }
   }
   dirty = true;
@@ -130,7 +133,7 @@ async function body(req) {
 
 function publicStats(addr) {
   const w = db.wallets[addr];
-  return w ? { addr, xp: w.xp, fights: w.fights, wins: w.wins, kos: w.kos, days: w.days.length, refs: w.refs || 0 } : { addr, xp: 0, fights: 0, wins: 0, kos: 0, days: 0, refs: 0 };
+  return w ? { addr, xp: w.xp, fights: w.fights, wins: w.wins, kos: w.kos, days: w.days.length, refs: w.refs || 0, bonusPts: w.bonusPts || 0 } : { addr, xp: 0, fights: 0, wins: 0, kos: 0, days: 0, refs: 0, bonusPts: 0 };
 }
 
 /** Handles /api/tester/*. Returns true when it answered. */
@@ -159,10 +162,10 @@ async function handle(req, res, url, json) {
       if (!key || url.searchParams.get('key') !== key) return json(res, 403, { error: 'forbidden' }), true;
       const lb = require('./leaderboard').stats();
       const addrs = new Set([...Object.keys(db.wallets), ...lb.keys()]);
-      const rows = ['wallet,xp,points_fights,points_wins,kos,active_days,referrals,referred_by,usdc_wagered,usdc_bets,first_seen'];
+      const rows = ['wallet,xp,points_fights,points_wins,kos,active_days,referrals,referred_by,bonus_pts,usdc_wagered,usdc_bets,first_seen'];
       for (const a of addrs) {
         const w = db.wallets[a] || {}, s = lb.get(a) || {};
-        rows.push([a, w.xp || 0, w.fights || 0, w.wins || 0, w.kos || 0, (w.days || []).length, w.refs || 0, w.ref || '', (s.wagered || 0).toFixed(2), s.bets || 0, w.first ? new Date(w.first).toISOString() : ''].join(','));
+        rows.push([a, w.xp || 0, w.fights || 0, w.wins || 0, w.kos || 0, (w.days || []).length, w.refs || 0, w.ref || '', w.bonusPts || 0, (s.wagered || 0).toFixed(2), s.bets || 0, w.first ? new Date(w.first).toISOString() : ''].join(','));
       }
       res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="ticker-kombat-testers.csv"', 'Cache-Control': 'no-store' });
       res.end(rows.join('\n') + '\n');
@@ -203,4 +206,4 @@ async function handle(req, res, url, json) {
   }
 }
 
-module.exports = { handle, flush, report, join, logFight };
+module.exports = { handle, flush, report, join, logFight, publicStats };
