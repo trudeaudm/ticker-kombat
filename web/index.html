@@ -2035,7 +2035,7 @@ async function backRound(ci,side){
    const me=side?c.B:c.A;toast(`Backed ${esc(me)} with $${v.toFixed(2)}. Send this fight to a friend:`,{card:ci,idx:idx.toString(),text:`I backed ${me} in ${c.A} vs ${c.B} on Ticker Kombat. Think you can beat me?`},20000)}
   setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>`,ok?'ok':'bad');
   loadStatus().then(renderRounds);renderMine();
- }catch(e){setW(e&&e.tkRetry?esc(e.tkRetry):'Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
+ }catch(e){betDiag('back',e);setW(e&&e.tkRetry?esc(e.tkRetry):'Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
 }
 /* ---------- stock rewards: swap USDC winnings into the winning stock (StockSwapper) ---------- */
 const SWAPPER_ADDR='0xfe70f02c632d819d6e63c13b95d0097d0bd4868e';/* set after deploying StockSwapper (or ?swapper=0x… for testing) */
@@ -2063,10 +2063,21 @@ const caps=()=>window.TKWallet&&TKWallet.provider===eth?TKWallet.caps():undefine
    the Base app's (and Coinbase Wallet's) in-app browser injects its own provider, which plain eth_sendTransaction
    can't sponsor, so those players were paying gas. Asked once per account. */
 let SPON=null;
+/* The wallet's EIP-5792 capabilities on Base, asked once per account. */
+let WCAP=null;
+async function walletCaps(){if(!eth||!acct)return null;if(WCAP&&WCAP.acct===acct)return WCAP.m;let m=null;
+ try{const k=await eth.request({method:'wallet_getCapabilities',params:[acct]});m=(k&&(k['0x2105']||k[8453]||k['8453']))||null}catch(e){}
+ WCAP={acct,m};return m}
+/* Does the wallet run a batch as one atomic transaction? Coinbase Wallet's in-app browser with a regular
+   (recovery phrase) account accepts wallet_sendCalls but checks each call on its own, so "approve, then back"
+   fails its simulation ("Error generating transaction... enough funds") because back() can't see the approval.
+   Base Account and other smart wallets report atomic support; everything else gets one transaction at a time. */
+async function atomicOk(){if(caps())return true;const m=await walletCaps();
+ return !!(m&&((m.atomic&&/^(supported|ready)$/.test(String(m.atomic.status)))||(m.atomicBatch&&m.atomicBatch.supported)))}
 async function sponsorCaps(){if(sponOff())return undefined;const c=caps();if(c)return c;if(!eth||!acct)return undefined;
  if(SPON&&SPON.acct===acct)return SPON.c;let out;
  try{const cf=await fetch('/api/wallet/config').then(r=>r.ok?r.json():{});
-  if(cf&&cf.paymaster){const k=await eth.request({method:'wallet_getCapabilities',params:[acct]});const m=k&&(k['0x2105']||k[8453]||k['8453']);
+  if(cf&&cf.paymaster){const m=await walletCaps();
    if(m&&m.paymasterService&&m.paymasterService.supported)out={paymasterService:{url:location.origin+'/api/paymaster'}}}}catch(e){}
  SPON={acct,c:out};return out}
 /* If free gas fails (e.g. the gas sponsor refuses a contract), the wallet shows "Error generating transaction"
@@ -2074,13 +2085,19 @@ async function sponsorCaps(){if(sponOff())return undefined;const c=caps();if(c)r
    transaction (a fraction of a cent of Base ETH gas) instead of leaving the player stuck. */
 let NOSPON=0;const sponOff=()=>Date.now()<NOSPON;
 async function sponFailed(){try{const j=await fetch('/api/paymaster?who='+acct,{cache:'no-store',signal:AbortSignal.timeout(4000)}).then(r=>r.json());return !!(j&&j.failed)}catch(e){return false}}
+/* Tell the server what went wrong with a wager (error and wallet capability flags, no address), never blocking. */
+function betDiag(where,e,extra){try{const m=WCAP&&WCAP.acct===acct?WCAP.m:null;
+ fetch('/api/paymaster/client',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({where,code:e&&e.code,error:String((e&&(e.message||e.details))||e).slice(0,300),
+  caps:m?JSON.stringify(m).slice(0,300):'none',ua:navigator.userAgent,...(extra||{})})}).catch(()=>{})}catch(_){}}
 async function sendBatch(calls,cp){
  cp=sponOff()?undefined:(cp||await sponsorCaps());
  /* One tap in smart wallets (EIP-5792); otherwise one transaction at a time. */
- try{
+ const linked=calls.length>1&&calls.some(c=>c.need);
+ if(!linked||await atomicOk())try{
   let r;
   try{r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(cp?{capabilities:cp}:{})}]})}
   catch(e){
+   betDiag('sendCalls',e,{sponsored:!!cp,linked,atomic:true});
    if(!cp)throw e;
    if(e&&e.code===4001&&!(await sponFailed())){/* a plain cancel, or a wallet error we never heard about: the next tap skips free gas */
     NOSPON=Date.now()+2*60*1000;try{e.tkRetry='Cancelled. If your wallet showed an error, tap again: the next try goes as a normal transaction (tiny Base ETH gas) instead of free gas.'}catch(_){}throw e}
