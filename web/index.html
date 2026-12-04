@@ -182,7 +182,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
         <div class="row" style="margin-top:12px"><span id="odds" class="mono" style="color:var(--mute)"></span><button class="go" id="go">FIGHT</button></div>
-        <div class="tester" id="tester"><span id="tmsg">🎁 <b>Tester rewards.</b> Join with your wallet and every points fight you play is logged. Early testers will be rewarded later.</span> <button class="chip" id="tjoin">JOIN</button></div>
+        <div class="tester" id="tester"><span id="tmsg">🎁 <b>Tester rewards.</b> Join with your wallet and the points and USDC you wager and win count toward the airdrop.</span> <button class="chip" id="tjoin">JOIN</button></div>
         </div>
         <div id="heroreal" hidden>
         <p>Real fights on Base, 24/7. Pick a live fight, back a stock with USDC before the bell. Winners split the pot. Main card is best of three with betting in the breaks.</p>
@@ -1141,7 +1141,7 @@ function curPair(){return S.replay?[S.replay.A,S.replay.B]:S.watch?[S.watch.A,S.
 function start(){
  audioInit();AC&&AC.resume&&AC.resume();
  if(!S.watch){if(S.pts<S.stake)return;
- S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart();playHit('start')}
+ S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart()}
  resetScene();$('#leave').hidden=!S.watch;
  $('#sel').hidden=true;$('#hud').hidden=false;launchRound();
  if(S.watch&&G.waitUntil-performance.now()>11000)for(const f of [G.a,G.b]){f.x=(f.dir>0?VX0+90:VX1-90)-(VW/2-f.dir*118);f.sit=1} /* early: start in the corners */
@@ -1230,7 +1230,7 @@ function result(w,ko,on){
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
  if(!watching)setTimeout(()=>play(pay>S.stake?'win':pay?'coin':'lose'),150);
- if(watching)pay=0;else{S.pts+=pay;testerEnd(!w?'draw':w===S.side?'win':'loss',ko);playHit('end')}store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
+ if(watching)pay=0;else{S.pts+=pay;testerEnd(!w?'draw':w===S.side?'win':'loss',ko,S.stake,pay)}store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
  const close=watching&&w&&Math.abs((G.a.p/G.a.p0)-(G.b.p/G.b.p0))<1e-4; /* under one pool tick: the contract will likely score it level */
  const W_=w?G[w]:null,L_=w?G[w==='a'?'b':'a']:null,secs=(G.elapsed/1000).toFixed(1);
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
@@ -1736,31 +1736,33 @@ const usd=x=>'$'+(Number(x)/1e6).toFixed(2);
 const send=(to,data)=>eth.request({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
 async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
 /* ---------- anonymous play counts (counts only, never blocks the fight) ---------- */
-function playHit(e){try{if(!store.vid){store.vid=Math.random().toString(36).slice(2)+Date.now().toString(36);save()}const b=JSON.stringify({e,id:store.vid});if(!(navigator.sendBeacon&&navigator.sendBeacon('/api/plays/hit',b)))fetch('/api/plays/hit',{method:'POST',body:b,keepalive:true}).catch(()=>{})}catch(err){}}
-try{setTimeout(()=>playHit('visit'),1500)}catch(err){}
 /* ---------- tester rewards (free points fights logged per wallet) ---------- */
 /* Tester sessions are kept per wallet, and the box only ever shows the connected wallet's own record.
    (It used to keep one session per browser, so after switching wallets it showed the old wallet's XP.) */
 store.tts=store.tts||{};if(store.tt&&store.tt.addr){store.tts[store.tt.addr]=store.tt;delete store.tt;save()}
 let TT=null,TFID=null,TSHOWN=null;
-const TDEF='🎁 <b>Tester rewards.</b> Join with your wallet and every points fight you play from then on is logged to it. Early testers will be rewarded later.';
+/* Referral links: ?ref=0xwallet is remembered until this browser joins. The new tester gets 2,000 points on joining; the referrer gets 4,000 once the new tester logs a fight. */
+try{const r=(new URLSearchParams(location.search).get('ref')||'').toLowerCase();if(/^0x[0-9a-f]{40}$/.test(r)&&!Object.keys(store.tts).length){store.ref=r;save()}}catch(e){}
+function tref(){if(!TT)return;const u=location.origin+'/?ref='+TT.addr;const ok=()=>{$('#tref').textContent='LINK COPIED'};try{navigator.clipboard.writeText(u).then(ok,()=>prompt('Your invite link',u))}catch(e){}}
+const TDEF='🎁 <b>Tester rewards.</b> Join with your wallet and the points and USDC you wager and win count toward the airdrop.';
 function syncTester(){const a=(typeof acct==='string'&&acct||'').toLowerCase();if(TSHOWN===a)return;TSHOWN=a;TFID=null;
  TT=a&&store.tts[a]||null;$('#tjoin').hidden=!!TT;$('#tjoin').textContent=a?'JOIN':'CONNECT & JOIN';
  if(TT)fetch('/api/tester/me?addr='+TT.addr).then(r=>r.json()).then(j=>{if(TT&&TT.addr===a)tshow(j)}).catch(()=>{});else $('#tmsg').innerHTML=TDEF}
 const tpost=async(op,b)=>{const r=await fetch('/api/tester/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json().then(j=>({ok:r.ok,status:r.status,...j}))};
-function tshow(j){if(!TT)return;$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.xp||0)} XP · ${j?.fights||0} fight${j?.fights===1?"":"s"} logged. Early testers will be rewarded later.`;$('#tjoin').hidden=true}
+function tbonus(j){try{store.tbp=store.tbp||{};const got=store.tbp[TT.addr]||0,b=+(j&&j.bonusPts)||0;if(b>got){S.pts+=b-got;store.pts=S.pts;store.tbp[TT.addr]=b;save();$('#pts').textContent=fmt(S.pts);renderSel();toast(`🎁 Referral bonus: +${fmt(b-got)} points`)}}catch(e){}}
+function tshow(j){if(!TT)return;tbonus(j);$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.airdrop?.score||0)} airdrop pts · ${j?.fights||0} fight${j?.fights===1?"":"s"} logged. Points and USDC you wager and win count toward the airdrop. <button class="chip" id="tref" onclick="tref()">INVITE · +4,000 PTS</button>${j?.refs?` · ${j.refs} invited`:''}`;$('#tjoin').hidden=true}
 async function tjoin(){
  if(!acct)await connect();if(!acct)return;
  try{const n=await (await fetch('/api/tester/nonce')).json();
   const hex='0x'+[...new TextEncoder().encode(n.message)].map(b=>b.toString(16).padStart(2,'0')).join('');
   const sig=await eth.request({method:'personal_sign',params:[hex,acct]});
-  const j=await tpost('session',{nonce:n.nonce,sig,addr:acct});
+  const j=await tpost('session',{nonce:n.nonce,sig,addr:acct,ref:store.ref&&store.ref!==acct.toLowerCase()?store.ref:undefined});
   if(!j.ok){$('#tmsg').textContent='Could not join: '+(j.error||'try again');return}
-  TT={addr:acct.toLowerCase(),token:j.token};store.tts[TT.addr]=TT;TSHOWN=TT.addr;save();tshow(j);
+  TT={addr:acct.toLowerCase(),token:j.token};store.tts[TT.addr]=TT;TSHOWN=TT.addr;delete store.ref;save();tshow(j);
  }catch(e){$('#tmsg').textContent='Signature declined. Points still work without joining.'}
 }
 async function testerStart(){TFID=null;if(!TT)return;try{const j=await tpost('start',{token:TT.token});if(j.status===401){delete store.tts[TT.addr];TT=null;TSHOWN=null;save();syncTester()}else TFID=j.fid}catch(e){}}
-async function testerEnd(outcome,ko){if(!TT||!TFID)return;const fid=TFID;TFID=null;try{const j=await tpost('end',{token:TT.token,fid,outcome,ko:!!ko});if(j.xp!=null)tshow(j)}catch(e){}}
+async function testerEnd(outcome,ko,stake,won){if(!TT||!TFID)return;const fid=TFID;TFID=null;try{const j=await tpost('end',{token:TT.token,fid,outcome,ko:!!ko,stake,won});if(j.xp!=null)tshow(j)}catch(e){}}
 $('#tjoin').onclick=tjoin;
 syncTester();
 let ME=null;
