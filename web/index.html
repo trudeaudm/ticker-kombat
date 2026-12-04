@@ -1141,7 +1141,7 @@ function curPair(){return S.replay?[S.replay.A,S.replay.B]:S.watch?[S.watch.A,S.
 function start(){
  audioInit();AC&&AC.resume&&AC.resume();
  if(!S.watch){if(S.pts<S.stake)return;
- S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart()}
+ S.pts-=S.stake;store.pts=S.pts;save();$('#pts').textContent=fmt(S.pts);testerStart();playHit('start')}
  resetScene();$('#leave').hidden=!S.watch;
  $('#sel').hidden=true;$('#hud').hidden=false;launchRound();
  if(S.watch&&G.waitUntil-performance.now()>11000)for(const f of [G.a,G.b]){f.x=(f.dir>0?VX0+90:VX1-90)-(VW/2-f.dir*118);f.sit=1} /* early: start in the corners */
@@ -1230,7 +1230,7 @@ function result(w,ko,on){
  else if(w===S.side){pay=S.stake*tot/(mine+S.stake)*.97;S.wins++;msg='YOUR FIGHTER WON'}
  else msg='YOUR FIGHTER WENT DOWN';
  if(!watching)setTimeout(()=>play(pay>S.stake?'win':pay?'coin':'lose'),150);
- if(watching)pay=0;else{S.pts+=pay;testerEnd(!w?'draw':w===S.side?'win':'loss',ko)}store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
+ if(watching)pay=0;else{S.pts+=pay;testerEnd(!w?'draw':w===S.side?'win':'loss',ko);playHit('end')}store.pts=S.pts;store.wins=S.wins;save();$('#pts').textContent=fmt(S.pts);
  const close=watching&&w&&Math.abs((G.a.p/G.a.p0)-(G.b.p/G.b.p0))<1e-4; /* under one pool tick: the contract will likely score it level */
  const W_=w?G[w]:null,L_=w?G[w==='a'?'b':'a']:null,secs=(G.elapsed/1000).toFixed(1);
  const share=W_?`${W_.t} ${ko?"KO'd":'beat'} ${L_.t} in ${secs}s on Ticker Kombat. Price ticks throw the punches. Built on Base.`:'';
@@ -1735,6 +1735,9 @@ const b8=w=>{let t='';for(let i=0;i<16;i+=2){const c=parseInt(w.slice(i,i+2),16)
 const usd=x=>'$'+(Number(x)/1e6).toFixed(2);
 const send=(to,data)=>eth.request({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
 async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
+/* ---------- anonymous play counts (counts only, never blocks the fight) ---------- */
+function playHit(e){try{if(!store.vid){store.vid=Math.random().toString(36).slice(2)+Date.now().toString(36);save()}const b=JSON.stringify({e,id:store.vid});if(!(navigator.sendBeacon&&navigator.sendBeacon('/api/plays/hit',b)))fetch('/api/plays/hit',{method:'POST',body:b,keepalive:true}).catch(()=>{})}catch(err){}}
+try{setTimeout(()=>playHit('visit'),1500)}catch(err){}
 /* ---------- tester rewards (free points fights logged per wallet) ---------- */
 /* Tester sessions are kept per wallet, and the box only ever shows the connected wallet's own record.
    (It used to keep one session per browser, so after switching wallets it showed the old wallet's XP.) */
