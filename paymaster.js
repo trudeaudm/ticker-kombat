@@ -76,7 +76,18 @@ function recentlyFailed(sender, ms = 10 * 60 * 1000) { const t = failedFor.get(l
 function status(url) {
   const who = url && url.searchParams.get('who');
   if (who) return { enabled: !!UPSTREAM, failed: recentlyFailed(who) };
-  return { enabled: !!UPSTREAM, day: used.day, sponsored: used.total, recent: FAILS.slice().reverse() };
+  return { enabled: !!UPSTREAM, day: used.day, sponsored: used.total, recent: FAILS.slice().reverse(), wallets: WALLET_ERRS.slice().reverse() };
+}
+
+// Failed wager attempts reported by browsers: what the wallet said and which capabilities it reported.
+// No addresses are kept, only the error and the wallet's capability flags, for diagnosing wallet quirks.
+const WALLET_ERRS = [];
+const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
+function noteClient(b) {
+  b = b || {};
+  WALLET_ERRS.push({ t: new Date().toISOString(), where: clip(b.where, 20), code: clip(b.code, 12), error: clip(b.error, 300),
+    caps: clip(b.caps, 300), sponsored: !!b.sponsored, atomic: !!b.atomic, linked: !!b.linked, ua: clip(b.ua, 160) });
+  if (WALLET_ERRS.length > 30) WALLET_ERRS.shift();
 }
 
 const used = { day: '', total: 0, wallets: new Map() };
@@ -107,6 +118,10 @@ async function handle(req, res, url) {
   const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS }); res.end(JSON.stringify(body)); };
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
   if (req.method === 'GET') return reply(200, status(url));
+  if (url && url.pathname === '/api/paymaster/client') {
+    try { noteClient(await readBody(req)); } catch (e) {}
+    return reply(200, { ok: true });
+  }
   if (!UPSTREAM) return reply(404, { error: 'gas sponsorship is off' });
   if (req.method !== 'POST') return reply(405, { error: 'POST only' });
   let msg;
@@ -135,4 +150,4 @@ async function handle(req, res, url) {
   }
 }
 
-module.exports = { handle, enabled: () => !!UPSTREAM, check, recentlyFailed, noteFail, status };
+module.exports = { handle, enabled: () => !!UPSTREAM, check, recentlyFailed, noteFail, noteClient, status };
