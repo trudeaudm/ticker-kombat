@@ -27,9 +27,20 @@
  async function makeBase(){
   await Promise.all([loadSdk(),cfgP]);
   const pm=cfg.paymaster?location.origin+'/api/paymaster':null;
+  const quick=!!(pm&&cfg.quick);
   const sdk=window.createBaseAccountSDK({appName:'Ticker Kombat',appLogoUrl:location.origin+'/card.png',appChainIds:[BASE_ID],
-   ...(pm?{paymasterUrls:{[BASE_ID]:pm},subAccounts:{creation:'on-connect',defaultAccount:'sub',funding:'spend-permissions'}}:{})});
-  return sdk.getProvider();
+   ...(pm?{paymasterUrls:{[BASE_ID]:pm}}:{}),
+   ...(quick?{subAccounts:{creation:'on-connect',defaultAccount:'sub',funding:'spend-permissions'}}:{})});
+  const p=sdk.getProvider();
+  if(quick)return p;
+  /* Quick bets off (Render env QUICK_BETS unset): bets come straight from the player's main Base Account.
+     The site sub account had no USDC of its own, so each bet asked the main account to fund it, and in the
+     Coinbase Wallet app that request failed with "Error generating transaction... enough funds".
+     A player who connected while Quick bets were on may still get [sub account, main account]: use the main one. */
+  const main=a=>Array.isArray(a)&&a.length>1?a.slice(1):a;
+  return new Proxy(p,{get(t,k){
+   if(k==='request')return async args=>{const r=await t.request(args);return args&&(args.method==='eth_accounts'||args.method==='eth_requestAccounts')?main(r):r};
+   const v=t[k];return typeof v==='function'?v.bind(t):v}});
  }
  /* Warm up the SDK as soon as the picker opens (and at idle for returning Base players), so the
     passkey popup opens straight from the tap. Points-only visitors never download it. */
@@ -38,11 +49,11 @@
  if(used){if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:4000});else setTimeout(warm,2500)}
 
  const T={kind:null,name:'',provider:null,main:null,
-  quick:()=>T.kind==='base'&&!!cfg.paymaster,
+  quick:()=>T.kind==='base'&&!!cfg.paymaster&&!!cfg.quick,
   /* EIP-5792 capabilities for wallet_sendCalls: free gas for Base Account when sponsorship is on. */
   caps:()=>T.kind==='base'&&cfg.paymaster?{paymasterService:{url:location.origin+'/api/paymaster'}}:undefined,
   /* After eth_requestAccounts: with Quick bets the list is [site sub account, main Base Account]. */
-  setAccounts(a){T.main=T.kind==='base'&&a&&a[1]?a[1]:null},
+  setAccounts(a){T.main=T.kind==='base'&&cfg.quick&&a&&a[1]?a[1]:null},
   pick, warm, restore, remember};
  window.TKWallet=T;
 

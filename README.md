@@ -183,7 +183,7 @@ Free gas and Quick bets are off until you set `PAYMASTER_URL` on Render:
 2. Paste the URL into Render as `PAYMASTER_URL` (never in chat or in the repo). It stays on the server: browsers and the wallet only see `/api/paymaster`, which forwards a request only when every call goes to those contracts, USDC or Base Account's spend-permission manager.
 3. Optional caps: `PAYMASTER_WALLET_CAP` (sponsored operations per wallet per UTC day, default 40), `PAYMASTER_DAILY_CAP` (all players, default 1000), `PAYMASTER_ALLOW` (extra comma-separated contract addresses).
 
-With it on, Base Account players get free gas and **Quick bets**: the site gets its own Base Account sub account. The first bet asks the player to approve a spend limit from their main account; after that bets go through without a popup. Winnings are claimed into that sub account, which the player owns and sees in their Base Account. Tester sign-in accepts smart wallet signatures (ERC-1271/6492), checked on Base through `BASE_RPC`.
+With it on, Base Account players get free gas. **Quick bets** are off unless you also set `QUICK_BETS=1` (in the Coinbase Wallet app the sub account's funding request failed with "Error generating transaction", Dec 2026). With both on, Base Account players get **Quick bets**: the site gets its own Base Account sub account. The first bet asks the player to approve a spend limit from their main account; after that bets go through without a popup. Winnings are claimed into that sub account, which the player owns and sees in their Base Account. Tester sign-in accepts smart wallet signatures (ERC-1271/6492), checked on Base through `BASE_RPC`.
 
 ## Roadmap to the Dec 12 submission
 
