@@ -20,7 +20,7 @@ const XP = { fight: 10, win: 10, ko: 5 };
 const REF_PTS = { referrer: 4000, referred: 2000 };
 // Airdrop standing (David, Dec 4 2026): volume, not balance. Points wagered + points won, plus USDC
 // wagered + USDC collected onchain (leaderboard.js), with $1 of USDC worth AIRDROP_USDC_RATE points.
-const USDC_RATE = Number(process.env.AIRDROP_USDC_RATE) || 1000;
+const USDC_RATE = Number(process.env.AIRDROP_USDC_RATE) || 10000; // David, Dec 4 2026: $1 = 10,000 points
 const MAX_STAKE = 500; // the arena's biggest points chip
 const MAX_WIN_X = 20; // a points payout can't be more than 20x its stake
 const REFS_PER_DAY = 10; // most referral bonuses one wallet can earn in a UTC day
