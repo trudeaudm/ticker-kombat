@@ -59,6 +59,26 @@ function check(callData, depth = 0) {
   }
 }
 
+// Recent sponsorship failures (ours or the upstream paymaster's), so a failed sponsored bet can fall back
+// to a normal transaction and GET /api/paymaster shows why sponsorship failed (e.g. a contract missing from
+// the CDP allowlist, or a CDP per-user limit). Kept in memory only.
+const FAILS = [];
+const failedFor = new Map(); // sender -> time of its last failure
+function noteFail(sender, method, msg, upstream) {
+  const t = Date.now();
+  if (sender) failedFor.set(sender, t);
+  FAILS.push({ t: new Date(t).toISOString(), who: sender ? sender.slice(0, 6) + '…' + sender.slice(-4) : '', method, upstream: !!upstream, error: String(msg || '').slice(0, 300) });
+  if (FAILS.length > 30) FAILS.shift();
+  if (failedFor.size > 5000) failedFor.clear();
+}
+/** True when sponsorship failed for this smart account in the last few minutes. */
+function recentlyFailed(sender, ms = 10 * 60 * 1000) { const t = failedFor.get(lc(sender)); return !!t && Date.now() - t < ms; }
+function status(url) {
+  const who = url && url.searchParams.get('who');
+  if (who) return { enabled: !!UPSTREAM, failed: recentlyFailed(who) };
+  return { enabled: !!UPSTREAM, day: used.day, sponsored: used.total, recent: FAILS.slice().reverse() };
+}
+
 const used = { day: '', total: 0, wallets: new Map() };
 function capped(sender, count) {
   const d = new Date().toISOString().slice(0, 10);
@@ -72,7 +92,7 @@ function capped(sender, count) {
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'content-type',
 };
 
@@ -83,15 +103,17 @@ async function readBody(req) {
 }
 
 /** Handles /api/paymaster (POST JSON-RPC from the wallet) and its CORS preflight. */
-async function handle(req, res) {
+async function handle(req, res, url) {
   const reply = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS }); res.end(JSON.stringify(body)); };
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+  if (req.method === 'GET') return reply(200, status(url));
   if (!UPSTREAM) return reply(404, { error: 'gas sponsorship is off' });
   if (req.method !== 'POST') return reply(405, { error: 'POST only' });
   let msg;
   try { msg = await readBody(req); } catch (e) { return reply(400, { error: 'bad request' }); }
   const id = msg && msg.id != null ? msg.id : 1;
-  const fail = (m) => { console.log('[paymaster] refused:', m); reply(200, { jsonrpc: '2.0', id, error: { code: -32000, message: m } }); };
+  const op0 = (msg && Array.isArray(msg.params) && msg.params[0]) || {};
+  const fail = (m) => { console.log('[paymaster] refused:', m); noteFail(lc(op0.sender), msg && msg.method, m, false); reply(200, { jsonrpc: '2.0', id, error: { code: -32000, message: m } }); };
   if (!msg || Array.isArray(msg)) return fail('batch requests not supported');
   const method = msg.method;
   if (method !== 'pm_getPaymasterStubData' && method !== 'pm_getPaymasterData') return fail('method not supported');
@@ -103,11 +125,14 @@ async function handle(req, res) {
   try {
     const r = await fetch(UPSTREAM, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(msg), signal: AbortSignal.timeout(10000) });
     const text = await r.text();
+    let err = r.ok ? '' : 'HTTP ' + r.status + ' ' + text.slice(0, 200);
+    try { const j = JSON.parse(text); if (j && j.error) err = j.error.message || JSON.stringify(j.error); } catch (e) { if (!err) err = 'bad upstream reply'; }
+    if (err) { console.log('[paymaster] upstream error for', lc(op.sender), method + ':', err); noteFail(lc(op.sender), method, err, true); }
     res.writeHead(r.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
     res.end(text);
   } catch (e) {
-    fail('paymaster unavailable');
+    fail('paymaster unavailable: ' + (e && e.message));
   }
 }
 
-module.exports = { handle, enabled: () => !!UPSTREAM, check };
+module.exports = { handle, enabled: () => !!UPSTREAM, check, recentlyFailed, noteFail, status };
