@@ -2009,6 +2009,12 @@ async function backRound(ci,side){
   const tok='0x'+words(await call(RADDR,'0xfc0c546a'))[0].slice(-40);
   const al=u(words(await call(tok,'0xdd62ed3e'+pad(acct)+pad(RADDR)))[0]);
   const cp=await sponsorCaps();
+  /* Check funds first: a wallet that can't simulate the bet only says "Error generating transaction". */
+  try{const bal=u(words(await call(tok,'0x70a08231'+pad(acct)))[0]);
+   if(bal<amt){setW(`This wallet (${esc(short(acct))}) has $${(Number(bal)/1e6).toFixed(2)} USDC on Base, less than the $${v.toFixed(2)} stake. Add USDC on Base to it, or switch to the wallet that holds your USDC.`,'bad');return}
+   if(!cp){const eb=BigInt(await eth.request({method:'eth_getBalance',params:[acct,'latest']}));
+    if(eb===0n){setW(`This wallet (${esc(short(acct))}) has no ETH on Base for gas, and it doesn't offer free gas here. Add a little ETH on Base (10 cents covers many bets), or use Sign in with Base for free gas.`,'bad');return}}
+  }catch(e){console.log('[tk] funds check skipped',e)}
   if(cp){/* gas-free: approval (if needed) and the stake go as one sponsored batch, one tap */
    await loadStatus();const s=RC.st[ci];if(!s||!s.open){setW('Wagers just closed for this fight. Try the next window.','bad');renderRounds();return}
    const idx=s.id&MASK,cap=amt>100000000n?amt:100000000n,calls=[];
