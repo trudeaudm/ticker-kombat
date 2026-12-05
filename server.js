@@ -444,9 +444,19 @@ async function api(url, res) {
   }
 }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.txt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+
+// Standard security headers on every response. Wallet scam scanners (Blockaid in Coinbase Wallet) and
+// browsers weigh these. No X-Frame-Options / frame-ancestors: the site runs as a Farcaster / Base app
+// mini app inside their frames.
+const SECURITY_HEADERS = {
+  'Strict-Transport-Security': 'max-age=31536000',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
 
 http.createServer((req, res) => {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/api/tester/')) return require('./testers').handle(req, res, url, json);
   if (url.pathname === '/api/plays') return json(res, 200, require('./testers').report());
