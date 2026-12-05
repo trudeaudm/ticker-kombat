@@ -86,7 +86,7 @@ const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
 function noteClient(b) {
   b = b || {};
   WALLET_ERRS.push({ t: new Date().toISOString(), where: clip(b.where, 20), code: clip(b.code, 12), error: clip(b.error, 300),
-    caps: clip(b.caps, 300), sponsored: !!b.sponsored, atomic: !!b.atomic, linked: !!b.linked, ua: clip(b.ua, 160) });
+    kind: clip(b.kind, 12), caps: clip(b.caps, 300), sponsored: !!b.sponsored, atomic: !!b.atomic, linked: !!b.linked, ua: clip(b.ua, 160) });
   if (WALLET_ERRS.length > 30) WALLET_ERRS.shift();
 }
 

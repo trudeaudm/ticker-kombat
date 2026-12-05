@@ -2088,7 +2088,7 @@ async function sponFailed(){try{const j=await fetch('/api/paymaster?who='+acct,{
 /* Tell the server what went wrong with a wager (error and wallet capability flags, no address), never blocking. */
 function betDiag(where,e,extra){try{const m=WCAP&&WCAP.acct===acct?WCAP.m:null;
  fetch('/api/paymaster/client',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({where,code:e&&e.code,error:String((e&&(e.message||e.details))||e).slice(0,300),
-  caps:m?JSON.stringify(m).slice(0,300):'none',ua:navigator.userAgent,...(extra||{})})}).catch(()=>{})}catch(_){}}
+  caps:m?JSON.stringify(m).slice(0,300):'none',kind:window.TKWallet&&TKWallet.provider===eth?(TKWallet.kind+(TKWallet.quick()?'+quick':'')):'injected',ua:navigator.userAgent,...(extra||{})})}).catch(()=>{})}catch(_){}}
 async function sendBatch(calls,cp){
  cp=sponOff()?undefined:(cp||await sponsorCaps());
  /* One tap in smart wallets (EIP-5792); otherwise one transaction at a time. */
