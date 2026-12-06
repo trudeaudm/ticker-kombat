@@ -88,3 +88,30 @@ test('a staked card with a thin stock is left alone', async () => {
   clearInterval(t);
   assert.deepStrictEqual(f.sent, []);
 });
+
+test('idle swaps stop at maxPerHour', async () => {
+  const roster = [stock('META', 1), stock('GOOGL', 3), stock('NVDA', 5), stock('SNDK', 7), stock('AAPL', 9), stock('AMZN', 11)];
+  const cards = [{ i: 0, A: 'META', B: 'GOOGL', poolA: addr(2), poolB: addr(4), bo: 3, ko: 10n ** 9n, live: true }];
+  const f = fake(cards);
+  let added = 0;
+  f.contract.addCard = Object.assign(async (...args) => { f.sent.push(['addCard', args.slice(0, -1)]); cards.push({ i: cards.length, A: '?' + added, B: '?' + added++, poolA: addr(0), poolB: addr(0), bo: 3, ko: 0n, live: true }); return { hash: '0x', wait: async () => ({}) }; },
+    { estimateGas: async () => 100000n });
+  const logs = [];
+  const t = startRotation({ rounds: addr(9), key: KEY, roster: async () => roster, ko: koConfig({}), contract: f.contract, book: f.book, prep: async () => {},
+    idleWindows: 0, maxPerHour: 1, firstMs: 0, everyMs: 30, log: (...a) => logs.push(a.join(' ')) });
+  await new Promise((r) => setTimeout(r, 250));
+  clearInterval(t);
+  assert.strictEqual(f.sent.filter((x) => x[0] === 'setCardLive' && x[1][1] === false).length, 1, JSON.stringify(f.sent, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+  assert.ok(logs.some((l) => /swaps in the last hour/.test(l)));
+});
+
+test('no swap while the keeper wallet is under its ETH reserve', async () => {
+  const roster = [stock('META', 1), stock('GOOGL', 3), stock('NVDA', 5), stock('SNDK', 7)];
+  const cards = [{ i: 0, A: 'META', B: 'GOOGL', poolA: addr(2), poolB: addr(4), bo: 3, ko: 10n ** 9n, live: true }];
+  const f = fake(cards);
+  const t = startRotation({ rounds: addr(9), key: KEY, roster: async () => roster, ko: koConfig({}), contract: f.contract, book: f.book, prep: async () => {},
+    idleWindows: 0, firstMs: 0, everyMs: 3600000, log: () => {}, guard: { extrasOk: async () => false, spent() {} } });
+  await new Promise((r) => setTimeout(r, 100));
+  clearInterval(t);
+  assert.deepStrictEqual(f.sent, []);
+});
