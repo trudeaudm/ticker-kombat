@@ -31,7 +31,7 @@
     opt = opt || {}; const dir = o.dir;
     for (const s of [-1, 1]) {
       const ex = x + s * gap;
-      if (o.hurt) { line(g, [[ex - r * .7, y - r * .7], [ex + r * .7, y + r * .7]], opt.x || '#ff3b5c', Math.max(2, r * .45)); line(g, [[ex + r * .7, y - r * .7], [ex - r * .7, y + r * .7]], opt.x || '#ff3b5c', Math.max(2, r * .45)); continue; }
+      if (o.hurt) { /* light socket + dark outline so the X reads on any face colour (red heads hid a red X) */ dot(g, ex, y, r * 1.15, opt.sock || '#fff'); for (const [c, w] of [['#111', Math.max(2, r * .45) + 3], [opt.x || '#ff3b5c', Math.max(2, r * .45)]]) { line(g, [[ex - r * .7, y - r * .7], [ex + r * .7, y + r * .7]], c, w); line(g, [[ex + r * .7, y - r * .7], [ex - r * .7, y + r * .7]], c, w); } continue; }
       dot(g, ex, y, r, opt.white || '#fff'); dot(g, ex + dir * r * .38, y + (opt.down || 0), r * (opt.pupil || .52), opt.iris || '#111');
       dot(g, ex + dir * r * .38 - r * .18, y - r * .2, r * .16, '#fff');
     }
@@ -377,6 +377,7 @@
       const hy = o.hy; for (let i = 0; i < 3; i++) { const yy = hy + 10 + i * 17; box(g, -34, yy, 68, 17, 3, i % 2 ? '#a8382a' : '#c74634'); ell(g, 0, yy, 34, 7, 0, '#e8705f'); }
       for (let i = 0; i < 6; i++) for (const s of [-1, 1]) dot(g, s * (34 + (i % 2) * 6), hy + 8 + i * 10, 8, '#f6f4ee');
       for (let i = -3; i <= 3; i++) dot(g, i * 11, hy - 2 - (3 - Math.abs(i)) * 2, 10, '#f6f4ee');
+      box(g, -27, hy + 19, 54, 40, 7, '#f4ecd6'); box(g, -27, hy + 19, 54, 4, 2, '#c9bfa6');
       if (o.hurt) eyes(g, o, o.dir * 3, hy + 30, 7, 11); else { for (const s of [-1, 1]) { line(g, [[o.dir * 3 + s * 11 - 7, hy + 30], [o.dir * 3 + s * 11 + 7, hy + 30]], '#111', 4); txt(g, '$', o.dir * 3 + s * 11, hy + 26, 9, '#ffd23f'); } }
       mouth(g, o, o.dir * 3, hy + 48, 18, 'smirk');
     },
