@@ -83,3 +83,39 @@ test('perSecond and tickAt read the oracle the same way', () => {
   const L = [[100, 1], [102, 3], [106, -2]];
   assert.deepEqual([99, 100, 101, 102, 105, 106, 200].map((t) => tickAt(L, t)), [1, 1, 1, 3, 3, -2, -2]);
 });
+
+// Mid-round KO (rules.lko, contracts with midRoundKo()): the same cases as KombatRounds.t.sol, 100-tick KO.
+const KO100 = 1e10;
+const LKO = { lko: true };
+const climb = (steps, from = 10, gap = 2) => { const l = flat(60); steps.forEach((v, k) => { for (let i = from + gap * k; i < 60; i++) l[i] = v; }); return l; };
+
+test('mid-round KO: the lead so far reaches the KO at second 19', () => {
+  const lead = climb([25, 50, 75, 100, 125]);
+  const r = scan(lead, KO100, LKO, false);
+  assert.deepEqual(r.end, { s: 19, kind: 'ko', winner: 'a' });
+  assert.deepEqual(r.events.map((e) => [e.s, e.kind, e.who]), [[19, 'ko', 'b']]);
+  assert.equal(scan(lead.slice(0, 19), KO100, LKO, false).end, null, 'not yet at second 18');
+  assert.equal(scan(lead, KO100, null, true).end, null, 'off unless the contract scores it');
+  assert.deepEqual(scan(lead, KO100, { lko: true, koFrom: 22 }, false).end, { s: 22, kind: 'ko', winner: 'a' }, 're-asked later');
+});
+
+test('mid-round KO for B, and a lead that only touches the KO is not one', () => {
+  assert.deepEqual(scan(climb([-25, -50, -75, -100, -125]), KO100, LKO, false).end, { s: 19, kind: 'ko', winner: 'b' });
+  const touch = climb([25, 50, 75, 100]); [80, 60, 40, 20, 0].forEach((v, k) => { for (let i = 18 + k; i < 60; i++) touch[i] = v; });
+  assert.equal(scan(touch, KO100, LKO, true).end, null);
+});
+
+test('mid-round KO leaves the bell second to the round score', () => {
+  const lead = flat(60); [[51, 25], [53, 50], [55, 75], [57, 100], [58, 125]].forEach(([s, v]) => { for (let i = s; i < 60; i++) lead[i] = v; });
+  assert.equal(scan(lead, KO100, LKO, true).end, null);
+});
+
+test('mid-round KO counts the 5-second average at the start too', () => {
+  const lead = flat(60, 0); for (let i = 0; i < 5; i++) lead[i] = -60; // A starts the round 60 behind, then climbs 10 a second (no knockdown)
+  for (let i = 5; i < 60; i++) lead[i] = Math.max(-60 + 10 * (i - 4), -60);
+  const r = scan(lead, KO100, LKO, false);
+  assert.equal(r.end && r.end.kind, 'ko');
+  // the lead measured from the start average: at second s, mean(lead[s-4..s]) - (-60) >= 100
+  const s = r.end.s; const avg = (lead[s] + lead[s - 1] + lead[s - 2] + lead[s - 3] + lead[s - 4]) / 5 + 60;
+  assert.ok(avg >= 100 && s >= 9);
+});

@@ -14,12 +14,17 @@
 //   get up      while down, the lead comes back UP (5%) of the KO from where they landed within COUNT (10) seconds
 //   TKO         not up after COUNT seconds: fight over
 //   bell        the scoring minute ends during the count: saved by the bell, the fight goes on
+//   KO          (rules.lko, contracts with midRoundKo()) from second 9 on, the lead so far reaches the KO: the round
+//               ends that second. "So far" is how the round is scored at the bell: the last SPOT (5) seconds'
+//               average against the first 5 seconds' average. The bell second (59) is left to the round's scoring.
+//               rules.koFrom: check from this second on (the arena re-asks after the contract said not yet).
 // At most one fighter is down at a time (a swing that would drop the other one lifts the downed fighter first).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.KD = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
-  const RULES = { kd: 3300, one: 7500, up: 500, count: 10, kdWin: 1, oneWin: 2 };
+  const RULES = { kd: 3300, one: 7500, up: 500, count: 10, kdWin: 1, oneWin: 2, lko: false, koFrom: 0 };
+  const SPOT = 5, LAST = 59; // seconds averaged at each end of a round; the bell second
   const TICK = 1e8; // contract units per tick
 
   // Is a swing of `t` ticks at least `bps` basis points of the KO lead `ko`? Exact for realistic sizes.
@@ -30,7 +35,7 @@
    * @param {number} ko the card's KO lead in 1e-12 units (0 = no knockdowns)
    * @param {object} [rules] overrides for RULES
    * @param {boolean} [closed] true once the whole minute is in (a fighter still down then is saved by the bell)
-   * @returns {{events: {s:number, kind:string, who:'a'|'b', swing?:number}[], end: null|{s:number, kind:'tko'|'out', winner:'a'|'b'}, down: null|{who:'a'|'b', s:number, level:number}}}
+   * @returns {{events: {s:number, kind:string, who:'a'|'b', swing?:number}[], end: null|{s:number, kind:'ko'|'tko'|'out', winner:'a'|'b'}, down: null|{who:'a'|'b', s:number, level:number}}}
    */
   function scan(lead, ko, rules, closed) {
     const R = { ...RULES, ...(rules || {}) };
@@ -57,6 +62,16 @@
         const who = hitA && (!hitB || oa >= ob) ? 'a' : 'b';
         events.push({ s: i, kind: 'out', who, swing: who === 'a' ? oa : ob });
         return { events, end: { s: i, kind: 'out', winner: other(who) }, down: null };
+      }
+      // 1b) mid-round KO: the lead so far (5-second averages at each end) reaches the KO
+      if (R.lko && i >= Math.max(2 * SPOT - 1, R.koFrom || 0) && i < LAST) {
+        let run = 0; // ticks x SPOT
+        for (let j = 0; j < SPOT; j++) run += lead[i - j] - lead[j];
+        if (Number.isFinite(run) && atLeast(Math.abs(run), ko * SPOT, 1e4)) {
+          const who = run > 0 ? 'b' : 'a';
+          events.push({ s: i, kind: 'ko', who, lead: run / SPOT });
+          return { events, end: { s: i, kind: 'ko', winner: other(who) }, down: null };
+        }
       }
       // 2) the count: up if the lead came back far enough from where they landed, else out at the tenth second
       if (down) {
@@ -106,5 +121,5 @@
     return L[Math.max(0, k)][1];
   }
 
-  return { RULES, scan, perSecond, tickAt };
+  return { RULES, SPOT, scan, perSecond, tickAt };
 });

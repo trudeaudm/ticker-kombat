@@ -887,7 +887,8 @@ function kdStep(){try{
  if(G.kdOff||G.kdV)return null; /* the contract already answered this round's stoppage, or is being asked */
  if(G.kdS==null)G.kdS=Math.ceil(G.src.now());
  const S0=S.watch?S.watch.start:S.replay?0:G.kdS,lead=G.src.lead(S0);if(!lead)return null;
- const r=KD.scan(lead,Math.round(G.src.ko*1e12),null,false);
+ /* mid-round KO (card.lk: the contract ends a round the second its lead reaches the KO). Replays take it from the record. */
+ const r=KD.scan(lead,Math.round(G.src.ko*1e12),S.watch&&S.watch.lk?{lko:true,koFrom:G.koFrom||0}:null,false);
  for(const e of r.events.slice(G.kdSeen||0))kdShow(e);G.kdSeen=r.events.length;
  G.kdDown=null;
  if(r.down){const last=lead[lead.length-1],back=r.down.who==='a'?last-r.down.level:r.down.level-last,need=Math.round(G.src.ko*1e12)*KD.RULES.up/1e12;
@@ -899,7 +900,7 @@ const kdShow=flair('kdShow',e=>{const f=G[e.who],o=G[e.who==='a'?'b':'a'];if(!f|
  if(e.kind==='down'){if(G.sp&&G.sp.atk===f)G.sp=null;f.kdn=1;f.rise=0;f.ko=f.ko||.001;f.hit=1;o.punch=1;G.shake=18;G.flash=.3;G.crowd=1;burst(VW/2-f.dir*118+f.x,250,o.f.c,40);
   G.banner={s:'KNOCKDOWN!',c:'#ff3b5c',t:0,sub:`${o.t} PUTS ${f.t} ON THE CANVAS`};play('heavy');play('cheer',1);annCall('knockdown',f)}
  else if(e.kind==='up'){f.kdn=0;f.rise=1;G.banner={s:'BACK UP!',c:'#00e58f',t:0,sub:`${f.t} BEATS THE COUNT`};play('rally');annCall('up',f)}
- else if(e.kind==='out'||e.kind==='tko'){f.kdn=0;f.rise=0;f.ko=f.ko||.001;f.hit=1;o.punch=1;G.shake=24;burst(VW/2-f.dir*118+f.x,250,o.f.c,60)}});
+ else if(e.kind==='out'||e.kind==='tko'||e.kind==='ko'){f.kdn=0;f.rise=0;f.ko=f.ko||.001;f.hit=1;o.punch=1;G.shake=24;burst(VW/2-f.dir*118+f.x,250,o.f.c,60)}});
 /* A trade while a fighter is down: one in their favour helps them push up, one against them is the other
    fighter hitting them while they try to get up. */
 const kdTrade=flair('kdTrade',d=>{const D=G.kdDown;if(!D)return;const f=G[D.who],o=G[D.who==='a'?'b':'a'];if(!f||!o)return;
@@ -915,7 +916,10 @@ function kdVerify(end){try{
  const settle=v=>{const wait=Math.max(0,2600-(performance.now()-G.kdV.at)); /* hold the suspense a moment */
   setTimeout(()=>{try{if(G.t0!==t0||S.watch!==W_||S.phase!=='fight'||!G.kdV)return;
    if(v===true){G.kdV.state='yes';if(S.replay)rpOver();else endWatched(end.winner,true);return}
-   G.kdV.state='no';G.kdOff=1;G.kdEnd=null;const L=G[loser];
+   const koNo=end.kind==='ko';G.kdV.state='no';G.kdEnd=null;const L=G[loser];
+   if(koNo){G.kdV=null;G.koFrom=end.s+3;G.kdSeen=Math.max(0,(G.kdSeen||0)-1); /* re-ask from a later second; its event drops off the next scan */if(L){L.ko=0;L.kdn=0;L.rise=1}
+    if(v===false){G.banner={s:'STILL STANDING!',c:'#00e58f',t:0,sub:`ONCHAIN THE LEAD IS JUST SHORT · ${L?L.t:''} FIGHTS ON`};play('rally')}return}
+   G.kdOff=1;
    if(L){L.kdn=0;L.rise=1}
    if(v===false){G.banner={s:'BACK UP!',c:'#00e58f',t:0,sub:`UNBELIEVABLE! ${L?L.t:''} FIGHTS ON`};play('rally');play('cheer',1);annCall('up',L)}
   }catch(e){flairErr('kdVerify',e)}},wait)};
@@ -932,7 +936,7 @@ const gpAdd=flair('groundPound',(f,CP,dir)=>{const k=f.gp||0;if(k<=0||isDown(f))
 /* the referee's count over a downed fighter */
 const kdCount=flair('kdCount',()=>{
  if(G.kdV&&G.kdV.state==='ask'&&S.phase==='fight'){const f=G[G.kdV.loser];bigText(G.kdV.end.kind==='tko'?'10':'K.O.?','#fff',300,G.kdV.end.kind==='tko'?100:80);
-  bigText(`CAN ${f?f.t:''} GET UP?`,'#ff3b5c',200,24);bigText((S.replay?'THE REF CHECKS THE ONCHAIN CALL':'THE REF IS CHECKING ONCHAIN')+'.'.repeat(1+((performance.now()/400|0)%3)),'#fff',370,16);return}
+  bigText(G.kdV.end.kind==='ko'?`${f?f.t:''} IS ${(G.src.ko*100).toFixed(2)}% BEHIND`:`CAN ${f?f.t:''} GET UP?`,'#ff3b5c',200,24);bigText((S.replay?'THE REF CHECKS THE ONCHAIN CALL':'THE REF IS CHECKING ONCHAIN')+'.'.repeat(1+((performance.now()/400|0)%3)),'#fff',370,16);return}
  const D=G.kdDown;if(!D||S.phase!=='fight'||G.banner||!G.src||!G.src.now)return;
  const n=Math.max(1,Math.min(10,Math.floor(G.src.now()-KD_LAG-D.at)));const f=G[D.who];if(!f)return;
  if(n!==G.kdN){G.kdN=n;play('beep')}
@@ -1400,7 +1404,7 @@ function endWatched(w,ko){
 }
 function nextWatched(label){const W_=S.watch;if(!W_)return;
  const r=W_.r+1,st=W_.start+120;Object.assign(W_,{r,start:st,end:st+60});
- G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
+ G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.koFrom=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
  /* the last round's feed is closed: drop it, so its label and clock don't sit over the next round's countdown */
  try{G.src&&G.src.close&&G.src.close()}catch(e){}G.src=null;G.len=0;G.rescued=0;
  for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,kdn:0,rise:0,kdp:0,combo:0,punch:0,hit:0,st:0,warn:0});
@@ -2462,7 +2466,7 @@ function watchCard(i,minR=0,fid=null){if(S.replay)leaveWatch(true);const c=RC.ca
  if(fid!=null&&s.id!==fid){setW('That fight is over. The next fight on this card is taking wagers.');return}
  const nr=nextRound(c,s,minR);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
- S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,koOn:c.ko>0,kd:!!c.kd,poolA:c.poolA,poolB:c.poolB,bridgeA:c.bridgeA,bridgeB:c.bridgeB,...nr};start();watchBet();$('#leave').hidden=false;
+ S.watch={A:c.A,B:c.B,card:c.i,id:s.id,bo:c.bo,ko:c.ko||.01,koOn:c.ko>0,kd:!!c.kd,lk:!!c.lk,poolA:c.poolA,poolB:c.poolB,bridgeA:c.bridgeA,bridgeB:c.bridgeB,...nr};start();watchBet();$('#leave').hidden=false;
  try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){window.scrollTo(0,0)}
  if(s.round===0&&(!s.amtA||!s.amtB))setW(s.amtA||s.amtB?`Only one side is backed so far. If nobody takes the other side before the bell, this fight is called off and refunded.`:`Nobody has backed this fight yet, so this round is a preview: it only counts once both sides are backed before the bell.`)}
 async function cardSource(W){
@@ -2558,7 +2562,7 @@ function rpPrep(rec){
    const o=Number.isFinite(t.ts)?t.ts-t0+(j+.5)/per.get(k):a-t0;prev=Math.max(prev,Math.min(59.9,Math.max(0,o)));return{...t,o:prev,at:a}});
   const rd=done.find(e=>+e.args.round===r+1),sx=ST.find(s=>s.round===r+1&&s.lastA!=null);
   const score=rd?{a:Number(rd.args.scoreA)/1e12,b:Number(rd.args.scoreB)/1e12,tx:rd.tx}:sx?{a:Number(sx.lastA)/1e12,b:Number(sx.lastB)/1e12,tx:null}:null; /* no events saved: the state the recorder read after scoring */
-  const stop=stp&&+stp.args.round===r+1?{kind:+stp.args.kind===3?'out':'tko',sec:+stp.args.second,loser:+stp.args.loser===1?'a':'b',tx:stp.tx}:null;
+  const stop=stp&&+stp.args.round===r+1?{kind:+stp.args.kind===3?'out':+stp.args.kind===1?'ko':'tko',sec:+stp.args.second,loser:+stp.args.loser===1?'a':'b',tx:stp.tx}:null;
   rounds.push({trades:tr,score,stop})}
  const last=ST[ST.length-1]||{};
  return{bell,rounds,settled:set,pot:[last.usdA||0,last.usdB||0],backed:ev('Backed')};
@@ -2616,7 +2620,7 @@ function rpOver(){
  const P=S.replay,t0=G.t0,R=P.R,rd=R.rounds[P.r],fin0=P.r>=R.rounds.length-1,res=P.rec.final||{};
  S.phase='ko';G.over={w:null,ko:false,t:0,scoring:1};G.slow=1;play('decision');if(!rd.stop)annRoundBell(P.r);
  let ow=null,oko=false,label,fin=fin0;
- if(rd.stop){ow=rd.stop.loser==='a'?'b':'a';oko=true;fin=true;G.kdEnd=rd.stop.kind;label=`${G[ow].t} WINS ${rd.stop.kind==='tko'?'BY TKO':'BY KO · OUT COLD'}`}
+ if(rd.stop){ow=rd.stop.loser==='a'?'b':'a';oko=true;fin=true;G.kdEnd=rd.stop.kind;label=`${G[ow].t} WINS ${rd.stop.kind==='tko'?'BY TKO':rd.stop.kind==='ko'?'BY KO':'BY KO · OUT COLD'}`}
  else{if(rd.score){G.onc={a:rd.score.a,b:rd.score.b,r:P.r}}
   if(fin&&(res.result==='A'||res.result==='B')){ow=res.result==='A'?'a':'b';oko=!!res.ko;G.kdEnd=null;
    label=`${G[ow].t} WINS ${oko?'BY KO':res.winsA===res.winsB?'ON TOTAL MARGIN':'THE FIGHT'}`}
@@ -2631,7 +2635,7 @@ function rpOver(){
   setTimeout(()=>{if(G.t0!==t0||S.replay!==P)return;if(fin)rpResult(label);else rpNext(label)},(ow?(oko?5200:fin?4600:3800):2200)/Math.min(2,P.speed))},rd.stop?300:1600);
 }
 function rpNext(label){const P=S.replay;P.r++;
- G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;G.vol=0;G.nmv=0;
+ G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.koFrom=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;G.vol=0;G.nmv=0;
  G.src=null;G.len=0;
  for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,kdn:0,rise:0,kdp:0,combo:0,punch:0,hit:0,st:0,warn:0});
  G.brk={label,r:P.r,sub:oncTxt()};G.onc=null;rpLaunch()}
