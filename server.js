@@ -142,6 +142,89 @@ function bridgePool(token) {
   });
 }
 
+// Coinbase's tokenized stock list. On Dec 6 2026 it came back with only its first 100 tokens (sorted by address)
+// while Coinbase had about 138, which hid AMZN, MSFT, MU, PLTR, HOOD, TTWO and more (and META, NVDA, AAPL, SPCX were
+// only on the site because they sit on live cards). So: follow a next-page token or URL if the response carries one,
+// then add KNOWN_STOCKS (found on DexScreener past that cut) and STOCKS_EXTRA from the environment
+// ("TICKER:0xtoken,..."), skipping any address already listed. The list changes rarely: kept 10 minutes.
+const CB_LIST = 'https://api.coinbase.com/v1/tokenized-stocks';
+const KNOWN_STOCKS = {
+  NVDA: '0xb20000000000000000000078ee7ce2fe4908108c', META: '0xb2000000000000000000008bc8786b856e61707c',
+  AAPL: '0xb200000000000000000000c2e324d24d7eecd1fb', SPCX: '0xb2000000000000000000007b9fcbd005511acbd5',
+  AMZN: '0xb200000000000000000000d9192b6b456483c2e8', MSFT: '0xb200000000000000000000ab99cfa739e253872b',
+  MU: '0xb200000000000000000000fd2f87532b90095211', PLTR: '0xb2000000000000000000007d16372840df4dabbe',
+  HOOD: '0xb2000000000000000000006f944897540579d3f2', TTWO: '0xb200000000000000000000f720c26062bc3067da',
+  AVGO: '0xb200000000000000000000fc737aea6196ab5a4c', LLY: '0xb200000000000000000000f1a0f91e34892e4718',
+  MRVL: '0xb200000000000000000000ec3c4c7395cc609813', MRNA: '0xb200000000000000000000e215e9b76ecba02468',
+  CRWV: '0xb200000000000000000000f111184a74720787e6', SONY: '0xb200000000000000000000a26326a922ffa87f6c',
+  GME: '0xb2000000000000000000007790ed6e48e06ed935',
+};
+function nextPage(j, url) {
+  const p = (j && (j.pagination || j.page_info || j.meta)) || {};
+  const pick = (o, ks) => { for (const k of ks) if (o && typeof o[k] === 'string' && o[k]) return [k, o[k]]; return null; };
+  const hit = pick(j, ['next_page_token', 'nextPageToken', 'next_cursor', 'nextCursor', 'next_uri', 'next', 'cursor'])
+    || pick(p, ['next_page_token', 'nextPageToken', 'next_cursor', 'nextCursor', 'next_uri', 'next', 'cursor']);
+  if (!hit) return null;
+  const [k, v] = hit;
+  if (/^https?:\/\//.test(v)) return v;
+  if (v.startsWith('/')) return new URL(v, url).href;
+  const param = /page_?token/i.test(k) ? (/_/.test(k) ? 'page_token' : 'pageToken') : 'cursor';
+  const u = new URL(CB_LIST); u.searchParams.set(param, v); return u.href;
+}
+function coinbaseStocks() {
+  return cached('cbStocks', 10 * 60 * 1000, async () => {
+    const toks = [], seen = new Set(), pages = new Set();
+    let url = CB_LIST;
+    for (let n = 0; url && n < 20 && !pages.has(url); n++) {
+      pages.add(url);
+      const j = await getJSON(url);
+      const L = (Array.isArray(j) ? j : Object.values(j || {}).find(Array.isArray) || []).filter((t) => t && t.contract_address && t.symbol);
+      let added = 0;
+      for (const t of L) { const a = t.contract_address.toLowerCase(); if (!seen.has(a)) { seen.add(a); toks.push(t); added++; } }
+      url = added ? nextPage(j, url) : null;
+    }
+    const fromList = toks.length;
+    const extra = { ...KNOWN_STOCKS };
+    for (const x of String(process.env.STOCKS_EXTRA || '').split(',')) {
+      const [t, a] = x.trim().split(':').map((y) => (y || '').trim());
+      if (/^[A-Za-z.]{1,8}$/.test(t || '') && /^0x[0-9a-fA-F]{40}$/.test(a || '')) extra[t.toUpperCase()] = a.toLowerCase();
+    }
+    const syms = new Set(toks.map((t) => t.symbol.replace(/c$/, '')));
+    for (const [t, a] of Object.entries(extra)) if (!seen.has(a) && !syms.has(t)) { seen.add(a); toks.push({ symbol: t + 'c', name: t, contract_address: a }); }
+    console.log(`[roster] ${fromList} stocks from Coinbase in ${pages.size} page(s), ${toks.length - fromList} added from KNOWN_STOCKS/STOCKS_EXTRA`);
+    return toks;
+  });
+}
+
+// Every pool DexScreener lists for one stock. token-pairs/v1 returns them all; the batch tokens/v1 call used before
+// returned ONE pair per token, often a small Uniswap v4 pool, which hid the deep Slipstream USDC pools of AMD, ANT,
+// TSLA, MSTR, NFLX and others. Pool lists change slowly, so each is kept POOL_LIST_MIN minutes (default 5); the
+// pools that could be scored then get fresh numbers on every roster pass, 30 at a time (freshPairs).
+const POOL_LIST_MS = (+process.env.POOL_LIST_MIN || 5) * 60000;
+function tokenPairs(addr) {
+  return cached('tp' + addr, POOL_LIST_MS, async () => {
+    const j = await getJSON('https://api.dexscreener.com/token-pairs/v1/base/' + addr);
+    return Array.isArray(j) ? j : (j && j.pairs) || [];
+  }).catch((e) => { console.log(`[roster] pools of ${addr} unavailable:`, e.message); return []; });
+}
+async function mapLimit(items, n, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } }));
+  return out;
+}
+async function freshPairs(pairs) {
+  const ids = [...new Set(pairs.map((p) => String(p.pairAddress || '').toLowerCase()))];
+  const fresh = new Map();
+  for (let i = 0; i < ids.length; i += 30) {
+    try {
+      const j = await getJSON('https://api.dexscreener.com/latest/dex/pairs/base/' + ids.slice(i, i + 30).join(','));
+      for (const p of (Array.isArray(j) ? j : (j && j.pairs) || [])) fresh.set(String(p.pairAddress || '').toLowerCase(), p);
+    } catch (e) { console.log('[roster] pool refresh failed, using pool-list numbers:', e.message); }
+  }
+  return pairs.map((p) => { const f = fresh.get(String(p.pairAddress || '').toLowerCase()); return f ? { ...p, ...f, labels: f.labels || p.labels } : p; });
+}
+
 // Coinbase tokenized stocks on Base, each with ONE pool: the same pool the USDC fights score it on. For a stock on
 // a live fight card that is the card's pool (read from the contract); otherwise the stock's busiest
 // concentrated-liquidity pool (Uniswap v3 / Slipstream) by dollar volume in the last hour, quoted in USDC or in a
@@ -151,9 +234,7 @@ function bridgePool(token) {
 // Card stocks missing from Coinbase's list are added from the contract (cardStocks).
 function roster() {
   return cached('roster', 60 * 1000, async () => {
-    const list = await getJSON('https://api.coinbase.com/v1/tokenized-stocks');
-    const toks = (Array.isArray(list) ? list : Object.values(list).find(Array.isArray) || [])
-      .filter((t) => t && t.contract_address && t.symbol);
+    const toks = await coinbaseStocks();
     try {
       const have = new Set(toks.map((t) => t.symbol.replace(/c$/, '')));
       for (const t of await cardStocks()) if (t.symbol && !have.has(t.symbol)) { toks.push(t); have.add(t.symbol); }
@@ -165,7 +246,10 @@ function roster() {
     const out = [];
     for (let i = 0; i < toks.length; i += 30) {
       const chunk = toks.slice(i, i + 30);
-      const pairs = await getJSON('https://api.dexscreener.com/tokens/v1/base/' + chunk.map((t) => t.contract_address).join(','));
+      // every pool of every stock in the chunk (one list per stock), then fresh numbers for the ones that could be scored
+      const lists = await mapLimit(chunk, 6, (t) => tokenPairs(t.contract_address.toLowerCase()));
+      const scoreQuote = (p) => [(p.baseToken || {}).address, (p.quoteToken || {}).address].some((x) => { x = String(x || '').toLowerCase(); return x === USDC || !!(bridges[x] && bridges[x].pair); });
+      const pairs = await freshPairs(lists.flat().filter((p) => isCL(p) && scoreQuote(p)));
       for (const t of chunk) {
         const a = t.contract_address.toLowerCase(), sym = t.symbol.replace(/c$/, '');
         const tx = (p, k) => ((p.txns || {})[k] || {}).buys + ((p.txns || {})[k] || {}).sells || 0;
