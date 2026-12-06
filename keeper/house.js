@@ -9,6 +9,7 @@
 // and "[house] <section> error" when an RPC call or transaction fails.
 const { ethers } = require('ethers');
 const { cardBook } = require('./cards');
+const { gasGuard } = require('./gas');
 
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const ERC20 = [
@@ -50,6 +51,7 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
   const seed = BigInt(Math.round(seedUsd * 1e6));
   const cap = BigInt(Math.round(dailyCapUsd * 1e6));
   const book = rounds ? cardBook(rounds, provider) : null;
+  const guard = gasGuard(provider, wallet.address, { log }); // seeds pause while the wallet is under its ETH reserve
   const seeded = new Map(); // key -> {c, id, at, skip?, next?}  (skip: nothing to collect; kept only so it isn't seeded again)
   const bells = new Map(); // card -> { bell (unix s), at (ms) } from its last status read
   let tracks = [], tracksAt = 0;
@@ -93,6 +95,7 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
     if (seeded.has(idKey)) return;
     if (!budget()) { log(`[house] skip ${label}: daily cap $${dailyCapUsd} reached`); seeded.set(idKey, { c, id, at: Date.now(), skip: true }); return; }
     if ((await usdc.balanceOf(wallet.address)) < seed) { log(`[house] skip ${label}: out of USDC`); return; }
+    if (!(await guard.extrasOk())) return; // low on ETH: keep it for checkpoints and refunds
     log(`[house] ${label} is one-sided, backing the other side`);
     try {
       await ensureApproval(c);
@@ -101,6 +104,7 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
       seeded.set(idKey, { c, id, at: Date.now() });
       spent += seed;
       log(`[house] seeded ${label} with $${Number(seed) / 1e6} tx ${tx.hash}`);
+      guard.spent();
       await tx.wait(1, 30000);
     } catch (e) {
       log('[house] seed failed, will retry while betting is open:', (e && (e.shortMessage || e.message)) || e);

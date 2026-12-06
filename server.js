@@ -389,6 +389,7 @@ async function api(url, res) {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(body);
     }
+    if (url.pathname === '/api/keeper/gas') return json(res, 200, { wallets: require('./keeper/gas').status() });
     if (url.pathname === '/api/payouts/status') return json(res, 200, require('./keeper/payouts').status());
     if (url.pathname === '/api/swaps') {
       const list = [...new Set((url.searchParams.get('pools') || '').toLowerCase().split(','))].filter((a) => /^0x([0-9a-f]{40}|[0-9a-f]{64})(~0x[0-9a-f]{40})?$/.test(a)).slice(0, 16);
@@ -523,6 +524,7 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !
   try {
     require('./keeper/rotate').startRotation({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, roster, rpc: process.env.BASE_RPC || undefined, pairs: PAIRS,
       idleWindows: +process.env.ROTATE_IDLE_WINDOWS || 1,
+      maxPerHour: process.env.ROTATE_MAX_PER_HOUR !== undefined && process.env.ROTATE_MAX_PER_HOUR !== '' ? Math.max(0, +process.env.ROTATE_MAX_PER_HOUR || 0) : 4,
       afterFights: process.env.ROTATE_AFTER_FIGHTS !== undefined && process.env.ROTATE_AFTER_FIGHTS !== '' ? Math.max(0, +process.env.ROTATE_AFTER_FIGHTS || 0) : 3 });
   } catch (e) {
     console.log('[rotate] not started:', e.message);

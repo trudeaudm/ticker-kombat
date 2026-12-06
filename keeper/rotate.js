@@ -22,9 +22,13 @@
 // Only stocks in FIGHTERS (when set) are in the roster, and when PAIRS is set only those pairs rotate in.
 // Env: KO_BPS / KO_BPS_MAIN / KO_BPS_PAIRS set the KO lead on new main cards (see koConfig). ROTATE=off disables it. ROTATE_IDLE_WINDOWS (default 1)
 // empty 5-minute windows before a card rotates out. ROTATE_AFTER_FIGHTS (default 3, 0 = never) fights before a card
-// rotates out anyway.
+// rotates out anyway. ROTATE_MAX_PER_HOUR (default 4, 0 = no cap) caps the swaps per rolling hour: each swap is two
+// transactions, and with every card idle the loop used to swap a card about every minute, around the clock, which was
+// most of the keeper's gas. Filling an empty slot doesn't count. Rotation also pauses while the keeper wallet is under
+// its ETH reserve (keeper/gas.js), so it never retires a card it can't afford to replace.
 const { ethers } = require('ethers');
 const { cardBook } = require('./cards');
+const { gasGuard } = require('./gas');
 
 const ABI = [
   'function cardCount() view returns (uint256)',
@@ -103,7 +107,7 @@ function pickPair(roster, live, cooling, pairs = null, recent = null) {
   return first(main, 3) || first([...main, ...wild], 1);
 }
 
-function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000 }) {
+function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000, maxPerHour = 4, guard }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = contract || new ethers.Contract(rounds, ABI, wallet); // contract / book / prep are injectable for tests
@@ -111,7 +115,9 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)
   const recent = new Map(); // "A/B" -> when it was last live (card index for ones retired before this run)
   const cooling = new Map(); // "A/B" -> until (ms)
-  let busy = false, warned = false;
+  const swaps = []; // when each recent swap happened (ms), for maxPerHour
+  if (guard === undefined) guard = contract ? null : gasGuard(provider, wallet.address, { log });
+  let busy = false, warned = false, capped = false;
 
   const send = async (fn, args, what) => {
     const est = await c[fn].estimateGas(...args);
@@ -119,6 +125,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     log(`[rotate] ${what} tx ${tx.hash}`);
     await tx.wait(1, 60000);
     book.invalidate();
+    if (guard) guard.spent();
   };
   const prepPool = prep || (async (addr) => {
     const p = new ethers.Contract(addr, POOL_ABI, wallet);
@@ -203,6 +210,18 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       }
       if (!P && due[0] && due[0].thin) P = { outs: [due[0]], adds: [] }; // a thin card goes even with nothing to replace it
       if (!P) return; // nothing new to bring in: leave the cards up
+      // gas: never start a swap the wallet can't finish, and keep idle swaps to a few an hour
+      if (guard && !(await guard.extrasOk())) return;
+      if (P.outs.length) {
+        while (swaps.length && swaps[0] < now - 3600000) swaps.shift();
+        if (maxPerHour > 0 && swaps.length >= maxPerHour) {
+          if (!capped) log(`[rotate] ${maxPerHour} swaps in the last hour already; next one after ${new Date(swaps[0] + 3600000).toISOString().slice(11, 16)} UTC (ROTATE_MAX_PER_HOUR)`);
+          capped = true;
+          return;
+        }
+        capped = false;
+        swaps.push(now);
+      }
       for (const o of P.outs) {
         await send('setCardLive', [o.k.i, false], `retire card ${o.k.i} ${o.k.A} vs ${o.k.B} (${o.why})`);
         cooling.set(pk(o.k.A, o.k.B), now + cooldownMin * 60000);
