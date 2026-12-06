@@ -29,8 +29,10 @@ function recentVol5(pair, m5, h1) {
 }
 // Activity on the stock's one pool, in trades over the last hour: below MIN_TX1H a stock doesn't fight (a round
 // needs trades at both ends of its minute to move), and a main card needs MAIN_TX1H as well as MAIN_LIQ.
-const MIN_TX1H = +process.env.MIN_TX1H || 120; // about two a minute
-const MAIN_TX1H = +process.env.MAIN_TX1H || 300; // about five a minute: main cards should look busy
+// MIN_TX1H / MIN_TX1H_LOW + MIN_TX5M and MAIN_TX1H / MAIN_TX1H_LOW + MAIN_TX5M: see activity.js
+const ACT = require('./activity');
+const ACTIVITY = ACT.activityConfig();
+const MIN_TX1H = ACTIVITY.minTx1h, MAIN_TX1H = ACTIVITY.mainTx1h;
 // David's picks. FIGHTERS limits the roster (points fights, the arena and USDC card rotation) to these stocks, each
 // as TICKER:0xpool (the usual form: the pool names the token too), or a bare ticker / token address to let the
 // server pick the stock's busiest pool: "META:0xpool,GOOGL:0xpool,...". /api/fighters prints a ready-made value. Unset = every Coinbase stock that qualifies. Stocks on
@@ -283,9 +285,9 @@ function roster() {
           bridge, // the quote token's USDC pool when the stock's pool isn't stock/USDC (dollars = price in quote x quote's dollar price)
           p: best ? stockUsd(best, a) : t.nav_price ? +t.nav_price : null,
           // a card stock stays fightable on its card pool while its card is up (the keeper retires it when idle and thin);
-          // others need MIN_TX1H trades in the last hour and MIN_VOL5M_USD of steady 5-minute volume
+          // others need the trade floors in activity.js and MIN_VOL5M_USD of steady 5-minute volume
           picked, // in David's FIGHTERS list (always true when the list is unset)
-          tier: !best || !picked ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : tx1h < MIN_TX1H || !volOk ? 'none' : liq >= MAIN_LIQ && tx1h >= MAIN_TX1H ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
+          tier: !best || !picked ? 'none' : onCard ? (liq >= MAIN_LIQ ? 'main' : 'wild') : !ACT.fightable(ACTIVITY, tx1h, tx5) || !volOk ? 'none' : liq >= MAIN_LIQ && ACT.mainBusy(ACTIVITY, tx1h, tx5) ? 'main' : liq >= WILD_LIQ ? 'wild' : 'none',
         });
       }
     }
@@ -447,14 +449,23 @@ async function api(url, res) {
         const SP = require('./keeper/stoppage');
         const kd = await SP.supportsKnockdowns(process.env.ROUNDS, baseProvider()); // knockdowns scored onchain
         const wild = await SP.supportsWildcardKnockdowns(process.env.ROUNDS, baseProvider()); // ...on wildcards too
+        const hot = require('./keeper/rotate').hotInfo(); // the hot fight: the two stocks trading hardest right now
+        const hotI = hot.rounds === process.env.ROUNDS.toLowerCase() ? hot.card : null;
         for (const k of await book.live()) {
           const [bridgeA, bridgeB] = await book.bridges(k.i);
           const has = SP.cardHasKo(k, wild); // an older contract ignores a wildcard's ko: show it as no KO
           cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: has ? Number(k.ko) / 1e12 : 0, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB,
-            kd: kd && has });
+            kd: kd && has, hot: k.i === hotI });
         }
+        cards.sort((a, b) => b.hot - a.hot); // the hot fight first
         return { rounds: process.env.ROUNDS.toLowerCase(), cards };
       }));
+    }
+    if (url.pathname === '/api/hot') {
+      // The hot fight: which card it is, the pair it wants now, and the heat ranking (last-5-min trades + $ volume).
+      const R = require('./keeper/rotate');
+      const info = R.hotInfo();
+      return json(res, 200, { ...info, config: R.hotConfig(), rule: 'heat = tx5 / busiest tx5 + vol5 / biggest vol5 on each fightable stock\'s scoring pool; top two fight' });
     }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
@@ -503,17 +514,17 @@ async function api(url, res) {
       // Ready-to-paste FIGHTERS values, each stock pinned to the pool it is scored on now (live cards: the card's pool).
       const all = (await roster()).filter((x) => x.pair && x.pair.length === 42);
       const row = (x) => `${x.t}:${x.pair}`;
-      const ok = all.filter((x) => x.onCard || (x.tx1h >= MIN_TX1H && x.volOk)).sort((a, b) => b.onCard - a.onCard || b.tx1h - a.tx1h);
+      const ok = all.filter((x) => x.onCard || (ACT.fightable(ACTIVITY, x.tx1h, x.tx5) && x.volOk)).sort((a, b) => b.onCard - a.onCard || b.tx1h - a.tx1h);
       return json(res, 200, {
         cards: all.filter((x) => x.onCard).map(row).join(','),
-        active: ok.map(row).join(','), // card stocks plus every stock with MIN_TX1H trades an hour and MIN_VOL5M_USD per 5 min on its pool
+        active: ok.map(row).join(','), // card stocks plus every stock over the trade floors (activity.js) and MIN_VOL5M_USD per 5 min on its pool
         current: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)).join(',') : null,
         stocks: ok.map((x) => ({ t: x.t, pool: x.pair, quote: x.quoteSym, dex: x.dex, tx1h: x.tx1h, vol5avg: x.vol5avg, liq: x.liq, onCard: x.onCard, tier: x.tier })),
       });
     }
     if (url.pathname === '/api/roster') {
       const stocks = await roster();
-      return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H,
+      return json(res, 200, { main: MAIN_LIQ, wild: WILD_LIQ, minTx1h: MIN_TX1H, mainTx1h: MAIN_TX1H, activity: ACTIVITY, activityRule: ACT.rule(ACTIVITY),
       minVol5mUsd: MIN_VOL5, volWindowMin: VOL_WINDOW_MIN, volRule: 'vol5avg = lower of the median 5-min volume over the window and 1h volume / 12, on the scoring pool',
       belowVolFloor: stocks.filter((x) => x.pair && x.picked && !x.volOk).map((x) => ({ t: x.t, vol5avg: x.vol5avg, vol5: x.vol5, vol1h: x.vol1h, onCard: x.onCard })),
       fighters: FIGHTERS ? [...FIGHTERS].map(([t, pool]) => (pool ? t + ':' + pool : t)) : 'all', pairs: PAIRS ? [...PAIRS] : 'any',
@@ -603,11 +614,13 @@ if (process.env.ROUNDS && process.env.KD_COUNTER !== 'off') {
 }
 
 // Marathon races need start/finish snapshots and an odds mark every couple of minutes while betting is open.
-// Card rotation: at most 4 live USDC cards; a card with no wagers for a window rotates out for the best unused pair.
+// Card rotation: at most 4 regular live USDC cards; a card with no wagers for a window rotates out for the best unused
+// pair. Plus the hot fight (fifth slot, once the contract's maxLive is 5): always the two hottest stocks right now.
 if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !== 'off') {
   try {
     require('./keeper/rotate').startRotation({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, roster, rpc: process.env.BASE_RPC || undefined, pairs: PAIRS,
       idleWindows: +process.env.ROTATE_IDLE_WINDOWS || 1,
+      hot: require('./keeper/rotate').hotConfig(), hotFile: path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'hot-card.json'),
       maxPerHour: process.env.ROTATE_MAX_PER_HOUR !== undefined && process.env.ROTATE_MAX_PER_HOUR !== '' ? Math.max(0, +process.env.ROTATE_MAX_PER_HOUR || 0) : 4,
       afterFights: process.env.ROTATE_AFTER_FIGHTS !== undefined && process.env.ROTATE_AFTER_FIGHTS !== '' ? Math.max(0, +process.env.ROTATE_AFTER_FIGHTS || 0) : 3 });
   } catch (e) {

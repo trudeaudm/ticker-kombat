@@ -66,6 +66,9 @@ main{padding-block:16px 40px}
 .bout{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--panel);border:2px solid var(--edge);border-radius:12px;min-height:48px;color:#fff;box-shadow:none;font:400 15px/1 Bungee,sans-serif;padding:6px 8px}
 .bout.on{border-color:var(--y);background:#0a2a8a}
 .bout i{font-style:normal;color:var(--mute);font-size:11px}
+/* the hot fight: the two stocks trading hardest right now, full width at the top */
+.bout.hot{grid-column:1/-1;border-color:#ff7a00!important;box-shadow:0 0 14px rgba(255,122,0,.45)}
+.bout .hotb{flex-basis:100%;text-align:center;font:400 11px/1.2 Bungee,sans-serif;color:#ff9a3c;letter-spacing:.06em}.bout.on .hotb{color:#a33f00}
 .bout{flex-wrap:wrap}.bout .bpot{flex-basis:100%;text-align:center;font:700 11px/1.2 system-ui,sans-serif;color:#00e58f;letter-spacing:.02em}.bout.on .bpot{color:#00113d}
 .sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
 .side{display:grid;gap:2px;justify-items:start;text-align:left;background:var(--panel);border:3px solid var(--edge);color:#fff;box-shadow:none;padding:10px 12px;min-height:76px}
@@ -1984,7 +1987,7 @@ const saveR=()=>{try{localStorage.setItem('tkf',JSON.stringify(myR.slice(-40)))}
 /* The keeper rotates cards while the page is open (retires idle ones, adds new matchups, re-pairs fighters as new
    card ids), so the card list is re-read every few seconds, not just on load. A card that left takes its status
    with it, and a selection on it moves to a live card. */
-const cardsKey=cs=>cs.map(c=>c.i+':'+c.A+'/'+c.B).join(',');
+const cardsKey=cs=>cs.map(c=>c.i+':'+c.A+'/'+c.B+(c.hot?'*':'')).join(',');
 function setCards(out){const was=cardsKey(RC.cards),now=cardsKey(out);RC.cards=out;if(was===now)return false;
  const keep=new Set(out.map(c=>c.i));for(const k of Object.keys(RC.st))if(!keep.has(+k))delete RC.st[k];
  if(RS.card!=null&&!keep.has(RS.card)){const gone=RS.card;RS.card=null;if(was&&!S.watch)setW(`That card just rotated out. Pick another fight below.`);console.info('[rounds] card',gone,'retired')}
@@ -2098,8 +2101,8 @@ function renderRounds(){
  const cards=RC.cards.filter(c=>RC.st[c.i]);if(!cards.length)return;
  if(RS.card==null||!cards.some(k=>k.i===RS.card))RS.card=cards[0].i;setTimeout(lobbyArena,0);
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[c.i];
- setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}" data-rb="${k.i}"${w?' style="border-color:#ff3b5c"':''}>${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}${potChip(k,st)}</button>`}).join(''));
- $('#rclock').innerHTML=`${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:'')} · ${cardLine(c,s)}`;
+ setHTML($('#rbouts'),cards.map(k=>{const st=RC.st[k.i],w=k.bo!==3;return `<button class="bout${k.i===RS.card?' on':''}${k.hot?' hot':''}" data-rb="${k.i}"${w&&!k.hot?' style="border-color:#ff3b5c"':''}${k.hot?' title="Hot fight: the two stocks with the most trades and volume in the last 5 minutes"':''}>${k.hot?'<span class="hotb">🔥 HOT FIGHT</span>':''}${logo(k.A)}${esc(k.A)} <i>vs</i> ${logo(k.B)}${esc(k.B)} ${chipState(k,st)}${potChip(k,st)}</button>`}).join(''));
+ $('#rclock').innerHTML=`${c.hot?'<span style="color:#ff9a3c">🔥 HOT FIGHT</span> · ':''}${esc(c.A)} vs ${esc(c.B)} · ${c.bo===3?'BEST OF 3'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:' · NO KO'):'<span style="color:#ff3b5c">WILDCARD · 1 ROUND</span>'+(c.ko?` · KO AT ${(c.ko*100).toFixed(2)}% LEAD`:'')} · ${cardLine(c,s)}`;
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
  setHTML($('#rsides'),[[0,c.A,s.amtA],[1,c.B,s.amtB]].map(([k,t,amt])=>`<button class="side${RS.side===k?' on':''}" data-rside="${k}" style="border-left:10px solid ${F[t].c}"><b>${logo(t)}${esc(t)}</b><small>${esc(F[t].nick)}</small><em>POT ${usd(amt)}</em></button>`).join(''));
  const opts=[0.1,1,5,10];

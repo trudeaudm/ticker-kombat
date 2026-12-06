@@ -107,7 +107,37 @@ function pickPair(roster, live, cooling, pairs = null, recent = null) {
   return first(main, 3) || first([...main, ...wild], 1);
 }
 
-function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000, maxPerHour = 4, guard }) {
+// The hot fight (David, Dec 6 2026): one extra card that is always the two stocks trading hardest right now, by trade
+// count AND dollar volume over the last 5 minutes on each stock's scoring pool. Each stock gets
+// tx5 / (busiest tx5) + vol5 / (biggest vol5), and the top two fight. Best of three when both are main tier, else a
+// one-round wildcard. Only fightable stocks count (over the activity and $ volume floors; FIGHTERS applies, PAIRS
+// does not). The pair may also be on a regular card: it still shows as the hot fight.
+//   HOT_FIGHT=off      no hot fight (all maxLive slots rotate as before)
+//   HOT_MIN_LIVE (5)   the hot fight takes a slot only when the contract's maxLive is at least this, so the four
+//                      regular cards stay; the owner raises maxLive with setMaxLive(5)
+//   HOT_CONFIRM (2)    checks in a row (about a minute apart) a new pair must lead before the hot card changes
+//   HOT_MAX_PER_HOUR (4)  hot card changes per rolling hour (0 = no cap), counted apart from ROTATE_MAX_PER_HOUR
+// Gas: the hot card only changes while its fight has no stakes (the contract refuses otherwise), so a fight people
+// bet on always runs to the end first, and never while the keeper is under its ETH reserve.
+const numEnv = (v, d) => (v !== undefined && v !== '' && Number.isFinite(+v) ? Math.max(0, +v) : d);
+function hotConfig(env = process.env) {
+  if (String(env.HOT_FIGHT || '').toLowerCase() === 'off') return null;
+  return { minLive: numEnv(env.HOT_MIN_LIVE, 5), confirm: Math.max(1, numEnv(env.HOT_CONFIRM, 2)), maxPerHour: numEnv(env.HOT_MAX_PER_HOUR, 4) };
+}
+function hotRank(roster) {
+  const ok = roster.filter((x) => x.pair && x.addr && x.tier && x.tier !== 'none' && x.volOk !== false && x.picked !== false);
+  if (ok.length < 2) return null;
+  const mt = Math.max(1, ...ok.map((x) => x.tx5 || 0)), mv = Math.max(1, ...ok.map((x) => x.vol5 || 0));
+  const heat = (x) => (x.tx5 || 0) / mt + (x.vol5 || 0) / mv;
+  const ranked = ok.map((x) => ({ x, heat: heat(x) })).sort((a, b) => b.heat - a.heat || (b.x.tx1h || 0) - (a.x.tx1h || 0) || b.x.liq - a.x.liq);
+  const [A, B] = [ranked[0].x, ranked[1].x];
+  return { A, B, bo: A.tier === 'main' && B.tier === 'main' ? 3 : 1,
+    ranked: ranked.slice(0, 8).map(({ x, heat: h }) => ({ t: x.t, heat: +h.toFixed(3), tx5: x.tx5 || 0, vol5: x.vol5 || 0, tier: x.tier })) };
+}
+const HOT = { rounds: null, card: null, A: null, B: null, since: null, want: null, ranked: [], waiting: null };
+const hotInfo = () => ({ ...HOT });
+
+function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000, maxPerHour = 4, guard, hot = null, hotFile = null }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
   const wallet = new ethers.Wallet(key, provider);
   const c = contract || new ethers.Contract(rounds, ABI, wallet); // contract / book / prep are injectable for tests
@@ -118,6 +148,16 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   const swaps = []; // when each recent swap happened (ms), for maxPerHour
   if (guard === undefined) guard = contract ? null : gasGuard(provider, wallet.address, { log });
   let busy = false, warned = false, capped = false;
+  const hotSwaps = []; // when each hot card change happened (ms)
+  let pend = { key: null, n: 0 }, hotWarned = false;
+  HOT.rounds = rounds.toLowerCase(); HOT.card = null;
+  const fs = require('fs');
+  try { const j = hotFile && JSON.parse(fs.readFileSync(hotFile, 'utf8')); if (j && j.rounds === HOT.rounds && Number.isInteger(j.card)) Object.assign(HOT, { card: j.card, A: j.A, B: j.B, since: j.since }); } catch (e) { /* none saved */ }
+  const saveHot = () => {
+    if (!hotFile) return;
+    try { fs.mkdirSync(require('path').dirname(hotFile), { recursive: true }); fs.writeFileSync(hotFile, JSON.stringify({ rounds: HOT.rounds, card: HOT.card, A: HOT.A, B: HOT.B, since: HOT.since })); } catch (e) { /* best effort */ }
+  };
+  const setHot = (k, A, B) => { Object.assign(HOT, { card: k, A, B, since: Date.now() }); saveHot(); };
 
   const send = async (fn, args, what) => {
     const est = await c[fn].estimateGas(...args);
@@ -136,6 +176,36 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     log(`[rotate] growing oracle history of ${addr} tx ${tx.hash}`);
     await tx.wait(1, 60000);
   });
+
+  // Put a pair on the board: reuse a retired card with the same two pools and the KO wanted now, else add a new one.
+  // Returns the card's index. skip: cards being retired right now (not reusable in the same step).
+  const bringIn = async (next, cards, skip = [], tag = '', index = false) => {
+    const koNext = koFor(ko, next.A.t, next.B.t, next.bo);
+    const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
+    const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
+    const bridgesOf = async (i) => (await book.bridges(i)).map((x) => x || ethers.ZeroAddress);
+    let old = null;
+    for (const k of cards) {
+      if (k.live || k.bo !== next.bo || BigInt(k.ko) !== koNext || skip.includes(k.i)) continue;
+      const [xa, xb] = await bridgesOf(k.i);
+      if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
+    }
+    const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'}${koNext ? `, KO at ${(Number(koNext) / 1e8 / 100).toFixed(2)}%` : ', no KO'})`;
+    if (old) {
+      await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}${tag}`);
+      return old.i;
+    } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
+      await prepPool(pa);
+      await prepPool(pb);
+      await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, koNext], `add card ${what}${tag}`);
+    } else {
+      // a side quoted in WETH / cbBTC is scored in dollars through its bridge pool, which needs price history too
+      for (const x of new Set([pa, pb, ba, bb])) if (x !== ethers.ZeroAddress) await prepPool(x);
+      await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, koNext],
+        `add card ${what}, priced in dollars via ${[ba, bb].filter((x) => x !== ethers.ZeroAddress).join(' and ')}${tag}`);
+    }
+    return index ? Number(await c.cardCount()) - 1 : null; // the card just added is the last one
+  };
 
   const tick = async () => {
     if (busy) return;
@@ -157,12 +227,88 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       const now = Date.now();
       for (const [k, t] of cooling) if (t < now) cooling.delete(k);
       const cards = await book.all();
-      const live = cards.filter((k) => k.live);
       const pk = (A, B) => [A, B].sort().join('/');
       for (const k of cards) { const q = pk(k.A, k.B); if (k.live) recent.set(q, now); else if (!recent.has(q)) recent.set(q, k.i); }
+      const list = await roster();
+      const max = Number(await c.maxLive());
+      // the hot fight keeps one slot of its own; the other cards rotate in the rest as before
+      const H = hotSlot(cards, list, max);
+      const live = cards.filter((k) => k.live && !(H.card && k.i === H.card.i));
+      const regMax = max - H.slots;
+      try { await regular({ cards, live, list, regMax, now, pk, hotKey: H.want ? pk(H.want.A.t, H.want.B.t) : null }); } catch (e) {
+        log('[rotate] error:', (e && (e.shortMessage || e.message)) || e);
+      }
+      if (H.slots) await hotStep({ list, now, pk, want: H.want });
+    } catch (e) {
+      log('[rotate] error:', (e && (e.shortMessage || e.message)) || e);
+    } finally {
+      busy = false;
+    }
+  };
+
+  // Which live card is the hot fight, and whether it has a slot. A saved hot card that is no longer live is dropped;
+  // with every slot full and none marked hot (first run, lost file), one live card is adopted: the one already
+  // showing the hottest pair, else the newest.
+  const hotSlot = (cards, list, max) => {
+    if (!hot) return { slots: 0 };
+    if (max < hot.minLive) {
+      if (!hotWarned) log(`[rotate] hot fight waits: the contract allows ${max} live cards, it needs ${hot.minLive} (owner: setMaxLive(${hot.minLive}))`);
+      hotWarned = true;
+      HOT.waiting = `maxLive ${max} < ${hot.minLive}`;
+      return { slots: 0 };
+    }
+    hotWarned = false; HOT.waiting = null;
+    const want = hotRank(list);
+    HOT.want = want ? { A: want.A.t, B: want.B.t, bo: want.bo } : null;
+    HOT.ranked = want ? want.ranked : [];
+    const live = cards.filter((k) => k.live);
+    let card = HOT.card != null ? live.find((k) => k.i === HOT.card) || null : null;
+    if (HOT.card != null && !card) { HOT.card = null; saveHot(); }
+    if (!card && live.length >= max && live.length) {
+      const k = (want && live.find((x) => [x.A, x.B].sort().join('/') === [want.A.t, want.B.t].sort().join('/'))) || live.reduce((a, b) => (b.i > a.i ? b : a));
+      card = k;
+      setHot(k.i, k.A, k.B);
+      log(`[rotate] card ${k.i} ${k.A} vs ${k.B} is the hot fight`);
+    }
+    return { slots: 1, card, want };
+  };
+
+  // Keep the hot card on the hottest pair: change it once a new pair has led for hot.confirm checks, only while the
+  // card's fight has no stakes, at most hot.maxPerHour times an hour.
+  const hotStep = async ({ now, pk, want }) => {
+    if (!want) return;
+    const cards = await book.all();
+    const live = cards.filter((k) => k.live);
+    const card = HOT.card != null ? live.find((k) => k.i === HOT.card) || null : null;
+    const key = pk(want.A.t, want.B.t);
+    if (card && pk(card.A, card.B) === key && card.bo === want.bo) { pend = { key: null, n: 0 }; return; }
+    if (card) {
+      pend = pend.key === key ? { key, n: pend.n + 1 } : { key, n: 1 };
+      if (pend.n < hot.confirm) return;
+      const [fi] = await c.current(card.i);
+      const f = await c.getFight((BigInt(card.i) << 64n) | fi);
+      if (f.amtA + f.amtB > 0n) return; // people bet on it: the fight runs, the change waits for the next one
+      while (hotSwaps.length && hotSwaps[0] < now - 3600000) hotSwaps.shift();
+      if (hot.maxPerHour > 0 && hotSwaps.length >= hot.maxPerHour) return;
+    } else if (live.length >= Number(await c.maxLive())) return;
+    if (guard && !(await guard.extrasOk())) return;
+    if (card) {
+      await send('setCardLive', [card.i, false], `retire hot card ${card.i} ${card.A} vs ${card.B} (${want.A.t} vs ${want.B.t} is hotter now)`);
+      hotSwaps.push(now);
+      recent.set(pk(card.A, card.B), now);
+    }
+    const i = await bringIn(want, cards, card ? [card.i] : [], ' as the hot fight', true);
+    setHot(i, want.A.t, want.B.t);
+    pend = { key: null, n: 0 };
+    recent.set(key, now);
+  };
+
+  // The regular cards: retire idle / long-running ones and bring in the next pair (everything below, unchanged
+  // except that the hot card and its slot are left out).
+  const regular = async ({ cards, live, list, regMax, now, pk, hotKey }) => {
+    {
       // which live cards are due to rotate: idle for idleWindows empty windows, or run afterFights fights
       const due = [];
-      const list = await roster();
       const thinOf = (k) => [k.A, k.B].filter((t) => { const r = list.find((x) => x.t === t); return r && r.volOk === false; });
       for (const k of live) {
         const [fi, bell] = await c.current(k.i);
@@ -182,8 +328,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         if (why) due.push({ k, why, score: s.empty * 100 + ran });
       }
       due.sort((x, y) => y.score - x.score);
-      const max = Number(await c.maxLive());
-      const room = live.length < max;
+      const room = live.length < regMax;
       if (!due.length && !room) return;
       // plan: retire one due card and bring in a different pair; if the only pair left is the same one (every
       // fighter is already on a card), retire two due cards and re-pair their four fighters
@@ -191,6 +336,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         const keep = live.filter((k) => !outs.some((o) => o.k.i === k.i));
         const cool = new Map(cooling);
         for (const o of outs) cool.set(pk(o.k.A, o.k.B), Infinity);
+        if (hotKey) cool.set(hotKey, Infinity); // the hot fight's pair is already showing
         const adds = [];
         const want = outs.length + (room && !outs.length ? 1 : 0);
         for (let n = 0; n < want; n++) {
@@ -229,36 +375,9 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
         idle.delete(o.k.i);
       }
       for (const next of P.adds) {
-        // reuse a retired card with the same two pools and the KO wanted now, else add a new one
-        const koNext = koFor(ko, next.A.t, next.B.t, next.bo);
-        const pa = String(next.A.pair).toLowerCase(), pb = String(next.B.pair).toLowerCase();
-        const ba = next.A.bridge ? String(next.A.bridge).toLowerCase() : ethers.ZeroAddress, bb = next.B.bridge ? String(next.B.bridge).toLowerCase() : ethers.ZeroAddress;
-        const bridgesOf = async (i) => (await book.bridges(i)).map((x) => x || ethers.ZeroAddress);
-        let old = null;
-        for (const k of cards) {
-          if (k.live || k.bo !== next.bo || BigInt(k.ko) !== koNext || P.outs.some((o) => o.k.i === k.i)) continue;
-          const [xa, xb] = await bridgesOf(k.i);
-          if ((k.poolA === pa && k.poolB === pb && xa === ba && xb === bb) || (k.poolA === pb && k.poolB === pa && xa === bb && xb === ba)) { old = k; break; }
-        }
-        const what = `${next.A.t} vs ${next.B.t} (${next.bo === 3 ? 'best of three' : 'wildcard, one round'}${koNext ? `, KO at ${(Number(koNext) / 1e8 / 100).toFixed(2)}%` : ', no KO'})`;
-        if (old) {
-          await send('setCardLive', [old.i, true], `bring back card ${old.i} ${old.A} vs ${old.B}`);
-        } else if (ba === ethers.ZeroAddress && bb === ethers.ZeroAddress) {
-          await prepPool(pa);
-          await prepPool(pb);
-          await send('addCard', [next.A.addr, pa, next.B.addr, pb, b8(next.A.t), b8(next.B.t), next.bo, koNext], `add card ${what}`);
-        } else {
-          // a side quoted in WETH / cbBTC is scored in dollars through its bridge pool, which needs price history too
-          for (const x of new Set([pa, pb, ba, bb])) if (x !== ethers.ZeroAddress) await prepPool(x);
-          await send('addCardVia', [[next.A.addr, next.B.addr], [pa, pb], [ba, bb], [b8(next.A.t), b8(next.B.t)], next.bo, koNext],
-            `add card ${what}, priced in dollars via ${[ba, bb].filter((x) => x !== ethers.ZeroAddress).join(' and ')}`);
-        }
+        await bringIn(next, cards, P.outs.map((o) => o.k.i));
         recent.set(pk(next.A.t, next.B.t), now);
       }
-    } catch (e) {
-      log('[rotate] error:', (e && (e.shortMessage || e.message)) || e);
-    } finally {
-      busy = false;
     }
   };
   log(`[rotate] KO on new main cards ${ko.main} bp${ko.pairs.size ? `; per pair ${[...ko.pairs].map(([k, v]) => `${k} ${v} bp`).join(', ')}` : ''}; wildcards ${ko.wild ? `${ko.wild} bp` : 'no KO'}`);
@@ -267,4 +386,4 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   return setInterval(tick, everyMs);
 }
 
-module.exports = { startRotation, pickPair, koConfig, koFor };
+module.exports = { startRotation, pickPair, koConfig, koFor, hotConfig, hotRank, hotInfo };
