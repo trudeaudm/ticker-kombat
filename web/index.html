@@ -1642,8 +1642,7 @@ const drawImpacts=flair('impacts',()=>{for(const p of G.imp||[]){const u=Math.mi
  if(p.w){const v=Math.min(1,p.t/650),sc=v<.15?.5+v/.15*.7:1.2-.2*(v-.15);cx.save();cx.globalAlpha=v>.7?1-(v-.7)/.3:1;cx.translate(p.x,p.y-70-v*30);cx.rotate(-.15);cx.scale(sc,sc);
   cx.font='34px Bungee';cx.textAlign='center';cx.lineWidth=8;cx.strokeStyle='#00113d';cx.strokeText(p.w,0,0);cx.fillStyle='#ffd60a';cx.fillText(p.w,0,0);cx.restore()}}});
 /* stars and tweeting birds circling a fighter who is down or out on its feet */
-/* a watched round's bar can empty mid-round: the contract only calls the KO if the lead still holds at the bell,
-   so the fighter stays up, wobbling, instead of looking like a bug */
+/* a fighter whose bar is empty but who isn't down yet (waiting on the stoppage) sways, out on his feet */
 function outOnFeet(f){return !!(S.watch||S.replay)&&S.phase==='fight'&&f.hp<=0&&!f.kdn&&!f.ko}
 function drawDizzy(f,hy,t){const n=4;for(let i=0;i<n;i++){const a=t/320+i/n*Math.PI*2,x=Math.cos(a)*40,y=hy-14+Math.sin(a)*9;cx.save();cx.globalAlpha=.5+.5*Math.max(0,Math.sin(a));cx.fillStyle=i%2?'#ffd60a':'#fff';cx.beginPath();
  for(let j=0;j<10;j++){const r=j%2?3.5:8,b=j/10*Math.PI*2-Math.PI/2;cx.lineTo(x+Math.cos(b)*r,y+Math.sin(b)*r)}cx.closePath();cx.fill();cx.restore()}}
@@ -1827,7 +1826,6 @@ function drawHUD(t){
   cx.fillStyle='#ff3b5c';cx.fillRect(al>0?x:x+bw-gw,22,gw,26);
   const hg=cx.createLinearGradient(0,22,0,48);hg.addColorStop(0,'#fff36b');hg.addColorStop(1,'#ffb800');cx.fillStyle=f.hp<30?'#ff3b5c':hg;
   cx.fillRect(al>0?x:x+bw-hw,22,hw,26);
-  try{if(outOnFeet(f)&&Math.sin(t/220)>-.4){cx.save();cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillStyle='#ff3b5c';cx.fillText('KO IF IT HOLDS TO THE BELL',x+bw/2,39);cx.restore()}}catch(e){}
   cx.fillStyle='#00113d';cx.font='12px "Press Start 2P"';cx.textAlign=al>0?'left':'right';
   /* a watched round shows the contract's numbers: once it is scored, the onchain result; until then the same
      start-to-end tick math on the same pools, frozen at the round's end (not the price move since the page loaded) */
@@ -1849,7 +1847,7 @@ function drawHUD(t){
  const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
  if(G.src&&!G.over){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
   cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
-  cx.font='8px "Press Start 2P"';const WK=S.watch||S.replay,k=WK&&WK.bo!==3?(WK.koOn?'ONE ROUND · KO: '+(G.src.ko*100).toFixed(2)+'% LEAD AT THE BELL':'ONE ROUND · LEAD AT THE BELL WINS'):WK&&!WK.koOn?'NO KO · BEST OF 3':(WK?'KO: '+(G.src.ko*100).toFixed(2)+'% LEAD AT THE BELL':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD');cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
+  cx.font='8px "Press Start 2P"';const WK=S.watch||S.replay,k=WK&&WK.bo!==3?(WK.koOn?'ONE ROUND · KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD':'ONE ROUND · LEAD AT THE BELL WINS'):WK&&!WK.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
  cx.textAlign='left';
 }
 function bigText(s,c,y,sz,a=1){cx.save();cx.globalAlpha=a;cx.textAlign='center';cx.font=`${sz}px Bungee`;
