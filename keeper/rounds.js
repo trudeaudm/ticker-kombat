@@ -2,6 +2,7 @@
 // due (`dueRounds()`) and, if any, advances them all in one `checkpoint(ids)` transaction.
 // Minutes with no bets cost nothing. Runs inside server.js when ROUNDS and KEEPER_PRIVATE_KEY are set.
 const { ethers } = require('ethers');
+const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 
 const { checkStoppages, supportsKnockdowns, ABI: STOP_ABI } = require('./stoppage');
 const { cardBook } = require('./cards');
@@ -24,8 +25,8 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
   const book = cardBook(rounds, provider);
   log(`[keeper] ${wallet.address} watching rounds at ${rounds}`);
   const tick = async () => {
-    if (busy || Date.now() < quietUntil) return;
-    busy = true;
+    if (busy || SD.stopping || Date.now() < quietUntil) return;
+    busy = true; SD.hold(1);
     try {
       const due = await c.dueRounds();
       if (due.length) {
@@ -48,7 +49,7 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
       // Never go quiet on a failing checkpoint: a run of silent reverts once let a fight run out its grace and void.
       if (fails <= 3 || fails % 10 === 0) log(`[keeper] error (${fails} in a row):`, (e && (e.shortMessage || e.message)) || e);
     } finally {
-      busy = false;
+      busy = false; SD.hold(-1);
     }
   };
   tick();

@@ -48,6 +48,8 @@ Every price is onchain on Base. There are no off-chain market data feeds. A stoc
 
 On Render, go to **New → Blueprint** and pick this repo. `render.yaml` creates a free Node web service running `node server.js`. Locally, run `node server.js` and open http://localhost:10000.
 
+**Updates never land mid-fight.** Auto-deploy is off. On each push to main, `.github/workflows/deploy.yml` asks the live site `GET /api/deploy-ok` (deploy.js) and calls the service's Render deploy hook only when no fight with USDC on it is running or starting within the next few minutes (it deploys anyway after 30 minutes; run the workflow by hand with **force** to deploy at once). The service has a disk, so Render stops the old instance before starting the new one and every deploy has a short gap: the server shuts down gracefully (keeper passes finish their transactions, `/healthz` turns 503), open pages show RECONNECTING and carry on, and a page never reloads itself (it offers a refresh only when no fight is on screen). Setup: repository secret `RENDER_DEPLOY_HOOK` = the service's Deploy Hook URL. Server env: `DEPLOY_HOLD=1` holds all deploys; `DEPLOY_PRE_S` / `DEPLOY_CLEAR_S` / `DEPLOY_LATE_S` tune the window (90 / 240 / 300 s).
+
 ## Deploy the contracts (Base mainnet)
 
 > ⚠️ **The contract is unaudited and holds real USDC.** Launch limits are $0.10 minimum and $10 maximum per player per bout (`setStakeLimits`). The owner can `setPaused(true)` to stop new stakes and `cancel(id)` to refund a bout. Claims and refunds keep working while paused.

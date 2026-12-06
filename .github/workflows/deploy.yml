@@ -1,0 +1,78 @@
+name: deploy
+# Deploys main to Render only between staked fights.
+#
+# Render's auto-deploy is off (render.yaml autoDeployTrigger: off). On every push to main this job asks the live site
+# whether a fight with USDC on it is running or about to start (GET /api/deploy-ok, see deploy.js) and calls the
+# service's Render deploy hook once it is clear. If the site stays busy for MAX_WAIT_MIN minutes it deploys anyway
+# (wagers are safe across a restart: they settle onchain and the keeper scores missed rounds when it is back).
+# A newer push cancels a waiting run, and the newest run deploys its own commit.
+#
+# Setup: repository secret RENDER_DEPLOY_HOOK = the service's Deploy Hook URL (Render dashboard > ticker-kombat >
+# Settings > Deploy Hook). Run it by hand from the Actions tab with "force" to deploy right away.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['src/**', 'test/**', 'script/**', '**/*.md', 'foundry.toml', 'lib/**', '.github/workflows/ci.yml', '.github/workflows/keeper.yml']
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Deploy now, even during a staked fight
+        type: boolean
+        default: false
+concurrency:
+  group: render-deploy
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SITE: ${{ vars.SITE_URL != '' && vars.SITE_URL || 'https://www.tkombat.com' }}
+      MAX_WAIT_MIN: ${{ vars.DEPLOY_MAX_WAIT_MIN != '' && vars.DEPLOY_MAX_WAIT_MIN || '30' }}
+      HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+      FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
+    steps:
+      - name: Wait for a gap between staked fights
+        run: |
+          set -u
+          if [ -z "$HOOK" ]; then
+            echo "::error::Add the RENDER_DEPLOY_HOOK repository secret (Render > ticker-kombat > Settings > Deploy Hook)."
+            exit 1
+          fi
+          if [ "$FORCE" = "true" ]; then echo "Forced: deploying now."; exit 0; fi
+          deadline=$(( $(date +%s) + MAX_WAIT_MIN * 60 )); fails=0
+          while :; do
+            code=$(curl -s -o /tmp/ok.json -w '%{http_code}' --max-time 20 "$SITE/api/deploy-ok" || echo 000)
+            if [ "$code" = "200" ]; then
+              fails=0
+              ok=$(jq -r '.ok' /tmp/ok.json); reason=$(jq -r '.reason' /tmp/ok.json); wait=$(jq -r '.retryInS // 30' /tmp/ok.json)
+              echo "$(date -u +%H:%M:%S) ok=$ok · $reason"
+              [ "$ok" = "true" ] && break
+              jq -c '.busy[]?' /tmp/ok.json || true
+            elif [ "$code" = "404" ] || [ "$code" = "400" ]; then # builds before this one answer 400 "unknown ticker"
+              echo "The live server has no /api/deploy-ok yet (older build): deploying now."; break
+            else
+              fails=$((fails + 1)); wait=20
+              echo "$(date -u +%H:%M:%S) /api/deploy-ok answered $code ($fails in a row)"
+              if [ "$fails" -ge 6 ]; then echo "Site not answering: deploying now (a deploy may be what fixes it)."; break; fi
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then echo "::warning::Still busy after $MAX_WAIT_MIN min: deploying anyway (wagers settle onchain; the keeper catches up)."; break; fi
+            [ "$wait" -ge 10 ] 2>/dev/null || wait=30
+            sleep "$wait"
+          done
+      - name: Trigger the Render deploy
+        run: |
+          sep='?'; case "$HOOK" in *\?*) sep='&';; esac
+          code=$(curl -s -o /tmp/hook.json -w '%{http_code}' -X POST "${HOOK}${sep}ref=${GITHUB_SHA}")
+          echo "Render answered $code"; cat /tmp/hook.json | jq -c '.' 2>/dev/null || true
+          [ "${code#2}" != "$code" ] || { echo "::error::Render deploy hook failed ($code)"; exit 1; }
+      - name: Wait for the new build to go live
+        continue-on-error: true
+        run: |
+          for i in $(seq 1 60); do
+            c=$(curl -s --max-time 10 "$SITE/healthz" | jq -r '.commit // empty' 2>/dev/null || true)
+            if [ "$c" = "$GITHUB_SHA" ]; then echo "Live: $c"; exit 0; fi
+            sleep 15
+          done
+          echo "::warning::$GITHUB_SHA not live after 15 min; check the Render dashboard."
+          exit 1

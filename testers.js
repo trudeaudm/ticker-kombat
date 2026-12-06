@@ -42,7 +42,7 @@ function flush() {
   } catch (e) { console.error('[testers] save failed:', e.message); dirty = true; }
 }
 setInterval(flush, 5000).unref();
-process.on('SIGTERM', () => { flush(); process.exit(0); });
+// server.js saves this log on SIGTERM as part of its graceful shutdown.
 
 const nonces = new Map(); // nonce -> expiry
 const tickets = new Map(); // addr -> {fid, at}

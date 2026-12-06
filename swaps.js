@@ -67,7 +67,10 @@ const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, ev
 const LAG = 1, OVERLAP = 8, CHUNK = 200, CHUNKS = 5;
 const SAFETY_MS = Math.max(5000, +process.env.SWAPS_SAFETY_MS || 30000); // getLogs safety poll while the websocket is live
 const MISS_BLOCKS = 25; // a trade this many blocks (5s) old that only the safety poll saw was missed by the socket
-let seq = 0;
+// Event sequence numbers start at this server's boot time in ms, so a cursor a browser kept from the previous server
+// (always below it) is recognised after a deploy or restart and the browser simply picks up from here.
+const SEQ0 = Date.now();
+let seq = SEQ0;
 let head = 0, from = 0, busy = false, timer = null, lastErr = '', errs = 0, lastLog = 0, polledAt = 0;
 // Block timestamps: every swap carries the real timestamp of its block (read from the chain, never assumed from a
 // block interval), so the arena can place each price change at the moment the pool's oracle saw it: the same clock
@@ -404,7 +407,7 @@ function notify() {
 }
 function wait(spec, after, ms) {
   const list = spec.map((x) => x.split('~')[0]), aft = /^\d+$/.test(after || '') ? +after : null;
-  if (aft === null || aft > seq || waiters.size >= 1000 || list.some((a) => newest(a) > aft)) return Promise.resolve();
+  if (aft === null || aft > seq || aft < SEQ0 || waiters.size >= 1000 || list.some((a) => newest(a) > aft)) return Promise.resolve();
   return new Promise((done) => {
     const w = { pools: list, after: aft, done };
     w.t = setTimeout(() => { waiters.delete(w); done(); }, Math.max(0, Math.min(ms, 15000)));
@@ -426,7 +429,7 @@ function swaps(spec, after, who = 'viewer') {
   }
   if (!timer) { timer = setInterval(loop, 2000); loop(); }
   let aft = /^\d+$/.test(after || '') ? +after : null; // old block:log cursors restart from now
-  if (aft !== null && aft > seq) aft = 0; // a cursor from before a server restart: everything since the restart is new
+  if (aft !== null && (aft > seq || aft < SEQ0)) aft = SEQ0; // a cursor from before a server restart: everything since the restart is new
   // ts: the block time the pools' current prices are as of (now with the socket live, else the last block polled)
   const out = { head, ts: wsLive() ? chainNow() - 0.5 : from ? Math.min(est(from - 1), chainNow()) : Math.floor(now / 1000), now: chainNow(), cursor: String(aft ?? seq), pools: {}, events: [], error: lastErr || undefined,
     live: wsLive() ? 'websocket' : 'polling', waits: true };
