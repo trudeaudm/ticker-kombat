@@ -6,8 +6,8 @@
 // characters only the first time anyone hears it. New fighters and new lines need no change here.
 //
 // The API key stays on the server. So the endpoint can't be used as a free text-to-speech proxy:
-//  - text must be short and use only words the site itself can say: words in web/index.html (every template,
-//    name, nickname and move lives there), the live roster's names, and numbers;
+//  - text must be short and use only words the site itself can say: words in web/index.html and web/fighters.js
+//    (every template, name, nickname and move lives there), the live roster's names, and numbers;
 //  - uncached renders are rate limited per IP and capped per day in characters (VOICE_DAILY_CHARS).
 // Anything refused gets an error, and the browser falls back to its own speech for that beat.
 //
@@ -51,10 +51,12 @@ let vocab = null, vocabAt = 0;
 function siteWords() {
   if (vocab && Date.now() - vocabAt < 10 * 60 * 1000) return vocab;
   const v = new Set();
-  try {
-    const html = fs.readFileSync(path.join(__dirname, 'web', 'index.html'), 'utf8');
-    for (const w of html.toLowerCase().match(/[a-z][a-z']*/g) || []) v.add(w.replace(/'+$/, ''));
-  } catch (e) {}
+  for (const f of ['index.html', 'fighters.js']) { /* fighters.js holds every character's nickname and move names */
+    try {
+      const html = fs.readFileSync(path.join(__dirname, 'web', f), 'utf8');
+      for (const w of html.toLowerCase().match(/[a-z][a-z']*/g) || []) v.add(w.replace(/'+$/, ''));
+    } catch (e) {}
+  }
   vocab = v; vocabAt = Date.now();
   return v;
 }
