@@ -27,6 +27,7 @@
 // most of the keeper's gas. Filling an empty slot doesn't count. Rotation also pauses while the keeper wallet is under
 // its ETH reserve (keeper/gas.js), so it never retires a card it can't afford to replace.
 const { ethers } = require('ethers');
+const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 const { cardBook } = require('./cards');
 const { gasGuard } = require('./gas');
 
@@ -208,8 +209,8 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   };
 
   const tick = async () => {
-    if (busy) return;
-    busy = true;
+    if (busy || SD.stopping) return;
+    busy = true; SD.hold(1);
     try {
       const me = wallet.address.toLowerCase();
       let cur, own;
@@ -242,7 +243,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     } catch (e) {
       log('[rotate] error:', (e && (e.shortMessage || e.message)) || e);
     } finally {
-      busy = false;
+      busy = false; SD.hold(-1);
     }
   };
 

@@ -5,6 +5,7 @@
 // While Marathon is hidden on the site (MARATHON_VISIBLE unset), it only advances races that hold stakes, so an
 // empty race's odds marks every 2 minutes don't cost gas.
 const { ethers } = require('ethers');
+const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 
 const ABI = [
   'function dueRaces() view returns (uint256[])',
@@ -19,8 +20,8 @@ function startMarathonKeeper({ marathon, key, rpc = 'https://mainnet.base.org', 
   let busy = false, fails = 0;
   log(`[marathon] ${wallet.address} watching races at ${marathon}${onlyStaked ? ' (hidden on the site: only races with stakes are advanced)' : ''}`);
   const tick = async () => {
-    if (busy) return;
-    busy = true;
+    if (busy || SD.stopping) return;
+    busy = true; SD.hold(1);
     try {
       let ids = [...(await c.dueRaces())];
       if (onlyStaked && ids.length) {
@@ -38,7 +39,7 @@ function startMarathonKeeper({ marathon, key, rpc = 'https://mainnet.base.org', 
       fails++;
       if (fails <= 3 || fails % 10 === 0) log(`[marathon] error (${fails} in a row):`, (e && (e.shortMessage || e.message)) || e);
     } finally {
-      busy = false;
+      busy = false; SD.hold(-1);
     }
   };
   tick();

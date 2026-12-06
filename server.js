@@ -461,6 +461,13 @@ async function api(url, res) {
         return { rounds: process.env.ROUNDS.toLowerCase(), cards };
       }));
     }
+    if (url.pathname === '/api/deploy-ok') {
+      // Deploy window (deploy.js): true when no fight with USDC stakes is running or about to start. The deploy
+      // workflow (.github/workflows/deploy.yml) waits for this before it calls Render's deploy hook.
+      const body = await cached('deployOk', 5000, () => require('./deploy').deployOk({ rounds: process.env.ROUNDS, provider: baseProvider(),
+        book: process.env.ROUNDS ? require('./keeper/cards').cardBook(process.env.ROUNDS, baseProvider()) : null }));
+      return json(res, 200, body);
+    }
     if (url.pathname === '/api/hot') {
       // The hot fight: which card it is, the pair it wants now, and the heat ranking (last-5-min trades + $ volume).
       const R = require('./keeper/rotate');
@@ -551,9 +558,15 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
 };
 
-http.createServer((req, res) => {
+let draining = false; // set on SIGTERM: health turns 503 while the server finishes up
+const server = http.createServer((req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const url = new URL(req.url, 'http://x');
+  // Render's health check (render.yaml healthCheckPath): cheap, no upstream calls. 503 once a shutdown has begun.
+  if (url.pathname === '/healthz') {
+    return json(res, draining ? 503 : 200, { ok: !draining, boot: Math.floor(require('./deploy').BOOT / 1000), commit: process.env.RENDER_GIT_COMMIT || null,
+      keeperPasses: require('./keeper/shutdown').running });
+  }
   if (url.pathname.startsWith('/api/tester/')) return require('./testers').handle(req, res, url, json);
   if (url.pathname === '/api/plays') return json(res, 200, require('./testers').report());
   if (url.pathname === '/api/paymaster' || url.pathname === '/api/paymaster/client') return require('./paymaster').handle(req, res, url);
@@ -570,7 +583,32 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream' });
     res.end(buf);
   });
-}).listen(PORT, () => console.log('ticker-kombat on :' + PORT));
+});
+server.keepAliveTimeout = 15000; // longer than the 10s swap long poll, so a poll never lands on a closing socket
+server.listen(PORT, () => console.log('ticker-kombat on :' + PORT));
+
+// Graceful shutdown. Render sends SIGTERM when a deploy (or restart) stops this instance and SIGKILLs 30s later.
+// Keeper loops start no new pass, passes already sending a transaction get up to 20s to finish and write their
+// state, the tester log is saved, and the server stops taking new connections. Browsers ride through the gap
+// (their feeds retry and show RECONNECTING) and the keeper on the new instance scores any round it missed.
+let stoppingOnce = false;
+function shutdown(sig) {
+  if (stoppingOnce) return;
+  stoppingOnce = true;
+  draining = true;
+  const SD = require('./keeper/shutdown');
+  SD.stop();
+  console.log(`[shutdown] ${sig}: ${SD.running} keeper pass(es) running; finishing up`);
+  server.close(); // stop accepting; open requests (long polls end within 10s) finish on their own
+  const done = (clean) => {
+    try { if (require.cache[require.resolve('./testers')]) require('./testers').flush(); } catch (e) { /* best effort */ }
+    console.log(`[shutdown] ${clean ? 'keeper idle' : 'timed out waiting for the keeper'}; exiting`);
+    process.exit(0);
+  };
+  SD.idle(20000).then(done, () => done(false));
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 // One-minute USDC rounds need a snapshot every ~30s while a round with bets is running.
 // The keeper runs here when configured. Rounds nobody advances become refundable on their own.

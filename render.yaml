@@ -5,7 +5,11 @@ services:
     plan: starter # persistent disks need a paid instance
     buildCommand: npm install --omit=dev
     startCommand: node server.js
-    healthCheckPath: /
+    healthCheckPath: /healthz
+    # Deploys go out only between staked fights: .github/workflows/deploy.yml waits for /api/deploy-ok, then calls
+    # this service's deploy hook (secret RENDER_DEPLOY_HOOK). A service with a disk can't overlap two instances, so
+    # every deploy has a short gap; the workflow puts it where nobody with money on a fight is watching.
+    autoDeployTrigger: "off"
     disk:
       name: data
       mountPath: /var/data

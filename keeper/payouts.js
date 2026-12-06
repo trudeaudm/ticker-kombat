@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ethers } = require('ethers');
+const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 
 const ABI = [
   'function resultOf(uint256) view returns (uint8)',
@@ -151,8 +152,8 @@ function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainne
 
   let busy = false;
   const tick = async () => {
-    if (busy) return;
-    busy = true;
+    if (busy || SD.stopping) return;
+    busy = true; SD.hold(1);
     try {
       const latest = parseInt(await rawRpc('eth_blockNumber', []), 16);
       for (const b of books) {
@@ -177,7 +178,7 @@ function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainne
     } catch (e) {
       oops('tick', e);
     } finally {
-      busy = false;
+      busy = false; SD.hold(-1);
     }
   };
   tick();

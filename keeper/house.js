@@ -8,6 +8,7 @@
 // Logs: "[house] alive …" every 10 minutes with balances, "[house] … is one-sided" when it acts,
 // and "[house] <section> error" when an RPC call or transaction fails.
 const { ethers } = require('ethers');
+const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 const { cardBook } = require('./cards');
 const { gasGuard } = require('./gas');
 
@@ -112,8 +113,8 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
   };
 
   const tick = async () => {
-    if (busy) return;
-    busy = true;
+    if (busy || SD.stopping) return;
+    busy = true; SD.hold(1);
     try {
       await heartbeat();
       const now = Math.floor(Date.now() / 1000);
@@ -178,7 +179,7 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
         } catch (e) { /* not settled yet */ }
       }
     } finally {
-      busy = false;
+      busy = false; SD.hold(-1);
     }
   };
   tick();

@@ -386,8 +386,10 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  const sw=async(after,wait)=>{const r=await fetchT(`/api/swaps?pools=${spec.join(',')}${after?'&after='+after:''}${wait?'&wait='+wait:''}`,wait?(wait+6)*1000:6000);if(!r.ok)throw 0;return r.json()};
  const need=[SP[0][0].id,SP[1][0].id,...bside.keys()];
  const ok=j=>need.every(a=>j.pools[a]&&!j.pools[a].pending);
- let j;for(let i=0;i<14;i++){j=await sw('');if(ok(j))break;await new Promise(r=>setTimeout(r,700))}
- if(!ok(j))throw new Error('swap feed not ready: '+JSON.stringify(j.pools));
+ /* a server that answers gets ~10s to have the pools ready; one that doesn't answer (restarting for an update) gets a
+    minute, so a fight opened mid-deploy waits for it instead of giving up */
+ let j=null;const t0=Date.now();for(let i=0;i<14;){try{j=await sw('');if(ok(j))break;i++}catch(e){j=null;if(Date.now()-t0>60000)break}await new Promise(r=>setTimeout(r,j?700:2000))}
+ if(!j||!ok(j))throw new Error('swap feed not ready: '+JSON.stringify(j&&j.pools));
  /* price: each side moves from its starting dollar price by its pool's move times its bridge's move */
  const cur=[...usd],Q=[],rS=[1,1],rB=[1,1],p0=new Map();let cursor=j.cursor,on=true;
  for(const a of need){const p=j.pools[a]?.p;if(p>0)p0.set(a,p)}
@@ -403,7 +405,9 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  const sideAvg=(k,t0,t1)=>{const a=tkAvg(TL.get(SP[k][0].id),t0,t1);if(a==null||!BR[k])return a;const b=tkAvg(TL.get(BR[k]),t0,t1);return b==null?null:a+b};
  const rate=n=>pools.reduce((s,a)=>s+(n.pools[a]?.rate||0),0);
  /* long poll: the server answers the moment a trade lands (it hears them over a websocket), else after 8s */
- let gap=1000;(async()=>{while(on){await new Promise(r=>setTimeout(r,gap));gap=1000;try{const n=await sw(cursor,8);if(n.waits)gap=200;cursor=n.cursor||cursor;if(Number.isFinite(n.now))off=n.now-Date.now()/1000;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){}}})();
+ /* the server can be away for under a minute while an update goes live: keep the fight on screen, say RECONNECTING,
+    and carry on from where the new server's feed starts (it recognises the old cursor) */
+ let gap=1000,miss=0;(async()=>{while(on){await new Promise(r=>setTimeout(r,gap));gap=1000;try{const n=await sw(cursor,8);miss=0;if(n.waits)gap=200;cursor=n.cursor||cursor;if(Number.isFinite(n.now))off=n.now-Date.now()/1000;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){if(++miss>=2)src.label=`${opt.label} · RECONNECTING`;gap=Math.min(5000,1000*miss)}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
   next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift();if(!e||!(e.p>0))continue;
    /* stamp each tick change with its block's time (not when the feed got here), as the pool's oracle does */
@@ -2789,6 +2793,18 @@ if(/[?&]tkdebug\b/.test(location.search))window.__tk={get G(){return G},S,end,st
   try{const now=performance.now();drawFighter(def,now);drawFighter(atk,now);drawFighter(def,now);drawFighter(atk,now);cx.fillStyle=bg;cx.fillRect(0,0,VW,VH);cx.fillStyle='#e9eeff';cx.fillRect(0,440,VW,8);drawFighter(def,now);drawFighter(atk,now);
    if(u>=S_.c&&ut<240){G.imp=[{x:def._bx+def.dir*34,y:440+S_.lvl,t:ut,pow:block?.3:1,c:atk.f.c,blk:block,w:block?null:'POW!'}];drawImpacts()}}
   finally{cx=old;atk.stk=null;def.rx=null;def.blk=null;G.imp=[]}return c}}; /* test hook */ /* test hook */
+/* Site updates: this page never reloads itself. When the server is running a newer build than the one this page came
+   from, a small bar offers a refresh, and only while no fight is on screen (not watching, betting or mid-bout), so a
+   fight is never cut off. Purely a nicety: any failure here is ignored. */
+try{(()=>{let mine=null;const idle=()=>S.phase==='sel'&&!S.watch&&!S.replay;
+ const show=()=>{if(document.getElementById('updbar'))return;const b=document.createElement('div');b.id='updbar';
+  b.style.cssText='position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9999;background:#0b1f5c;color:#fff;border:1px solid #ffd23f;border-radius:10px;padding:8px 12px;font:600 13px system-ui,sans-serif;box-shadow:0 4px 18px #0008;display:flex;gap:10px;align-items:center';
+  b.innerHTML='New version of the arena is ready <button style="background:#ffd23f;color:#00113d;border:0;border-radius:6px;padding:4px 10px;font-weight:700;cursor:pointer">Refresh</button><button aria-label="Later" style="background:none;color:#fff;border:0;cursor:pointer;font-size:15px">\u00d7</button>';
+  const [go,later]=b.querySelectorAll('button');go.onclick=()=>{if(idle())location.reload()};later.onclick=()=>b.remove();document.body.appendChild(b)};
+ const chk=async()=>{try{const j=await (await fetch('/healthz',{cache:'no-store',signal:AbortSignal.timeout(5000)})).json();if(!j||!j.commit)return;
+  if(!mine){mine=j.commit;return}const bar=document.getElementById('updbar');
+  if(j.commit!==mine&&idle())show();else if(bar&&!idle())bar.remove()}catch(e){}};
+ chk();setInterval(chk,90000)})()}catch(e){}
 }
 </script>
 
