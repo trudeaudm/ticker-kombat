@@ -449,13 +449,14 @@ async function api(url, res) {
         const SP = require('./keeper/stoppage');
         const kd = await SP.supportsKnockdowns(process.env.ROUNDS, baseProvider()); // knockdowns scored onchain
         const wild = await SP.supportsWildcardKnockdowns(process.env.ROUNDS, baseProvider()); // ...on wildcards too
+        const lk = await SP.supportsMidRoundKo(process.env.ROUNDS, baseProvider()); // a round ends the second its lead reaches the KO
         const hot = require('./keeper/rotate').hotInfo(); // the hot fight: the two stocks trading hardest right now
         const hotI = hot.rounds === process.env.ROUNDS.toLowerCase() ? hot.card : null;
         for (const k of await book.live()) {
           const [bridgeA, bridgeB] = await book.bridges(k.i);
           const has = SP.cardHasKo(k, wild); // an older contract ignores a wildcard's ko: show it as no KO
           cards.push({ i: k.i, A: k.A || 'A', B: k.B || 'B', bo: k.bo, ko: has ? Number(k.ko) / 1e12 : 0, poolA: k.poolA, poolB: k.poolB, bridgeA, bridgeB,
-            kd: kd && has, hot: k.i === hotI });
+            kd: kd && has, lk: lk && has, hot: k.i === hotI });
         }
         cards.sort((a, b) => b.hot - a.hot); // the hot fight first
         return { rounds: process.env.ROUNDS.toLowerCase(), cards };

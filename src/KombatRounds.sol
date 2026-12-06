@@ -32,7 +32,8 @@ interface IV3Pool {
 ///   Single-round cards (bo = 1, wildcards): one round decides it.
 ///   Best-of-three cards (bo = 3, main card):
 ///     wagers 5:00 | R1 1:00 | break 1:00 (wagers) | R2 1:00 | break 1:00 (wagers) | R3 1:00
-///   First to two round wins takes it. A round won by `ko` or more is a knockout and ends the fight.
+///   First to two round wins takes it. A lead of `ko` or more is a knockout and ends the fight: at the bell, or the
+///   very second it is reached mid-round (the lead so far, start price to the last SPOT seconds, as the round is scored).
 ///   Any card with a `ko` lead (wildcards too, with their own value) also has knockdowns, TKOs and one-hit KOs.
 ///   A fight that ends level on rounds (e.g. 1-1 and a drawn round) goes to the side with the larger
 ///   total margin across all its rounds; only an exact tie is refunded.
@@ -128,7 +129,7 @@ contract KombatRounds {
     mapping(uint256 => mapping(address => bool)) public claimed;
     uint256 public feesOwed;
     mapping(uint256 => uint64) public settledAt;
-    /// @notice How a fight was stopped: 0 not stopped (decision, refund or pending), 1 KO on a round's score,
+    /// @notice How a fight was stopped: 0 not stopped (decision, refund or pending), 1 KO on the lead (at the bell or mid-round),
     ///         2 TKO (knocked down and not up within the count), 3 one-hit KO.
     mapping(uint256 => uint8) public finishKind;
     /// @notice Knockdown rules (any card with a KO lead, main or wildcard), in basis points of the card's KO lead and seconds.
@@ -141,6 +142,8 @@ contract KombatRounds {
     uint8 public oneWin = 2;
     /// @notice Wildcards (one round) take a KO lead and knockdowns too, with their own per-card `ko` (0 = none).
     bool public constant wildcardKnockdowns = true;
+    /// @notice A round ends the second its running lead reaches the KO (not only at the bell). See `_scan`.
+    bool public constant midRoundKo = true;
 
     event CardLive(uint256 indexed card, bool live);
     event CardAdded(uint256 indexed card, address poolA, address poolB, bytes8 tickA, bytes8 tickB, uint8 bo, uint64 ko);
@@ -148,7 +151,7 @@ contract KombatRounds {
     event Snapped(uint256 indexed id, uint8 round, uint8 stage, uint64 t);
     event RoundDone(uint256 indexed id, uint8 round, int256 scoreA, int256 scoreB, uint8 winsA, uint8 winsB);
     event Settled(uint256 indexed id, uint8 result, bool ko);
-    /// @param kind 2 TKO, 3 one-hit KO; second is the second of the round's scoring minute; loser 1 = A, 2 = B
+    /// @param kind 1 KO (the lead reached the card's KO mid-round), 2 TKO, 3 one-hit KO; second is the second of the round's scoring minute; loser 1 = A, 2 = B
     event Stoppage(uint256 indexed id, uint8 round, uint8 kind, uint8 second, uint8 loser);
     event Claimed(uint256 indexed id, address indexed who, uint256 amount);
     event DeliveryFailed(uint256 indexed id, address indexed who, uint256 amount);
@@ -476,7 +479,7 @@ contract KombatRounds {
         }
     }
 
-    /// @notice Permissionless. Stops the fight now if the round being fought already holds a TKO or a one-hit KO
+    /// @notice Permissionless. Stops the fight now if the round being fought already holds a KO lead, a TKO or a one-hit KO
     ///   at or before second `sec` (0-59) of its scoring minute, by the same per-second rules the round's checkpoint
     ///   applies (so calling it early never changes a result, only when it lands). Reverts with NoStoppage
     ///   otherwise, so the keeper can try it as a free eth_call first. A missed stoppage is still found when the
@@ -605,7 +608,7 @@ contract KombatRounds {
         }
     }
 
-    /// @dev Scores a finished round's minute second by second for a TKO or one-hit KO; stops the fight on one.
+    /// @dev Scores a finished round's minute second by second for a mid-round KO, TKO or one-hit KO; stops the fight on one.
     function _stoppedIn(uint256 id, Fight storage f, Card storage c, uint256 s) internal returns (bool) {
         if (c.ko == 0) return false;
         (bool ok, int256[] memory lead) = _lead(c, s, 2 * LEG);
@@ -628,7 +631,10 @@ contract KombatRounds {
     ///   one-hit KO: the lead swings oneBps of the KO against a fighter within oneWin seconds: over.
     ///   knockdown: kdBps within kdWin seconds: down. Up if the lead comes back upBps from where they landed within
     ///   countSecs seconds, else TKO. A count still running when the minute ends is saved by the bell.
-    /// @return kind 0 nothing, 2 TKO, 3 one-hit KO; the second it happened; whether A is the one stopped
+    ///   mid-round KO: from second 2*SPOT-1 on, the lead so far (the last SPOT seconds' average against the first
+    ///   SPOT seconds', exactly how the round is scored at the bell) reaches the KO: the trailer is out. The bell
+    ///   second itself is left to `_roundDone`, which scores it and calls the KO there as before.
+    /// @return kind 0 nothing, 1 KO, 2 TKO, 3 one-hit KO; the second it happened; whether A is the one stopped
     function _scan(int256[] memory lead, uint256 ko) internal view returns (uint8, uint256, bool) {
         bool down;
         bool downA;
@@ -637,6 +643,8 @@ contract KombatRounds {
         for (uint256 i = 1; i < lead.length; i++) {
             (bool hit, bool hitA) = _hit(lead, i, ko, oneWin, oneBps);
             if (hit) return (3, i, hitA);
+            (hit, hitA) = _koSoFar(lead, i, ko);
+            if (hit) return (1, i, hitA);
             if (down) {
                 if (_atLeast(downA ? lead[i] - level : level - lead[i], ko, upBps)) down = false;
                 else if (i - downAt >= countSecs) return (2, i, downA);
@@ -646,6 +654,17 @@ contract KombatRounds {
             if (hit) (down, downA, downAt, level) = (true, hitA, i, lead[i]);
         }
         return (0, 0, false);
+    }
+
+    /// @dev Mid-round KO at second i (2*SPOT-1 <= i < the bell second): the lead so far, scored like the round (the
+    ///   last SPOT seconds' average against the first SPOT seconds'), is at least the KO. Returns whether A is the one out.
+    function _koSoFar(int256[] memory lead, uint256 i, uint256 ko) internal pure returns (bool, bool) {
+        if (i < 2 * SPOT - 1 || i >= 2 * LEG - 1) return (false, false);
+        int256 run; // ticks x SPOT
+        for (uint256 j; j < SPOT; j++) run += lead[i - j] - lead[j];
+        if (_atLeast(run, ko * SPOT, 10_000)) return (true, false);
+        if (_atLeast(-run, ko * SPOT, 10_000)) return (true, true);
+        return (false, false);
     }
 
     /// @dev Did the lead swing at least bps of the KO against a fighter at second i, over the previous `win`

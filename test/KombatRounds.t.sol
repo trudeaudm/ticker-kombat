@@ -796,4 +796,69 @@ contract KombatRoundsTest {
         kr.stoppage(id, 30);
         _eq(kr.finishKind(id), 3, "one-hit KO through the bridge");
     }
+
+    /// NVDA climbs 25 ticks every 2 seconds from second 10: no knockdown (25 < 33 of a 100-tick KO), but the lead so
+    /// far (last 5 seconds against the first 5) reaches 100 ticks at second 19.
+    function _climb(uint256 s) internal {
+        for (uint256 i; i < 5; i++) _at(s + 10 + 2 * i, 1000 + int256(25 * (i + 1)), -2000);
+    }
+
+    function test_midRoundKoEndsTheRoundThatSecond() public {
+        require(kr.midRoundKo(), "flag");
+        (uint256 id, uint256 s) = _staked();
+        _climb(s);
+        vm.warp(s + 20);
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 18); // the 5-second average isn't there yet at 18
+        kr.stoppage(id, 19);
+        (uint8 round, uint8 wa,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA by KO, mid-round");
+        require(ko, "KO");
+        _eq(kr.finishKind(id), 1, "KO on the lead");
+        _eq(round, 1, "round 1");
+        _eq(wa, 0, "a stoppage, not a scored round");
+        (uint256 cur,) = kr.current(bo3);
+        _eq(cur, 1, "card moved on");
+    }
+
+    function test_midRoundKoStandsWhenTheKeeperIsLate() public {
+        (uint256 id, uint256 s) = _staked();
+        _climb(s);
+        for (uint256 i; i < 6; i++) _at(s + 22 + i, 1105 - int256(20 * i), -2000); // slides back to ~level by the bell
+        vm.warp(s + 60);
+        _cp(id);
+        (,,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "the KO at second 19 stands");
+        require(ko, "KO");
+        _eq(kr.finishKind(id), 1, "KO on the lead");
+    }
+
+    function test_leadTouchingTheKoForAMomentIsNotOne() public {
+        (uint256 id, uint256 s) = _staked();
+        for (uint256 i; i < 4; i++) _at(s + 10 + 2 * i, 1000 + int256(25 * (i + 1)), -2000); // 100 at second 16
+        for (uint256 i; i < 5; i++) _at(s + 18 + i, 1080 - int256(20 * i), -2000); // straight back down
+        vm.warp(s + 60);
+        _cp(id);
+        (uint8 round,,, uint8 res,) = _f(id);
+        _eq(res, 0, "the 5-second average never reached the KO");
+        _eq(kr.finishKind(id), 0, "none");
+        _eq(round, 1, "round scored");
+    }
+
+    function test_koReachedAtTheBellIsScoredByTheRound() public {
+        (uint256 id, uint256 s) = _staked();
+        for (uint256 i; i < 3; i++) _at(s + 51 + 2 * i, 1000 + int256(25 * (i + 1)), -2000);
+        _at(s + 57, 1100, -2000);
+        _at(s + 58, 1125, -2000); // the average reaches 100 only in the last second
+        vm.warp(s + 59);
+        vm.expectRevert(KombatRounds.NoStoppage.selector);
+        kr.stoppage(id, 58);
+        vm.warp(s + 60);
+        _cp(id);
+        (, uint8 wa,, uint8 res, bool ko) = _f(id);
+        _eq(res, 1, "NVDA");
+        require(ko, "KO at the bell");
+        _eq(wa, 1, "scored as a round");
+        _eq(kr.finishKind(id), 1, "KO");
+    }
 }

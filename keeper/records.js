@@ -88,11 +88,16 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const A = b8(tA), B = b8(tB);
     const [sa, sb] = await Promise.all([sidePools(A, poolA), sidePools(B, poolB)]);
     const br = await book.bridges(Number(card)); // a side quoted in WETH / cbBTC is priced in dollars through its bridge pool
-    let kd = false; // knockdowns scored onchain: main cards (best of 3 with a KO line) on a contract that has them
-    try { kd = Number(bo) === 3 && ko > 0n && await require('./stoppage').supportsKnockdowns(rounds, provider); } catch (e) { /* unknown: replays show no knockdowns */ }
+    let kd = false, lk = false; // knockdowns (and mid-round KOs) scored onchain: cards with a KO line on a contract that has them
+    try {
+      const SP = require('./stoppage');
+      const has = SP.cardHasKo({ bo: Number(bo), ko }, await SP.supportsWildcardKnockdowns(rounds, provider)); // wildcards too, on newer contracts
+      kd = has && await SP.supportsKnockdowns(rounds, provider);
+      lk = has && await SP.supportsMidRoundKo(rounds, provider);
+    } catch (e) { /* unknown: replays show no knockdowns */ }
     const rec = {
       id: id.toString(), file: fileOf(id, rounds), card: Number(card), index: Number(id & ((1n << 64n) - 1n)), contract: rounds,
-      A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12, kd,
+      A, B, poolA: poolA.toLowerCase(), poolB: poolB.toLowerCase(), bo: Number(bo), koLead: Number(ko) / 1e12, kd, lk,
       stocks: { A: sa.stock, B: sb.stock }, watched: { A: sa.ids, B: sb.ids }, bridges: { A: br[0], B: br[1] }, startedAt: new Date().toISOString(), startBlock: await provider.getBlockNumber(),
       rules: 'Arena moves use web/index.html tick(): jab if |gap change| <= min(KO/130, 0.35 x recent avg), special if > 17% of KO or a 3.5x spike, else punch. Each side watches only its scored pool (the card poolA/poolB), the same pool the contract scores.',
       states: [], trades: [], chain: [], final: null,

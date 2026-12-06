@@ -1,4 +1,5 @@
-// Early stoppages for KombatRounds: ends a fight the moment its pools show a TKO or one-hit KO, instead of when
+// Early stoppages for KombatRounds: ends a fight the moment its pools show a TKO or one-hit KO (and, on contracts
+// with midRoundKo(), a lead that reaches the card's KO mid-round), instead of when
 // the round's minute is over. The contract decides (stoppage(id, second) re-reads the pools' per-second oracle
 // history and reverts with NoStoppage unless the rules are met), so the keeper can only bring a stoppage
 // forward, never invent or hide one. Each check is a free eth_call; a transaction goes out only when the
@@ -11,6 +12,7 @@ const ABI = [
   'function stoppage(uint256 id, uint256 sec)',
   'function kdBps() view returns (uint16)',
   'function wildcardKnockdowns() view returns (bool)',
+  'function midRoundKo() view returns (bool)',
   'function finishKind(uint256) view returns (uint8)',
 ];
 const LEG = 30, BREAK = 60;
@@ -40,6 +42,16 @@ async function supportsWildcardKnockdowns(rounds, provider) {
     wildSupport.set(k, new ethers.Contract(rounds, ABI, provider).wildcardKnockdowns().then((v) => !!v, () => false));
   }
   return wildSupport.get(k);
+}
+
+/** Does this contract end a round the second its lead reaches the KO (not only at the bell)? Dec 6 2026 on. Cached. */
+const lkoSupport = new Map();
+async function supportsMidRoundKo(rounds, provider) {
+  const k = rounds.toLowerCase();
+  if (!lkoSupport.has(k)) {
+    lkoSupport.set(k, new ethers.Contract(rounds, ABI, provider).midRoundKo().then((v) => !!v, () => false));
+  }
+  return lkoSupport.get(k);
 }
 
 const wildOf = new WeakMap(); // contract object -> Promise<bool>, asked once per keeper
@@ -98,4 +110,4 @@ async function wouldStop(rounds, provider, id, sec) {
   }
 }
 
-module.exports = { checkStoppages, wouldStop, supportsKnockdowns, supportsWildcardKnockdowns, cardHasKo, latestSecond, ABI };
+module.exports = { checkStoppages, wouldStop, supportsKnockdowns, supportsWildcardKnockdowns, supportsMidRoundKo, cardHasKo, latestSecond, ABI };

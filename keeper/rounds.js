@@ -58,6 +58,9 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
       if (!on) return;
       kd = true;
       log('[keeper] knockdowns on: checking for early stoppages');
+      require('./stoppage').supportsMidRoundKo(rounds, provider).then((lk) => {
+        if (lk) log('[keeper] mid-round KOs on: a round ends the second its lead reaches the KO');
+      }, () => {});
       if (everyMs > 2000) { clearInterval(timer); timer = setInterval(tick, 2000); }
     });
   }
