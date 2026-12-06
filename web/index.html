@@ -119,6 +119,20 @@ main{padding-block:16px 40px}
 .wbet button{min-height:40px;font-size:13px}
 .wbet .chip{min-height:30px;font-size:10px;padding:0 8px}
 @media(max-width:600px){.wbet{position:static;margin-top:8px;max-width:none}}
+/* desktop: a compact strip in the bottom bar between FIGHT CARDS and SHARE/CHEER, so the ring and the bell countdown stay visible */
+@media(min-width:601px){.wbet{left:150px;right:240px;bottom:8px;max-width:none;margin:0;padding:4px 8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px 8px;border-radius:10px}
+ .wbet>p.mono{margin:0!important;font-size:9px;line-height:1.35}
+ .wbet>p.mono:first-child{flex:0 1 auto;max-width:118px;text-align:left;font-size:8px}
+ .wbet>p.mono:not(:first-child){flex:1 1 100%}
+ .wbet>.pnote{display:none}
+ .wbet .row{gap:5px;margin:0!important;flex-wrap:nowrap}
+ .wbet button{min-height:30px;font-size:10px;padding:0 7px;white-space:nowrap}
+ .wbet .chip{min-height:19px;font-size:8px;padding:0 5px}
+ .wbet .row:has(.chip){display:grid;grid-template-columns:1fr 1fr;gap:3px}
+ .stage{container-type:inline-size}}
+@container (max-width:1060px){@media(min-width:601px){.wbet button:not(.chip){white-space:normal;max-width:126px;line-height:1.15;font-size:9px;padding:2px 5px}.wbet>p.mono:first-child{max-width:88px}}}
+@media(min-width:601px){
+ .wbet>p.mono:not(:first-child){font-size:8px}}
 .res .big{font:400 clamp(34px,7vw,64px)/1 Bungee,sans-serif;color:var(--y);text-shadow:4px 4px 0 var(--red);margin:4px 0 8px}
 .res .line{font:12px/1.8 'Press Start 2P',monospace;color:#fff}
 .res .row{justify-content:center;margin-top:14px}
@@ -2170,7 +2184,7 @@ function stakeLine(c,s){const m=MY[s.id.toString()];if(!m||m.aA+m.aB===0n)return
 /* Button text: what this stake returns if its side wins, right now (same shared-pool math as the contract's claimable). */
 const oddsTxt=(c,s,k,v)=>{const x=paysX(s,k,v);return x>0?` · pays ~${usd(BigInt(Math.floor(x*v*1e6)))} (${x.toFixed(2)}x) now`:''};
 /* Shared pool: say plainly that the multiplier is a snapshot. */
-const poolNote=()=>`<p class="mono" style="color:var(--mute);margin:4px 0 0;font-size:11px">Shared pool: winners split the pot by stake. Payouts shown are right now and change as bets come in.</p>`;
+const poolNote=()=>`<p class="mono pnote" style="color:var(--mute);margin:4px 0 0;font-size:11px">Shared pool: winners split the pot by stake. Payouts shown are right now and change as bets come in.</p>`;
 const inFight=(c,s)=>{const k=phaseOf(c,s).k;return(k==='live'||k==='break')&&s.amtA>0n&&s.amtB>0n};
 function cardLine(c,s){const P=phaseOf(c,s),lead=c.bo===3?' · '+leadOf(c,s):'';
  if(P.k==='pre')return `wagers open until its bell`; /* each card shows its own countdown */
@@ -2436,7 +2450,7 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
   const lead=P.k==='pre'?'BEFORE THE BELL':!scored?`BREAK · SCORING ROUND ${P.r}…`:'BREAK · '+leadOf(c,s).toUpperCase();
   const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>scored?oddsTxt(c,s,k,RS.v):'';myStake(s.id);
   const RL=P.k==='break'?roundsLine(c,s.id):'';
-  const h=`<p class="mono">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>${RL?`<p class="mono" style="color:#fff">${RL}</p>`:''}
+  const h=`<p class="mono" title="Shared pool: winners split the pot by stake. Payouts shown are right now and change as bets come in.">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>${RL?`<p class="mono" style="color:#fff">${RL}</p>`:''}
    <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>${poolNote()}
    <div class="row" style="margin-top:6px">${[0.1,1,5,10].map(v=>`<button class="chip${v===RS.v?' on':''}" data-wv="${v}">${amt(v)}</button>`).join('')}</div>${stakeLine(c,s)}`;
   el.hidden=false;
