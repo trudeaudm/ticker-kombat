@@ -23,7 +23,8 @@ const ALLOW = new Set([
   '0xc2e3f3a25e89b09bed63c0c06f8342c9b2868298', // KombatRounds (single-pool start-to-end scoring, retired)
   '0x90e3f99a9151aee3f72a23651890991b74dbc8b2', // KombatRounds (rotating cards, WETH bridge pools, retired: claims)
   '0x010dbe357455a08693b4d13ed6784e7a934b8910', // KombatRounds (equal shares, 5% fee, retired: claims)
-  '0x80da8bf62091a2a3346d8010c785b82d355942c4', // KombatRounds (knockdowns)
+  '0x80da8bf62091a2a3346d8010c785b82d355942c4', // KombatRounds (knockdowns, retired: claims)
+  '0xbafdca1211f86f955b56ceaa56093136c82e9d3f', // KombatRounds (mid-round KOs, wildcard knockdowns)
   '0xa6f810a42b577e76ffb2f0e9542c2223b18232b7', // KombatMarathon (auto-payouts)
   '0xfe70f02c632d819d6e63c13b95d0097d0bd4868e', // StockSwapper (stock rewards)
   '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', // USDC on Base
