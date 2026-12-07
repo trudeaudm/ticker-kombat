@@ -5,14 +5,14 @@ const fs = require('fs');
 const path = require('path');
 const { parse, describe, render } = require('../fightlink');
 
-const LIVE = '0x80da8bf62091a2a3346d8010c785b82d355942c4';
+const LIVE = '0xbafdca1211f86f955b56ceaa56093136c82e9d3f';
 const OLD = '0x90e3f99a9151aee3f72a23651890991b74dbc8b2';
 
 test('parse: card, card/fight, tag/card/fight', () => {
   assert.deepStrictEqual(parse('/fight/2'), { rounds: LIVE, card: 2, idx: null });
   assert.deepStrictEqual(parse('/fight/2/17/'), { rounds: LIVE, card: 2, idx: 17 });
   assert.deepStrictEqual(parse('/fight/90e3f9/1/5'), { rounds: OLD, card: 1, idx: 5 });
-  assert.deepStrictEqual(parse('/fight/0x80da8b/0/0'), { rounds: LIVE, card: 0, idx: 0 });
+  assert.deepStrictEqual(parse('/fight/0xbafdca/0/0'), { rounds: LIVE, card: 0, idx: 0 });
   for (const bad of ['/fight', '/fight/', '/fight/x', '/fight/1/y', '/fight/zzzzzz/1/2', '/fight/abcdef/1/2', '/fight/1/2/3/4'])
     assert.strictEqual(parse(bad), null, bad);
 });
@@ -34,16 +34,16 @@ test('render: preview tags, Farcaster button and boot data', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
   const out = render(html, { rounds: LIVE, card: 2, idx: null }, { ...base, A: 'A"<b>' });
   assert.match(out, /<title>A&quot;&lt;b&gt; vs SNDK: who you got\? · Ticker Kombat<\/title>/);
-  assert.match(out, /<meta property="og:url" content="https:\/\/www\.tkombat\.com\/fight\/80da8b\/2\/17">/);
+  assert.match(out, /<meta property="og:url" content="https:\/\/www\.tkombat\.com\/fight\/bafdca\/2\/17">/);
   assert.match(out, /<meta name="twitter:title" content="A&quot;&lt;b&gt; vs SNDK: who you got\?">/);
   const fc = /<meta name="fc:miniapp" content='([^']*)'>/.exec(out);
   const j = JSON.parse(fc[1]);
-  assert.strictEqual(j.button.action.url, 'https://www.tkombat.com/fight/80da8b/2/17');
+  assert.strictEqual(j.button.action.url, 'https://www.tkombat.com/fight/bafdca/2/17');
   assert.strictEqual(j.button.title, 'Watch the fight');
-  assert.match(out, /<meta property="og:image" content="https:\/\/www\.tkombat\.com\/og\/fight\/80da8b\/2\/17\.png\?v=[\w-]+">/);
-  assert.match(out, /<meta name="twitter:image" content="https:\/\/www\.tkombat\.com\/og\/fight\/80da8b\/2\/17\.png/);
-  assert.match(j.imageUrl, /^https:\/\/www\.tkombat\.com\/og\/fight\/80da8b\/2\/17\.gif\?v=/);
-  assert.match(out, /window\.TKFIGHT=\{"c":"0x80da8b[0-9a-f]+","card":2,"idx":17\}/);
+  assert.match(out, /<meta property="og:image" content="https:\/\/www\.tkombat\.com\/og\/fight\/bafdca\/2\/17\.png\?v=[\w-]+">/);
+  assert.match(out, /<meta name="twitter:image" content="https:\/\/www\.tkombat\.com\/og\/fight\/bafdca\/2\/17\.png/);
+  assert.match(j.imageUrl, /^https:\/\/www\.tkombat\.com\/og\/fight\/bafdca\/2\/17\.gif\?v=/);
+  assert.match(out, /window\.TKFIGHT=\{"c":"0xbafdca[0-9a-f]+","card":2,"idx":17\}/);
   // no chain answer: still a working page for the card's current fight
   const plain = render(html, { rounds: LIVE, card: 2, idx: null }, null);
   assert.match(plain, /og:url" content="https:\/\/www\.tkombat\.com\/fight\/2"/);
