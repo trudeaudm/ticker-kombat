@@ -63,6 +63,17 @@ const cardHasKo = (k, wild) => k.ko > 0n && (k.bo === 3 || !!wild);
  * One pass: for each live main card whose staked fight is in a scoring minute, ask the contract whether it has
  * a stoppage up to the latest finished second, and send it if so. `state` keeps the last second tried per fight.
  */
+const odd = new Set(); // fights whose stoppage check failed oddly (logged once)
+
+// The arena's /api/stoppage check can see a stoppage before the keeper's own pass does (a pass may be busy with
+// another card's checkpoint). The keeper registers a sender here; a yes from the arena's check asks it to send now.
+const senders = new Map(); // rounds address (lowercase) -> (id, sec) => Promise
+function onStoppage(rounds, fn) { senders.set(String(rounds).toLowerCase(), fn); }
+function nudge(rounds, id, sec) {
+  const fn = senders.get(String(rounds).toLowerCase());
+  if (fn) Promise.resolve().then(() => fn(BigInt(id), BigInt(sec))).catch(() => {});
+}
+
 async function checkStoppages({ contract, provider, book, state, log = console.log }) {
   if (!wildOf.has(contract)) {
     wildOf.set(contract, typeof contract.wildcardKnockdowns === 'function' ? contract.wildcardKnockdowns().then((v) => !!v, () => false) : Promise.resolve(false));
@@ -86,7 +97,11 @@ async function checkStoppages({ contract, provider, book, state, log = console.l
     try {
       await contract.stoppage.staticCall(id, sec);
     } catch (e) {
-      continue; // NoStoppage (or the RPC hiccuped: the next pass tries again)
+      // NoStoppage (or the RPC hiccuped: the next pass tries again). Anything but a plain revert is logged, once a fight.
+      if (!(e && (e.code === 'CALL_EXCEPTION' || /revert/i.test(String(e.message)))) && !odd.has(key)) {
+        odd.add(key); log(`[keeper] stoppage check ${key} at second ${sec} failed:`, (e && (e.shortMessage || e.message)) || e);
+      }
+      continue;
     }
     const est = await contract.stoppage.estimateGas(id, sec);
     const tx = await contract.stoppage(id, sec, { gasLimit: (est * 3n) / 2n + 50000n });
@@ -114,6 +129,7 @@ async function wouldStop(rounds, provider, id, sec) {
   } catch (e) { /* couldn't read the fight: ask the stoppage itself below */ }
   try {
     await c.stoppage.staticCall(BigInt(id), BigInt(sec));
+    nudge(rounds, id, sec); // the contract would stop it: make sure the keeper sends it now
     return true;
   } catch (e) {
     if (e && (e.code === 'CALL_EXCEPTION' || /revert/i.test(String(e.message)))) return false;
@@ -121,4 +137,4 @@ async function wouldStop(rounds, provider, id, sec) {
   }
 }
 
-module.exports = { checkStoppages, wouldStop, supportsKnockdowns, supportsWildcardKnockdowns, supportsMidRoundKo, cardHasKo, latestSecond, ABI };
+module.exports = { checkStoppages, wouldStop, onStoppage, nudge, supportsKnockdowns, supportsWildcardKnockdowns, supportsMidRoundKo, cardHasKo, latestSecond, ABI };

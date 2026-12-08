@@ -32,7 +32,10 @@ async function scoreTo({ c, provider, card, start, sec, head }) {
   const [poolA, poolB] = await c.getCard(card);
   let br = [ethers.ZeroAddress, ethers.ZeroAddress];
   try { br = await c.getBridges(card); } catch (e) { /* contracts before bridges */ }
-  const at = [start, start + SPOT, start + sec + 1 - SPOT, start + sec + 1]; // the seconds the contract averages
+  // the seconds the contract averages: first 5s against the 5s up to the stop. A stop before second 9 (a knockdown or
+  // one-hit KO right after the bell) would make those windows overlap, so there it is the first second against the stop second.
+  const w = sec + 1 - SPOT >= SPOT ? SPOT : 1;
+  const at = [start, start + w, start + sec + 1 - w, start + sec + 1];
   const ago = at.map((t) => head.timestamp - t);
   if (ago.some((x) => x < 0)) return null;
   const side = async (pool, bridge) => {
@@ -44,7 +47,7 @@ async function scoreTo({ c, provider, card, start, sec, head }) {
       x = x.map((v, i) => v + (inv ? -BigInt(tc[i]) : BigInt(tc[i])));
     }
     // average tick at each end; one tick is a 1e-4 move, as the contract scores it
-    return (Number(x[3] - x[2]) / SPOT - Number(x[1] - x[0]) / SPOT) * 1e-4;
+    return (Number(x[3] - x[2]) / w - Number(x[1] - x[0]) / w) * 1e-4;
   };
   const [a, b] = await Promise.all([side(poolA, br[0]), side(poolB, br[1])]);
   return Number.isFinite(a) && Number.isFinite(b) ? { a, b } : null;

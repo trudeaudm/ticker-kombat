@@ -52,6 +52,32 @@ function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 
       busy = false; SD.hold(-1);
     }
   };
+  // A stoppage the arena's check already saw (keeper/stoppage.js nudge): send it right away when the keeper is idle,
+  // else on the next pass. One try per fight and second.
+  const nudged = new Set();
+  require('./stoppage').onStoppage(rounds, async (id, sec) => {
+    const k = `${id}:${sec}`;
+    if (!kd || nudged.has(k) || SD.stopping) return;
+    nudged.add(k);
+    if (nudged.size > 200) nudged.delete(nudged.values().next().value);
+    for (let n = 0; busy && n < 20; n++) await new Promise((r) => setTimeout(r, 250));
+    if (busy) return; // the pass in flight will find it
+    busy = true; SD.hold(1);
+    try {
+      const f = await c.getFight(id);
+      if (Number(f.result) !== 0) return;
+      await c.stoppage.staticCall(id, sec);
+      const est = await c.stoppage.estimateGas(id, sec);
+      const tx = await c.stoppage(id, sec, { gasLimit: (est * 3n) / 2n + 50000n });
+      log(`[keeper] stoppage ${id} at second ${sec} (arena check) tx ${tx.hash}`);
+      await tx.wait(1, 30000);
+      quietUntil = Date.now() + 3000;
+    } catch (e) {
+      /* already stopped, or the next pass sends it */
+    } finally {
+      busy = false; SD.hold(-1);
+    }
+  });
   tick();
   let timer = setInterval(tick, everyMs);
   if (stoppage) {
