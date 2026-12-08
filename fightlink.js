@@ -17,6 +17,7 @@ const ABI = [
   'function getCard(uint256) view returns (address poolA, address poolB, bytes8 tickA, bytes8 tickB, bool live, uint8 bo, uint64 ko)',
   'function current(uint256) view returns (uint256 cur, uint256 bell)',
   'function getFight(uint256) view returns (tuple(uint128 amtA, uint128 amtB, uint128 shA, uint128 shB, uint8 round, uint8 stage, uint8 winsA, uint8 winsB, uint8 result, bool ko, uint64 bell, int256 lastA, int256 lastB))',
+  'function finishKind(uint256) view returns (uint8)',
 ];
 
 const tagOf = (addr) => String(addr).toLowerCase().slice(2, 8);
@@ -44,6 +45,8 @@ function parse(pathname) {
   return { rounds, card, idx };
 }
 
+/** How a stopped fight ended, in words: the ko flag alone is true for a KO, a TKO and a one-hit KO. */
+const byKo = (kind) => (kind === 'tko' ? ' by TKO' : kind === 'out' ? ' by KO (one hit)' : ' by KO');
 const usd = (n) => '$' + (n >= 100 ? n.toFixed(0) : n.toFixed(2));
 
 /** What the link preview says about a fight, read from the contract (cached briefly). */
@@ -60,7 +63,10 @@ async function info(provider, { rounds, card, idx }) {
   const f = await c.getFight((BigInt(card) << 64n) | BigInt(idx));
   const v = { rounds, card, idx, A: b8(k.tickA) || 'A', B: b8(k.tickB) || 'B', live: k.live, bo: Number(k.bo),
     amtA: Number(f.amtA) / 1e6, amtB: Number(f.amtB) / 1e6, round: Number(f.round), winsA: Number(f.winsA), winsB: Number(f.winsB),
-    result: Number(f.result), ko: f.ko, bell: Number(f.bell) };
+    result: Number(f.result), ko: f.ko, bell: Number(f.bell), kind: '' };
+  if (f.ko) { // KO, TKO or one-hit KO: the ko flag is true for all three
+    try { v.kind = ['', 'ko', 'tko', 'out'][Number(await c.finishKind((BigInt(card) << 64n) | BigInt(idx)))] || ''; } catch (e) { /* contracts before knockdowns */ }
+  }
   infoCache.set(key, { at: Date.now(), v });
   if (infoCache.size > 500) infoCache.delete(infoCache.keys().next().value);
   return v;
@@ -74,7 +80,7 @@ function describe(v) {
   if (v.result === 1 || v.result === 2) {
     const [w, l] = v.result === 1 ? [v.A, v.B] : [v.B, v.A];
     const sc = v.bo === 3 ? ` ${Math.max(v.winsA, v.winsB)}-${Math.min(v.winsA, v.winsB)}` : '';
-    return { title: `${w} beats ${l}${v.ko ? ' by KO' : sc}`, desc: `${vs}, fight #${v.idx} on Ticker Kombat, settled onchain on Base. ${money}` };
+    return { title: `${w} beats ${l}${v.ko ? byKo(v.kind) : sc}`, desc: `${vs}, fight #${v.idx} on Ticker Kombat, settled onchain on Base. ${money}` };
   }
   if (v.result === 3) return { title: `${vs}: no contest`, desc: `Fight #${v.idx} was called off and every stake went back. ${money}` };
   const now = Date.now() / 1000;
@@ -102,7 +108,7 @@ function render(html, link, v) {
   // Discord fetch a fresh one as the fight moves on (they cache images by URL); a settled fight's never changes.
   let gifUrl = null;
   if (v && idx !== null) {
-    const ver = v.result ? `r${v.result}${v.ko ? 'k' : ''}-${Math.round((v.amtA + v.amtB) * 100)}` : `${Math.floor(Date.now() / 60000)}-${Math.round((v.amtA + v.amtB) * 100)}`;
+    const ver = v.result ? `r${v.result}${v.ko ? 'k' + (v.kind || '') : ''}-${Math.round((v.amtA + v.amtB) * 100)}` : `${Math.floor(Date.now() / 60000)}-${Math.round((v.amtA + v.amtB) * 100)}`;
     const img = `${SITE}/og${pathOf(link.rounds, link.card, idx)}`;
     gifUrl = `${img}.gif?v=${ver}`;
     for (const k of ['og:image', 'twitter:image']) meta(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`), `${img}.png?v=${ver}`);
@@ -137,4 +143,4 @@ async function handle(req, res, url, provider) {
   res.end(render(html, link, v));
 }
 
-module.exports = { parse, describe, render, handle, info, tagOf, pathOf };
+module.exports = { byKo, parse, describe, render, handle, info, tagOf, pathOf };

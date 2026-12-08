@@ -397,7 +397,8 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  const USDC='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
  const spec=[...SP.flat().map(p=>p.stock?p.id+'~'+p.stock:p.id),...[...bside.keys()].map(b=>b+'~'+USDC)];
  const pools=[...side.keys()];
- const sw=async(after,wait)=>{const r=await fetchT(`/api/swaps?pools=${spec.join(',')}${after?'&after='+after:''}${wait?'&wait='+wait:''}`,wait?(wait+6)*1000:6000);if(!r.ok)throw 0;return r.json()};
+ const since=opt.bell&&nowS()>opt.bell-5?Math.floor(opt.bell-300):0; /* joining at or after the bell: fetch the round's trades so far */
+ const sw=async(after,wait)=>{const r=await fetchT(`/api/swaps?pools=${spec.join(',')}${after?'&after='+after:''}${wait?'&wait='+wait:''}${!after&&since?'&since='+since:''}`,wait?(wait+6)*1000:6000);if(!r.ok)throw 0;return r.json()};
  const need=[SP[0][0].id,SP[1][0].id,...bside.keys()];
  const ok=j=>need.every(a=>j.pools[a]&&!j.pools[a].pending);
  /* a server that answers gets ~10s to have the pools ready; one that doesn't answer (restarting for an update) gets a
@@ -411,9 +412,13 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
     (average dollar tick over its last 5s) - (average over its first 5s); 1 tick is about 0.01% */
  /* chain clock: the server says what time it is onchain, so block-stamped trades and the bell line up with this
     device even when its clock is off */
- let off=Number.isFinite(j.now)?j.now-Date.now()/1000:0;const cnow=()=>Date.now()/1000+off;
+ let off=Number.isFinite(j.now)?j.now-Date.now()/1000:0;if(Number.isFinite(j.now))CHAIN_OFF=off;const cnow=()=>Date.now()/1000+off;
  const t00=Number.isFinite(j.ts)?Math.min(j.ts,cnow()):cnow(); /* the block time the snapshot is from */
  const TL=new Map();for(const a of need){const t=j.pools[a]?.tk;TL.set(a,Number.isFinite(t)?[[t00,t]]:[])}
+ /* a viewer who opens the round late (or comes back to it) measures from the price at the bell, like the contract, not
+    from the price when they arrived: seed each pool's tick timeline with the trades since before the bell */
+ try{if(since&&Array.isArray(j.history)){const by=new Map();for(const e of j.history)if(Number.isFinite(e.ts)&&Number.isFinite(e.tk)&&TL.has(e.pool)){if(!by.has(e.pool))by.set(e.pool,[]);by.get(e.pool).push([e.ts,e.tk])}
+  for(const [a,T] of by){const now=TL.get(a),last=now[now.length-1];if(last&&last[1]!==T[T.length-1][1])T.push([Math.max(last[0],T[T.length-1][0]),last[1]]);TL.set(a,T)}}}catch(e){}
  const tkAvg=(L,t0,t1)=>{if(!L.length||t1<=t0)return null;let s=0;for(let i=0;i<L.length;i++){const a=Math.max(t0,L[i][0]),b=Math.min(t1,i+1<L.length?L[i+1][0]:Infinity);if(b>a)s+=L[i][1]*(b-a)}
   const first=L[0][0];if(first>t0)s+=L[0][1]*(Math.min(t1,first)-t0);return s/(t1-t0)};
  const sideAvg=(k,t0,t1)=>{const a=tkAvg(TL.get(SP[k][0].id),t0,t1);if(a==null||!BR[k])return a;const b=tkAvg(TL.get(BR[k]),t0,t1);return b==null?null:a+b};
@@ -421,7 +426,7 @@ async function swapSource(tA,tB,opt,mainA,mainB,brA,brB){
  /* long poll: the server answers the moment a trade lands (it hears them over a websocket), else after 8s */
  /* the server can be away for under a minute while an update goes live: keep the fight on screen, say RECONNECTING,
     and carry on from where the new server's feed starts (it recognises the old cursor) */
- let gap=1000,miss=0;(async()=>{while(on){await new Promise(r=>setTimeout(r,gap));gap=1000;try{const n=await sw(cursor,8);miss=0;if(n.waits)gap=200;cursor=n.cursor||cursor;if(Number.isFinite(n.now))off=n.now-Date.now()/1000;for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){if(++miss>=2)src.label=`${opt.label} · RECONNECTING`;gap=Math.min(5000,1000*miss)}}})();
+ let gap=1000,miss=0;(async()=>{while(on){await new Promise(r=>setTimeout(r,gap));gap=1000;try{const n=await sw(cursor,8);miss=0;if(n.waits)gap=200;cursor=n.cursor||cursor;if(Number.isFinite(n.now)){off=n.now-Date.now()/1000;CHAIN_OFF=off}for(const e of n.events)Q.push(e);src.label=n.error&&!rate(n)?`${opt.label} · FEED RETRYING`:`${opt.label} · ${rate(n)} TRADES/MIN`}catch(e){if(++miss>=2)src.label=`${opt.label} · RECONNECTING`;gap=Math.min(5000,1000*miss)}}})();
  const src={mode:'live',swaps:true,label:`${opt.label} · ${rate(j)} TRADES/MIN`,ko:opt.ko,len:opt.len,first:[...cur],ev:null,
   next(){let take=Q.length>40?6:Q.length>20?4:Q.length>8?3:Q.length>3?2:Q.length?1:0;while(take--){const e=Q.shift();if(!e||!(e.p>0))continue;
    /* stamp each tick change with its block's time (not when the feed got here), as the pool's oracle does */
@@ -869,6 +874,9 @@ function tick(){
     Without tick data it falls back to the true return gap, never the punch-capped running total. */
  const tq=S.watch&&G.src.ticks?G.src.ticks(S.watch.start):null,lead=S.watch||S.replay?(tq?(tq.a-tq.b)*1e-4:raw):ng;
  a.hp=100*(1-Math.min(1,Math.max(0,-lead)/KO));b.hp=100*(1-Math.min(1,Math.max(0,lead)/KO));
+ /* the contract can't call a KO on the lead before second 9 (its 5-second end average must clear the start one), so a
+    bar never shows empty before then; only a KO the contract actually calls empties it */
+ if(S.watch||S.replay){const into=S.watch?nowS()-S.watch.start:G.elapsed/1000;for(const f of [a,b])f.hp=Math.max(f.hp,into<9?4:1)}
  for(const f of [a,b]){if(f.hp>f.ghost+4)play('rally');if(f.hp>f.ghost)f.ghost=f.hp;if(f.hp<30&&!f.warn){f.warn=1;annCall('danger',f)}}
  {const ls=lead>KO*.12?'a':lead<-KO*.12?'b':null;if(ls&&ls!==G.ldr){if(G.ldr&&G.elapsed>4000)annCall('lead',G[ls]);G.ldr=ls}}
  if(S.replay)rpStopCheck();
@@ -888,10 +896,11 @@ function kdStep(){try{
  if(G.kdS==null)G.kdS=Math.ceil(G.src.now());
  const S0=S.watch?S.watch.start:S.replay?0:G.kdS,lead=G.src.lead(S0);if(!lead)return null;
  /* mid-round KO (card.lk: the contract ends a round the second its lead reaches the KO). Replays take it from the record. */
- const r=KD.scan(lead,Math.round(G.src.ko*1e12),S.watch&&S.watch.lk?{lko:true,koFrom:G.koFrom||0}:null,false);
- for(const e of r.events.slice(G.kdSeen||0))kdShow(e);G.kdSeen=r.events.length;
+ const r=KD.scan(lead,Math.round(G.src.ko*1e12),{...(S.watch&&RC.rules||{}),...(S.watch&&S.watch.lk?{lko:true,koFrom:G.koFrom||0}:{}),from:G.kdFrom||0},false);
+ /* each event shows once: a later re-scan (from a later second) can drop or re-number earlier ones */
+ const seen=G.kdShown||(G.kdShown=new Set());for(const e of r.events){const k=e.kind+':'+e.s+':'+e.who;if(!seen.has(k)){seen.add(k);kdShow(e)}}G.kdSeen=r.events.length;
  G.kdDown=null;
- if(r.down){const last=lead[lead.length-1],back=r.down.who==='a'?last-r.down.level:r.down.level-last,need=Math.round(G.src.ko*1e12)*KD.RULES.up/1e12;
+ if(r.down){const last=lead[lead.length-1],back=r.down.who==='a'?last-r.down.level:r.down.level-last,need=Math.round(G.src.ko*1e12)*((S.watch&&RC.rules&&RC.rules.up)||KD.RULES.up)/1e12;
   G.kdDown={who:r.down.who,at:S0+r.down.s,prog:Math.max(0,Math.min(1,back/need))}} /* how far back up they are: 1 = up */
  if(r.end&&(S.watch||S.replay)){kdVerify(r.end);return null} /* real money: the contract decides, the ref waits (a replay: the record says what it decided) */
  return r.end;
@@ -919,7 +928,9 @@ function kdVerify(end){try{
    const koNo=end.kind==='ko';G.kdV.state='no';G.kdEnd=null;const L=G[loser];
    if(koNo){G.kdV=null;G.koFrom=end.s+3;G.kdSeen=Math.max(0,(G.kdSeen||0)-1); /* re-ask from a later second; its event drops off the next scan */if(L){L.ko=0;L.kdn=0;L.rise=1}
     if(v===false){G.banner={s:'STILL STANDING!',c:'#00e58f',t:0,sub:`ONCHAIN THE LEAD IS JUST SHORT · ${L?L.t:''} FIGHTS ON`};play('rally')}return}
-   G.kdOff=1;
+   /* not stopped onchain: the fighter is up, and the screen keeps watching the rest of the round from the next second
+      (the contract keeps checking too, so a later knockdown, TKO or KO still shows) */
+   if(S.replay)G.kdOff=1;else{G.kdFrom=end.s+1;G.kdV=null}
    if(L){L.kdn=0;L.rise=1}
    if(v===false){G.banner={s:'BACK UP!',c:'#00e58f',t:0,sub:`UNBELIEVABLE! ${L?L.t:''} FIGHTS ON`};play('rally');play('cheer',1);annCall('up',L)}
   }catch(e){flairErr('kdVerify',e)}},wait)};
@@ -929,6 +940,14 @@ function kdVerify(end){try{
   if(n<4)setTimeout(()=>ask(n+1),1500);else settle(null)}; /* couldn't ask: fight on; the round's scoring still decides */
  ask(0);
 }catch(e){flairErr('kdVerify',e)}}
+/* Real-money fight: has the contract already stopped it? The keeper usually lands a stoppage seconds before the
+   screen's own check would, so look every few seconds and end the round at the second the contract called it
+   (clock frozen there, loser's bar empty). Core flow, not flair: a failed look just tries again. */
+setInterval(async()=>{let W_=null,g=null;try{W_=S.watch;g=G;if(!W_||S.phase!=='fight'||!(W_.kd||W_.lk)||g.stopBusy||(g.kdV&&g.kdV.state==='ask'))return;
+ g.stopBusy=1;const t0=g.t0,j=await fightStopInfo(W_.id);g.stopBusy=0;
+ if(!j||G!==g||g.t0!==t0||S.watch!==W_||S.phase!=='fight')return;
+ if(j.kind&&j.second!=null&&+j.round===W_.r+1){g.kdV=null;g.kdDown=null;g.stopAt=+j.second;endWatched(j.winner,true)}
+}catch(e){if(g)g.stopBusy=0}},2500);
 /* ground and pound: while the other fighter is down, a trade against them has the standing fighter step in,
    crouch and strike down at them (f.gp, set by kdTrade, fades out over about half a second) */
 const gpAdd=flair('groundPound',(f,CP,dir)=>{const k=f.gp||0;if(k<=0||isDown(f))return;const o=f===G.a?G.b:G.a;if(!o||!isDown(o))return;
@@ -1346,7 +1365,7 @@ function launchRound(){
  S.phase='intro';G.t0=performance.now();
  const [A,B]=curPair(),W_=S.watch,t0=G.t0;
  if(!W_)VOX.f=(VOX.f|0)+1; /* practice fights take turns on the announcers too */
- const wait=W_?Math.max(0,W_.start*1000-Date.now()):0;G.waitUntil=W_?performance.now()+wait:0;
+ const wait=W_?Math.max(0,(W_.start-nowS())*1000):0;G.waitUntil=W_?performance.now()+wait:0;
  const srcP=W_?cardSource(W_):prepFeed(A,B);
  [0,700,1400].forEach(t=>setTimeout(()=>{if(G.t0===t0)play('beep')},Math.max(0,wait-2100)+t));
  G.ldr=null;if(!W_||!W_.r)G.rw={a:0,b:0};
@@ -1356,8 +1375,11 @@ function launchRound(){
   if(wait>40000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,0)},Math.max(0,wait-42000));
   if(wait>24000)setTimeout(()=>{if(G.t0===t0)annBreak(W_,1)},wait-22000)}
  else{const lvl=wait>=65000?2:wait>=30000?1:0,ms=[0,30000,65000][lvl];setTimeout(()=>{if(G.t0===t0)annIntro(A,B,W_,lvl)},Math.max(0,wait-ms))}
- setTimeout(async()=>{let src;try{src=await srcP}catch(e){if(G.t0!==t0)return;watchFail();return}
-  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,W_.end*1000-Date.now());G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
+ setTimeout(async()=>{let src;
+  /* the feed failed to start: try again before giving up (giving up drops the viewer back to the fight cards) */
+  for(let k=0;k<3&&!src;k++){try{src=await (k?(W_?cardSource(W_):prepFeed(A,B)):srcP)}catch(e){if(G.t0!==t0)return;console.warn('[feed] start failed, retrying',e);await new Promise(r=>setTimeout(r,2000))}}
+  if(!src){if(G.t0!==t0)return;watchFail();return}
+  if(G.t0!==t0){try{src.close&&src.close()}catch(e){}return}G.brk=null;G.src=src;if(W_)G.src.len=Math.max(5000,(W_.end-nowS())*1000);G.len=G.src.len;{const f0=G.src.catchUp?G.src.catchUp():G.src.first;G.a.p0=G.a.p=f0[0];G.b.p0=G.b.p=f0[1]}$('#feedtag').textContent=G.src.label;play('fight');annBell(W_?W_.r:0,W_?W_.bo:1);S.phase='fight';G.start=performance.now()},Math.max(2100,wait));
 }
 $('#go').onclick=start;
 let HERO=store.hero||'pts';
@@ -1384,27 +1406,33 @@ function endWatched(w,ko){
  const W_=S.watch,t0=G.t0;S.phase='ko';G.over={w:null,ko:false,t:0,scoring:1};G.src?.close();G.slow=1;play('decision');annRoundBell(W_.r);
  const done=(ow,oko,label,fin)=>{if(G.t0!==t0||S.watch!==W_)return;
   G.over={w:ow,ko:oko,t:0,label,on:1,kd:oko?G.kdEnd:null};const L=ow?G[ow==='a'?'b':'a']:null;
-  if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=L.ko||.001;L.kdn=0;L.rise=0;play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
+  if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=L.ko||.001;L.kdn=0;L.rise=0;L.hp=0; /* knocked out: the loser's bar is empty */play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
   if(!fin&&ow&&G.rw)G.rw[ow]++;
   setTimeout(()=>{if(G.t0!==t0)return;if(oko)annKO(G[ow],L);else if(fin&&ow)annWin(G[ow],/TOTAL MARGIN/.test(label||'')?'on total margin':'on the scorecards');else if(ow)annRoundWin(G[ow],W_.r);else if(label==='NO CONTEST')annNoContest();else if(label&&/LEVEL/.test(label))annEven(W_.r)},oko?600:200);
   setTimeout(()=>{if(G.t0!==t0||S.watch!==W_)return;if(fin||W_.r+1>=W_.bo)result(ow,oko,{label,fin});else nextWatched(label)},ow?(oko?5200:fin?4600:3800):2200)};
  const id=W_.id,ask=async()=>{if(G.t0!==t0||S.watch!==W_)return;
   try{if(RADDR){const f=words(await call(RADDR,'0x46d8090e'+id.toString(16).padStart(64,'0'))),n=Number(u(f[4])),res=Number(u(f[8]));
-   if(res===1||res===2||(res===3&&n>W_.r)){if(n>W_.r){G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};if(n===W_.r+1)noteScore(id,W_.r,G.onc.a,G.onc.b)}const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
-    if(kk&&W_.kd)try{const fk=Number(u(words(await call(RADDR,'0xfb6af964'+id.toString(16).padStart(64,'0')))[0]));G.kdEnd=fk===2?'tko':fk===3?'out':null}catch(e){}
+   if(res===1||res===2||(res===3&&n>W_.r)){const ow=res===1?'a':res===2?'b':null,kk=u(f[9])===1n;
+    /* a stoppage (mid-round KO, TKO, one-hit KO) leaves the round's onchain scores at 0: take how, when, and the
+       stopped round's score (read from the pools' price history) from the server, never those zeros */
+    const st=kk?await fightStopInfo(id):null,stopped=!!(st&&st.kind&&st.second!=null);
+    if(stopped){G.kdEnd=st.kind==='tko'?'tko':st.kind==='out'?'out':null;noteStop(id,st);
+     if(st.round===W_.r+1){G.stopAt=st.second;G.onc=st.score?{a:st.score.a,b:st.score.b,r:W_.r}:null}}
+    else{if(n>W_.r){G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};if(n===W_.r+1)noteScore(id,W_.r,G.onc.a,G.onc.b)}
+     if(kk&&W_.kd)try{const fk=Number(u(words(await call(RADDR,'0xfb6af964'+id.toString(16).padStart(64,'0')))[0]));G.kdEnd=fk===2?'tko':fk===3?'out':null}catch(e){}}
     const lvl=!kk&&u(f[6])===u(f[7]);return done(ow,kk,ow?`${G[ow].t} WINS ${kk?(G.kdEnd==='tko'?'BY TKO':G.kdEnd==='out'?'BY KO · OUT COLD':'BY KO'):lvl?'ON TOTAL MARGIN':'THE FIGHT'}`:'NO CONTEST',true)}
    if(res===3)return done(null,false,'NO CONTEST',true);
    if(n>W_.r){const rw=rwin(sgn(u(f[11])),sgn(u(f[12]))),ow=rw==='A'?'a':rw==='B'?'b':null;
     G.onc={a:Number(sgn(u(f[11])))/1e12,b:Number(sgn(u(f[12])))/1e12,r:W_.r};if(n===W_.r+1)noteScore(id,W_.r,G.onc.a,G.onc.b);
     return done(ow,false,ow?`${G[ow].t} WINS ROUND ${W_.r+1}`:`ROUND ${W_.r+1} LEVEL ONCHAIN`,false)}}}catch(e){}
-  if(W_.r+1<W_.bo&&Date.now()>(W_.start+120-14)*1000)return done(null,false,`ROUND ${W_.r+1} · SCORING…`,false); /* don't hold up the next round */
+  if(W_.r+1<W_.bo&&nowS()>W_.start+120-14)return done(null,false,`ROUND ${W_.r+1} · SCORING…`,false); /* don't hold up the next round */
   if(performance.now()-G.endAt>150000)return done(null,false,null,false);
   setTimeout(ask,2000)};
  G.endAt=performance.now();setTimeout(ask,1500);
 }
 function nextWatched(label){const W_=S.watch;if(!W_)return;
  const r=W_.r+1,st=W_.start+120;Object.assign(W_,{r,start:st,end:st+60});
- G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.koFrom=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
+ G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdShown=null;G.kdFrom=0;G.stopAt=null;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.koFrom=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;
  /* the last round's feed is closed: drop it, so its label and clock don't sit over the next round's countdown */
  try{G.src&&G.src.close&&G.src.close()}catch(e){}G.src=null;G.len=0;G.rescued=0;
  for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,kdn:0,rise:0,kdp:0,combo:0,punch:0,hit:0,st:0,warn:0});
@@ -1859,14 +1887,14 @@ function drawHUD(t){
   cx.font='10px "Press Start 2P"';cx.fillStyle=r>=0?'#00e58f':'#ff3b5c';
   cx.fillText(`$${f.p.toFixed(2)} ${r>=0?'+':''}${r.toFixed(tq||oc?3:2)}%${oc?' ✓':''}`,al>0?x:x+bw,98);
   if(tq&&f===G.a&&!G.over){const d=Math.round((tq.a-tq.b)*100)/100;cx.font='9px "Press Start 2P"';cx.textAlign='center';cx.fillStyle=d?'#ffd60a':'#c9d3ff';
-   cx.fillText(d?`ONCHAIN SCORE SO FAR · ${d>0?G.a.t:G.b.t} BY ${Math.abs(d).toFixed(2)} TICKS`:'ONCHAIN SCORE SO FAR · LEVEL (UNDER 1 TICK)',VW/2,154);cx.textAlign=al>0?'left':'right'}
+   cx.fillText(d?`ONCHAIN SCORE SO FAR · ${d>0?G.a.t:G.b.t} BY ${Math.abs(d).toFixed(2)} TICKS`:'ONCHAIN SCORE SO FAR · DEAD LEVEL',VW/2,154);cx.textAlign=al>0?'left':'right'}
   {cx.font='20px Bungee';const tw=cx.measureText(f.t).width+18;cx.font='10px "Press Start 2P"';let nk=f.f.nick.toUpperCase();const room=bw-tw-4;
    while(nk.length>3&&cx.measureText(nk).width>room)nk=nk.slice(0,-2).trim()+'…';
    if(room>60&&cx.measureText(nk).width<=room){cx.fillStyle='#b9c6ff';cx.fillText(nk,al>0?x+tw:x+bw-tw,80)}}
  }
  cx.textAlign='center';cx.fillStyle='#ffd60a';rr(VW/2-42,12,84,48,10);cx.fill();
  cx.fillStyle='#00113d';cx.font='22px "Press Start 2P"';
- const rem=Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000));if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
+ const rem=G.stopAt!=null&&(S.watch||S.replay)?Math.max(0,59-G.stopAt):Math.max(0,Math.ceil(((G.len||LEN)-G.elapsed)/1000)); /* a stoppage freezes the clock at its second */if(G.mar){cx.font='13px "Press Start 2P"';cx.fillText(G.src?.clock?G.src.clock():'9:30',VW/2,43)}else cx.fillText(S.phase==='sel'?'60':rem,VW/2,48);
  if(G.src&&!G.over){const lab=(G.src.mode==='live'?'● ':'')+G.src.label,maxW=VX1-VX0-60;let fs=10;cx.font=`${fs}px "Press Start 2P"`;while(fs>6&&cx.measureText(lab).width>maxW){fs--;cx.font=`${fs}px "Press Start 2P"`}
   cx.lineWidth=4;cx.strokeStyle='#00113d';cx.strokeText(lab,VW/2,122);cx.fillStyle=G.src.mode==='live'?'#ff3b5c':'#b9c6ff';cx.fillText(lab,VW/2,122);
   cx.font='8px "Press Start 2P"';const WK=S.watch||S.replay,k=WK&&WK.bo!==3?(WK.koOn?'ONE ROUND · KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD':'ONE ROUND · LEAD AT THE BELL WINS'):WK&&!WK.koOn?'NO KO · BEST OF 3':'KO AT '+(G.src.ko*100).toFixed(2)+'% LEAD';cx.strokeText(k,VW/2,137);cx.fillStyle='#ffd60a';cx.fillText(k,VW/2,137)}
@@ -2091,7 +2119,8 @@ const raddrOf=r=>(r.c||ROUNDS_V1).toLowerCase();
 const autoPays=a=>a!==ROUNDS_V1;/* newer contracts send refunds by themselves and sweep wins after 24h */
 const RC={cards:[],st:{},at:0};
 const MASK=(1n<<64n)-1n;
-const nowS=()=>Date.now()/1000;
+let CHAIN_OFF=0; /* seconds the phone's clock is behind the server's (set from /api/cards and the trade feed) */
+const nowS=()=>Date.now()/1000+CHAIN_OFF;
 const hx=x=>BigInt(x).toString(16);
 const mmss=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const sgn=w=>w>=2n**255n?w-2n**256n:w;
@@ -2108,7 +2137,8 @@ function setCards(out){const was=cardsKey(RC.cards),now=cardsKey(out);RC.cards=o
 async function loadCards(){
  /* the server keeps the live cards cached (one read for everyone); read the chain directly only if it can't answer */
  try{const r=await fetch('/api/cards',{cache:'no-store',signal:AbortSignal.timeout(6000)});const j=r.ok?await r.json():null;
-  if(j&&j.rounds&&j.rounds===RADDR.toLowerCase()&&Array.isArray(j.cards)){return setCards(j.cards)}}catch(e){}
+  if(j&&Number.isFinite(j.now))CHAIN_OFF=j.now-Date.now()/1000; /* bells are timed by the server's clock, not the phone's */
+  if(j&&j.rounds&&j.rounds===RADDR.toLowerCase()&&Array.isArray(j.cards)){RC.rules=j.rules&&j.rules.kd>=0?j.rules:null;return setCards(j.cards)}}catch(e){}
  const n=Number(u(words(await call(RADDR,'0x1b6cde10'))[0]));const out=[];
  for(let i=0;i<n;i++){const w=words(await call(RADDR,'0x9188d312'+pad(hx(i))));if(u(w[4])===1n)out.push({i,A:b8(w[2])||'A',B:b8(w[3])||'B',bo:Number(u(w[5])),ko:Number(u(w[6]))/1e12,poolA:'0x'+w[0].slice(-40),poolB:'0x'+w[1].slice(-40)})}
  /* a side whose pool quotes the stock in WETH/cbBTC is scored in dollars through a bridge pool (contracts before bridges: none) */
@@ -2130,7 +2160,7 @@ function noteRounds(c,s,f){const k=s.id.toString();let h=RH[k];const n=s.round;
  if(h.length<n)h.push(rwin(s.lastA,s.lastB));
  try{const sk=RSC[k];if(n>0&&(!sk||!sk[n-1]))noteScore(s.id,n-1,Number(s.lastA)/1e12,Number(s.lastB)/1e12)}catch(e){}
  if(h.includes('?')&&!h.fetching){h.fetching=1;const idx=s.id&MASK;
-  fetchT(`/api/fights/${c.i}-${idx}.json`,6000).then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.states)return;let pa=0,pb=0,pr=0;
+  fetchT(recUrl(c.i,idx),6000).then(r=>r.ok?r.json():null).then(j=>{if(!recOk(j)||!j.states)return;let pa=0,pb=0,pr=0;
    for(const x of j.states){if(x.round===pr+1){h[pr]=x.winsA>pa?'A':x.winsB>pb?'B':'D'}if(x.round>pr){pr=x.round;pa=x.winsA;pb=x.winsB}}}).catch(()=>{})}
  return h}
 function roundsLine(c,id,upto){const h=RH[id.toString()]||[];if(c.bo!==3&&!h.length)return '';
@@ -2142,22 +2172,44 @@ function roundsLine(c,id,upto){const h=RH[id.toString()]||[];if(c.bo!==3&&!h.len
 const RSC={};
 function noteScore(id,r,a,b){try{if(id==null||!(r>=0)||!Number.isFinite(a)||!Number.isFinite(b))return;const k=id.toString();(RSC[k]||(RSC[k]=[]))[r]=[a,b]}catch(e){}}
 const sc12=v=>Number(BigInt(v))/1e12;
+/* Stopped rounds, per fight id: RSTOP[id]={r (0-based round), kind 'ko'|'tko'|'out', sec, winner 'A'|'B'}. The contract
+   stores no score for a stopped round, so its score (when the server could read it) goes in RSC like any other. */
+const RSTOP={};
+function noteStop(id,st){try{if(!st||!st.kind||st.second==null)return;const r=Number(st.round)-1;if(!(r>=0))return;
+  RSTOP[id.toString()]={r,kind:st.kind,sec:Number(st.second),winner:st.loser==='a'?'B':'A'};
+  const h=RH[id.toString()]||(RH[id.toString()]=[]);while(h.length<r)h.push('?');h[r]=st.loser==='a'?'B':'A';
+  if(st.score)noteScore(id,r,Number(st.score.a),Number(st.score.b))}catch(e){}}
+/* How a finished fight was stopped, from the server (/api/fightstop): null if it couldn't say. */
+async function fightStopInfo(id){try{const r=await fetchT('/api/fightstop?id='+BigInt(id).toString(),8000);if(!r.ok)return null;const j=await r.json();return j&&j.result?j:null}catch(e){return null}}
+const STOPWORD={ko:'KO',tko:'TKO',out:'KO · ONE HIT'};
+/* the result line for a finished fight: how it ended, by its finish kind (the ko flag alone is true for all three) */
+const winLine=(wn,ko,kind,sc)=>`${wn} WINS${ko?(kind==='tko'?' BY TKO':kind==='out'?' BY KO · OUT COLD':' BY KO'):sc||''}`;
+const koLine=(c,kind,st)=>kind==='tko'?`TKO · KNOCKED DOWN AND NOT UP INSIDE THE COUNT${st?` · ${st.sec}s INTO ROUND ${st.r+1}`:''}`:kind==='out'?`KO · ONE HIT, OUT COLD${st?` · ${st.sec}s INTO ROUND ${st.r+1}`:''}`:`KO · A ${c.ko?(c.ko*100).toFixed(2)+'% ':''}LEAD IN ONE ROUND ENDS IT${st?` · STOPPED ${st.sec}s INTO ROUND ${st.r+1}`:''}`;
 function scoreFill(c,id){try{const k=id.toString(),h=RSC[k]||(RSC[k]=[]);
-  return fetchT(`/api/fights/${c.i}-${BigInt(id)&MASK}.json`,6000).then(r=>r.ok?r.json():null).then(j=>{if(!j)return;
+  return fetchT(recUrl(c.i,BigInt(id)&MASK),6000).then(r=>r.ok?r.json():null).then(j=>{if(!recOk(j))return;
+   if(j.stop&&j.stop.kind&&j.stop.second!=null)noteStop(id,j.stop); /* a stopped round: its score up to the stoppage, never the contract's zeros */
+   const sr=RSTOP[k]?RSTOP[k].r:-1;
    for(const e of j.chain||[])try{if(e.event==='RoundDone'&&e.args){const r=Number(e.args.round)-1;noteScore(id,r,sc12(e.args.scoreA),sc12(e.args.scoreB))}}catch(_){}
-   let pr=0;for(const x of j.states||[])try{if(x.round>pr){if(x.round===pr+1&&h[pr]==null&&x.lastA!=null)noteScore(id,pr,sc12(x.lastA),sc12(x.lastB));pr=x.round}}catch(_){}}).catch(()=>{})}catch(e){return Promise.resolve()}}
+   let pr=0;for(const x of j.states||[])try{if(x.round>pr){if(x.round===pr+1&&h[pr]==null&&pr!==sr&&x.lastA!=null)noteScore(id,pr,sc12(x.lastA),sc12(x.lastB));pr=x.round}}catch(_){}}).catch(()=>{})}catch(e){return Promise.resolve()}}
+/* the server's record of a fight on the live contract: <contract tag>-<card>-<index>.json (an untagged name can be an
+   older contract's fight with the same numbers), and only if the record says it is this contract's */
+function recUrl(ci,idx){return `/api/fights/${String(RADDR).toLowerCase().slice(2,8)}-${ci}-${idx}.json`}
+function recOk(j){return !!j&&(!j.contract||String(j.contract).toLowerCase()===String(RADDR).toLowerCase())}
 /* The scorecard: one row per fighter, one column per round fought (% move, round winner ticked), and a TOTAL column
    (the tie-break when the rounds are level). tb ('A' | 'B') marks that side's total as the decider. */
 function scoreTable(c,id,tb){try{
- const k=id.toString(),h=RSC[k]||[],w=RH[k]||[],n=Math.min(c.bo,Math.max(h.length,w.length));if(!n||!h.some(Boolean))return '';
- const p=x=>x==null?'?':(x>0?'+':x<0?'−':'')+Math.abs(x*100).toFixed(3);
- const won=r=>{const x=h[r];if(x)return x[0]>x[1]?'A':x[1]>x[0]?'B':'D';return w[r]};
+ const k=id.toString(),h=RSC[k]||[],w=RH[k]||[],sp=RSTOP[k]||null,n=Math.min(c.bo,Math.max(h.length,w.length,sp?sp.r+1:0));if(!n||!(h.some(Boolean)||sp))return '';
+ /* 3 decimals of a percent is a tenth of a tick: show a fourth when two scores in a round would look the same */
+ const dp=r=>{const x=h[r];return x&&x[0]!==x[1]&&Math.abs(x[0]*100).toFixed(3)===Math.abs(x[1]*100).toFixed(3)&&Math.sign(x[0])===Math.sign(x[1])?4:3};
+ const p=(x,r)=>x==null?'?':(x>0?'+':x<0?'−':'')+Math.abs(x*100).toFixed(dp(r));
+ const won=r=>{if(sp&&sp.r===r)return sp.winner;const x=h[r];if(x)return x[0]>x[1]?'A':x[1]>x[0]?'B':'D';return w[r]};
  let tA=0,tB=0,full=true;for(let r=0;r<n;r++){if(h[r]){tA+=h[r][0];tB+=h[r][1]}else full=false}
- const tot=c.bo===3&&n>1;
- const head=`<tr><th>% MOVE</th>${Array.from({length:n},(_,r)=>`<th>R${r+1}</th>`).join('')}${tot?'<th class="tot">TOTAL</th>':''}</tr>`;
- const row=(si,t)=>`<tr><td>${esc(t)}</td>${Array.from({length:n},(_,r)=>{const x=h[r],v=x?x[si]:null,o=won(r);
-   return `<td class="${o==='D'?'lv':o===(si?'B':'A')?'w':''}">${p(v)}</td>`}).join('')}${tot?`<td class="tot${tb&&full&&tb===(si?'B':'A')?' w':''}">${full?p(si?tB:tA):'?'}</td>`:''}</tr>`;
- return `<table class="rtab">${head}${row(0,c.A)}${row(1,c.B)}</table><p class="rcap">% price move in each round, start to end, scored onchain. Yellow = round winner${Array.from({length:n},(_,r)=>won(r)).includes('D')?'. Level = under a tick apart':''}</p>`}catch(e){return ''}}
+ const tot=c.bo===3&&n>1&&!sp; /* the TOTAL tie-break only decides fights that went the distance */
+ const head=`<tr><th>% MOVE</th>${Array.from({length:n},(_,r)=>`<th>R${r+1}${sp&&sp.r===r?` · ${STOPWORD[sp.kind]||'KO'} ${sp.sec}s`:''}</th>`).join('')}${tot?'<th class="tot">TOTAL</th>':''}</tr>`;
+ const row=(si,t)=>`<tr><td>${esc(t)}</td>${Array.from({length:n},(_,r)=>{const x=h[r],v=x?x[si]:null,o=won(r),st=sp&&sp.r===r;
+   return `<td class="${o==='D'?'lv':o===(si?'B':'A')?'w':''}">${st&&v==null?(o===(si?'B':'A')?STOPWORD[sp.kind]||'KO':'—'):p(v,r)}</td>`}).join('')}${tot?`<td class="tot${tb&&full&&tb===(si?'B':'A')?' w':''}">${full?p(si?tB:tA,-1):'?'}</td>`:''}</tr>`;
+ const cap=sp?` R${sp.r+1} was stopped at ${sp.sec}s: its move runs from the bell to that second, read from each pool's onchain price history.`:'';
+ return `<table class="rtab">${head}${row(0,c.A)}${row(1,c.B)}</table><p class="rcap">% price move in each round, start to end, scored onchain. Yellow = round winner${Array.from({length:n},(_,r)=>won(r)).includes('D')?'. Level = exactly equal onchain':''}.${cap}</p>`}catch(e){return ''}}
 /* Where a fight is, by the clock (the contract scores each round on its own minute and takes bets only
    before the bell and in the one-minute breaks): pre | live (round r scoring now) | break (before round r) | end */
 function phaseOf(c,s){const t=nowS(),bell=s.fbell||s.bell;
@@ -2433,15 +2485,32 @@ function leaveWatch(quiet){try{G.src&&G.src.close&&G.src.close()}catch(e){}clear
    now, or count down to the next one, or show the result if the fight finished while away. */
 function resyncWatch(){const W_=S.watch;if(!W_)return;
  const c=RC.cards.find(x=>x.i===W_.card),s=RC.st[W_.card];
- if(!c||!s||s.id!==W_.id){ /* the fight finished (or its card left) while away */
+ if(!c||!s||s.id!==W_.id){ /* the card's current fight isn't this one any more, or the card isn't in the list */
   if(S.phase==='res')return; /* its result card is up and reads the onchain result itself */
-  leaveWatch(true);renderRounds();openFightLink({c:RADDR,card:W_.card,idx:(W_.id&MASK).toString()}).catch(()=>{});return}
+  resyncOwn(W_).catch(e=>console.warn('[resync]',e));return}
  const P=phaseOf(c,s);
  /* on a round's result card, stay put unless the next round is already under way */
  if(S.phase==='res'&&!(P.k==='live'&&P.r>W_.r))return;
  if(P.k==='end'&&S.phase!=='fight'&&S.phase!=='intro')return;
  leaveWatch(true);renderRounds();watchCard(c.i,0,s.id);
  if(!S.watch)renderRounds()}
+/* The card list or its status said the watched fight is gone. Ask the fight itself first: a card list that briefly
+   left the card out, or a status read from a lagging node, must not throw the viewer out of a fight that is still on.
+   Only a fight that really finished (or was called off) leaves the ring, to its result. */
+async function resyncOwn(W_){
+ let f=null;try{f=words(await call(RADDR,'0x46d8090e'+pad(hx(W_.id))))}catch(e){}
+ if(S.watch!==W_)return;
+ const res=f?Number(u(f[8])):-1,amtA=f?u(f[0]):0n,amtB=f?u(f[1]):0n;
+ if(f&&res===0&&amtA>0n&&amtB>0n){
+  const c={i:W_.card,A:W_.A,B:W_.B,bo:W_.bo,ko:W_.koOn?W_.ko:0,kd:W_.kd,lk:W_.lk,poolA:W_.poolA,poolB:W_.poolB,bridgeA:W_.bridgeA,bridgeB:W_.bridgeB};
+  const s={id:W_.id,bell:Number(u(f[10])),fbell:Number(u(f[10])),open:false,amtA,amtB,round:Number(u(f[4])),winsA:Number(u(f[6])),winsB:Number(u(f[7])),lastA:sgn(u(f[11])),lastB:sgn(u(f[12]))};
+  const P=phaseOf(c,s);
+  if(S.phase==='res'&&!(P.k==='live'&&P.r>W_.r))return;
+  if(P.k==='end'&&S.phase!=='fight'&&S.phase!=='intro')return;
+  if(S.phase==='fight'&&P.k==='live'&&P.r===W_.r&&G.src)return; /* already on the right round */
+  leaveWatch(true);watchCard(W_.card,0,W_.id,{c,s});if(!S.watch)renderRounds();return}
+ if(!f)return; /* couldn't ask: stay put, the next check tries again */
+ leaveWatch(true);renderRounds();openFightLink({c:RADDR,card:W_.card,idx:(W_.id&MASK).toString()}).catch(()=>{})}
 $('#leave').onclick=()=>{play('select');leaveWatch()};
 let WB=null;
 function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
@@ -2462,7 +2531,7 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
  el.onclick=e=>{const v=e.target.closest('[data-wv]');if(v){RS.v=Number(v.dataset.wv);$('#ramt').value=RS.v;el.__h='';play('select');draw();return}
   const b=e.target.closest('[data-wb]');if(b&&S.watch){audioInit();$('#ramt').value=RS.v;backRound(S.watch.card,Number(b.dataset.wb))}};
  draw();WB=setInterval(draw,1500)}
-function watchCard(i,minR=0,fid=null){if(S.replay)leaveWatch(true);const c=RC.cards.find(x=>x.i===i),s=RC.st[i];if(!c||!s||S.phase!=='sel')return;
+function watchCard(i,minR=0,fid=null,cs=null){if(S.replay)leaveWatch(true);const c=cs?cs.c:RC.cards.find(x=>x.i===i),s=cs?cs.s:RC.st[i];if(!c||!s||S.phase!=='sel')return;
  if(fid!=null&&s.id!==fid){setW('That fight is over. The next fight on this card is taking wagers.');return}
  const nr=nextRound(c,s,minR);if(!nr){setW('That fight is being scored onchain. Watch the next one when its window opens.');return}
  [c.A,c.B].forEach(t=>{if(!F[t])addFighter({t})});
@@ -2485,11 +2554,13 @@ function breakPanel(ci,fid){clearInterval(BRK);const el=$('#brk');if(!el)return;
   const s=RC.st[ci];if(!s)return;
   if(fid!=null&&s.id!==fid){clearInterval(BRK);let m='',big=null,you='',TB=false;
    try{const f=words(await call(RADDR,'0x46d8090e'+fid.toString(16).padStart(64,'0'))),res=Number(u(f[8])),ko=u(f[9])===1n,wa=Number(u(f[6])),wb=Number(u(f[7]));
-    {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4]));while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))));
-     if(n>0)noteScore(fid,n-1,Number(sgn(u(f[11])))/1e12,Number(sgn(u(f[12])))/1e12);const sk=RSC[k]||[];let miss=false;for(let r=0;r<n;r++)if(!sk[r])miss=true;if(miss)await scoreFill(c,fid)}
+    /* a stoppage: how and when, and the stopped round's real score (the contract leaves that round's scores at 0) */
+    const st=ko?await fightStopInfo(fid):null,kind=st&&st.kind||'';if(st&&st.second!=null)noteStop(fid,st);
+    {const k=fid.toString(),h=RH[k]||(RH[k]=[]),n=Number(u(f[4])),stopR=RSTOP[k]?RSTOP[k].r:-1;while(h.length<n-1)h.push('?');if(h.length<n)h.push(rwin(sgn(u(f[11])),sgn(u(f[12]))));
+     if(n>0&&stopR!==n-1)noteScore(fid,n-1,Number(sgn(u(f[11])))/1e12,Number(sgn(u(f[12])))/1e12);const sk=RSC[k]||[];let miss=false;for(let r=0;r<n;r++)if(!sk[r]&&r!==stopR)miss=true;if(miss)await scoreFill(c,fid)}
     if(res===3){m=u(f[0])===0n||u(f[1])===0n?'ONLY ONE SIDE BACKED AT THE BELL · EVERY STAKE GOES BACK':(Number(u(f[4]))>=c.bo||Number(u(f[6]))===Number(u(f[7]))&&Number(u(f[4]))>0?`DRAWN · ${Number(u(f[6]))}–${Number(u(f[7]))} ON ROUNDS, LEVEL ON TOTAL · EVERY STAKE GOES BACK`:'COULD NOT BE SCORED · EVERY STAKE GOES BACK');big='NO CONTEST'}
     else if(res===1||res===2){const lv=Math.max(0,Number(u(f[4]))-wa-wb),wn=res===1?c.A:c.B,sc=c.bo===3?` ${res===1?wa:wb}-${res===1?wb:wa}${lv?`, ${lv} LEVEL`:''}`:'',tb=c.bo===3&&!ko&&wa===wb;
-     m=tb?`LEVEL ${wa}–${wb} ON ROUNDS · BIGGER TOTAL WINS`:ko?`KO · A ${c.ko?(c.ko*100).toFixed(2)+'% ':''}LEAD IN ONE ROUND ENDS IT`:'';big=tb?`${wn} WINS ON MARGIN`:`${wn} WINS${ko?' BY KO':sc}`;TB=tb?(res===1?'A':'B'):false}
+     m=tb?`LEVEL ${wa}–${wb} ON ROUNDS · BIGGER TOTAL WINS`:ko?koLine(c,kind,RSTOP[fid.toString()]):'';big=tb?`${wn} WINS ON MARGIN`:winLine(wn,ko,kind,sc);TB=tb?(res===1?'A':'B'):false}
     const mine=myR.filter(r=>BigInt(r.id)===fid&&raddrOf(r)===RADDR.toLowerCase());
     if(mine.length&&acct){const cl=u(words(await call(RADDR,'0xa0c7f71c'+pad(hx(fid))+pad(acct)))[0]);
      you=res===3?`YOUR STAKE COMES BACK${cl>0n?' · '+usd(cl):''}`:cl>0n?`YOU WON ${usd(cl)} · COLLECT IT ON THE FIGHT CARDS`:mine.some(r=>r.side===res-1)?'YOU WON · PAID':'YOUR SIDE LOST THIS ONE'}}catch(e){}
@@ -2563,7 +2634,9 @@ function rpPrep(rec){
   const rd=done.find(e=>+e.args.round===r+1),sx=ST.find(s=>s.round===r+1&&s.lastA!=null);
   const score=rd?{a:Number(rd.args.scoreA)/1e12,b:Number(rd.args.scoreB)/1e12,tx:rd.tx}:sx?{a:Number(sx.lastA)/1e12,b:Number(sx.lastB)/1e12,tx:null}:null; /* no events saved: the state the recorder read after scoring */
   const stop=stp&&+stp.args.round===r+1?{kind:+stp.args.kind===3?'out':+stp.args.kind===1?'ko':'tko',sec:+stp.args.second,loser:+stp.args.loser===1?'a':'b',tx:stp.tx}:null;
-  rounds.push({trades:tr,score,stop})}
+  /* a stopped round has no onchain score (the contract stores 0 and 0): use the record's score up to the stoppage second */
+  const ss=stop&&rec.stop&&+rec.stop.round===r+1&&rec.stop.score?{a:+rec.stop.score.a,b:+rec.stop.score.b,tx:null}:null;
+  rounds.push({trades:tr,score:stop?ss:score,stop})}
  const last=ST[ST.length-1]||{};
  return{bell,rounds,settled:set,pot:[last.usdA||0,last.usdB||0],backed:ev('Backed')};
 }
@@ -2620,7 +2693,7 @@ function rpOver(){
  const P=S.replay,t0=G.t0,R=P.R,rd=R.rounds[P.r],fin0=P.r>=R.rounds.length-1,res=P.rec.final||{};
  S.phase='ko';G.over={w:null,ko:false,t:0,scoring:1};G.slow=1;play('decision');if(!rd.stop)annRoundBell(P.r);
  let ow=null,oko=false,label,fin=fin0;
- if(rd.stop){ow=rd.stop.loser==='a'?'b':'a';oko=true;fin=true;G.kdEnd=rd.stop.kind;label=`${G[ow].t} WINS ${rd.stop.kind==='tko'?'BY TKO':rd.stop.kind==='ko'?'BY KO':'BY KO · OUT COLD'}`}
+ if(rd.stop){ow=rd.stop.loser==='a'?'b':'a';oko=true;fin=true;G.kdEnd=rd.stop.kind;G.stopAt=rd.stop.sec;if(rd.score)G.onc={a:rd.score.a,b:rd.score.b,r:P.r};label=`${G[ow].t} WINS ${rd.stop.kind==='tko'?'BY TKO':rd.stop.kind==='ko'?'BY KO':'BY KO · OUT COLD'}`}
  else{if(rd.score){G.onc={a:rd.score.a,b:rd.score.b,r:P.r}}
   if(fin&&(res.result==='A'||res.result==='B')){ow=res.result==='A'?'a':'b';oko=!!res.ko;G.kdEnd=null;
    label=`${G[ow].t} WINS ${oko?'BY KO':res.winsA===res.winsB?'ON TOTAL MARGIN':'THE FIGHT'}`}
@@ -2629,13 +2702,13 @@ function rpOver(){
   else label=`ROUND ${P.r+1} · NO ONCHAIN SCORE SAVED`}
  setTimeout(()=>{if(G.t0!==t0||S.replay!==P)return;
   G.over={w:ow,ko:oko,t:0,label,on:1,kd:oko?G.kdEnd:null};const L=ow?G[ow==='a'?'b':'a']:null;
-  if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=L.ko||.001;L.kdn=0;L.rise=0;play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
+  if(ow){const Wf=G[ow];if(oko){special(Wf,L,0,'FINISHER');L.ko=L.ko||.001;L.kdn=0;L.rise=0;L.hp=0; /* knocked out: the loser's bar is empty */play('ko');setTimeout(()=>celebrate(Wf,true),1300)}else{play(fin?'ko':'decision');setTimeout(()=>celebrate(Wf,fin),500)}}
   if(!fin&&ow&&G.rw)G.rw[ow]++;
   setTimeout(()=>{if(G.t0!==t0)return;if(oko)annKO(G[ow],L);else if(fin&&ow)annWin(G[ow],/TOTAL MARGIN/.test(label)?'on total margin':'on the scorecards');else if(ow)annRoundWin(G[ow],P.r);else if(label==='NO CONTEST')annNoContest();else if(/LEVEL/.test(label))annEven(P.r)},oko?600:200);
   setTimeout(()=>{if(G.t0!==t0||S.replay!==P)return;if(fin)rpResult(label);else rpNext(label)},(ow?(oko?5200:fin?4600:3800):2200)/Math.min(2,P.speed))},rd.stop?300:1600);
 }
 function rpNext(label){const P=S.replay;P.r++;
- G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.koFrom=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;G.vol=0;G.nmv=0;
+ G.over=null;G.cel=null;G.sp=null;G.slow=1;G.kdSeen=0;G.kdShown=null;G.kdFrom=0;G.stopAt=null;G.kdDown=null;G.kdEnd=null;G.kdV=null;G.kdOff=0;G.koFrom=0;G.gap=0;G.raw=undefined;G.hist=[[0,0]];G.ticks=0;G.elapsed=0;G.vol=0;G.nmv=0;
  G.src=null;G.len=0;
  for(const f of [G.a,G.b])Object.assign(f,{hp:100,ghost:100,ko:0,kdn:0,rise:0,kdp:0,combo:0,punch:0,hit:0,st:0,warn:0});
  G.brk={label,r:P.r,sub:oncTxt()};G.onc=null;rpLaunch()}
@@ -2643,7 +2716,7 @@ function rpNext(label){const P=S.replay;P.r++;
 function rpResult(label){
  const P=S.replay,rec=P.rec,R=P.R,res=rec.final||{};S.phase='res';$('#hud').hidden=true;
  const pc=x=>(x>=0?'+':'−')+Math.abs(x*100).toFixed(3)+'%',tx=h=>h?` <a href="${SCAN}/tx/${esc(h)}" target="_blank" rel="noopener" style="color:var(--y)">↗</a>`:'';
- const rows=R.rounds.map((rd,i)=>rd.stop?`<div class="line">R${i+1} · ${esc(rd.stop.loser==='a'?rec.B:rec.A)} BY ${rd.stop.kind==='tko'?'TKO':'KO'} AT ${rd.stop.sec}s${tx(rd.stop.tx)}</div>`
+ const rows=R.rounds.map((rd,i)=>rd.stop?`<div class="line">R${i+1} · ${esc(rd.stop.loser==='a'?rec.B:rec.A)} BY ${rd.stop.kind==='tko'?'TKO':rd.stop.kind==='out'?'KO (ONE HIT)':'KO'} AT ${rd.stop.sec}s${rd.score?` · ${esc(rec.A)} ${pc(rd.score.a)} · ${esc(rec.B)} ${pc(rd.score.b)}`:''}${tx(rd.stop.tx)}</div>`
   :rd.score?`<div class="line">R${i+1} · ${esc(rec.A)} ${pc(rd.score.a)} · ${esc(rec.B)} ${pc(rd.score.b)} · ${rd.score.a>rd.score.b?esc(rec.A):rd.score.b>rd.score.a?esc(rec.B):'LEVEL'}${tx(rd.score.tx)}</div>`:'').join('');
  const url=location.origin+rpPath(P)+'?replay',W_=res.winner;
  const text=W_?`Replay: ${W_} ${res.ko?'KO\'d':'beat'} ${W_===rec.A?rec.B:rec.A} on Ticker Kombat. Every punch is a real swap on Base.`:`Replay: ${rec.A} vs ${rec.B} on Ticker Kombat. Every punch is a real swap on Base.`;
@@ -2720,7 +2793,8 @@ async function openFightLink(L){
   const id=(BigInt(ci)<<64n)|idx,f=words(await call(addr,'0x46d8090e'+pad(hx(id))));
   const aA=u(f[0]),aB=u(f[1]),round=Number(u(f[4])),wa=Number(u(f[6])),wb=Number(u(f[7])),res=Number(u(f[8])),ko=u(f[9])===1n;
   let big,line;
-  if(res===1||res===2){const wn=res===1?A:B;big=`${wn} WINS${ko?' BY KO':bo===3?` ${Math.max(wa,wb)}-${Math.min(wa,wb)}`:''}`;
+  let kind='';if(ko)try{kind=['','ko','tko','out'][Number(u(words(await call(addr,'0xfb6af964'+pad(hx(id))))[0]))]||''}catch(e){} /* finishKind: KO, TKO or one-hit */
+  if(res===1||res===2){const wn=res===1?A:B;big=winLine(wn,ko,kind,bo===3?` ${Math.max(wa,wb)}-${Math.min(wa,wb)}`:'');
    line=bo===3&&!ko&&wa===wb?`Level ${wa}-${wb} on rounds, so the tie-break decided it: ${esc(wn)} had the bigger total price lead.`:`Settled onchain on Base.${bo===3?` Rounds: ${esc(A)} ${wa}, ${esc(B)} ${wb}.`:''}`}
   else if(res===3){big='NO CONTEST';line=aA===0n||aB===0n?'Only one side was backed at the bell, so the fight was called off and every stake went back.':'The fight was drawn or could not be scored, so every stake went back.'}
   else if(aA+aB===0n){big='NO FIGHT';line='Nobody backed this window, so the card moved on to its next fight.'}

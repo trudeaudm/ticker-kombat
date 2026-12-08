@@ -179,7 +179,12 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
         return { event: p ? p.name : l.topics[0], block: l.blockNumber, tx: l.transactionHash, args };
       });
     } catch (e) { rec.chainError = String(e.shortMessage || e.message || e); }
-    rec.final = { result: RESULT[Number(f.result)], winner: Number(f.result) === 1 ? rec.A : Number(f.result) === 2 ? rec.B : null, ko: f.ko,
+    // a stoppage: how and when, and the stopped round's score (the contract stores none; see keeper/stopinfo.js)
+    try {
+      const st = await require('./stopinfo').fightStop({ rounds, provider, id: rec.id });
+      if (st && st.kind) rec.stop = st;
+    } catch (e) { rec.stopError = String(e.shortMessage || e.message || e); }
+    rec.final = { result: RESULT[Number(f.result)], winner: Number(f.result) === 1 ? rec.A : Number(f.result) === 2 ? rec.B : null, ko: f.ko, kind: (rec.stop && rec.stop.kind) || '',
       winsA: Number(f.winsA), winsB: Number(f.winsB), settledAt: new Date().toISOString(), trades: rec.trades.length };
     save(rec);
     log(`[records] saved ${rec.A} vs ${rec.B} (${rec.final.result}${f.ko ? ', KO' : ''}) with ${rec.trades.length} trades: ${rec.file}`);

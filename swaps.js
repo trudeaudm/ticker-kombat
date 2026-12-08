@@ -417,7 +417,7 @@ function wait(spec, after, ms) {
 
 // who: 'viewer' (a browser watching the fight) or 'recorder' (keeper/records.js, which follows every fight with
 // USDC staked whether or not anyone is watching). Either keeps the pool on the shared feed; everyone reads the same one.
-function swaps(spec, after, who = 'viewer') {
+function swaps(spec, after, who = 'viewer', since = null) {
   const now = Date.now(), list = [];
   for (const x of spec) {
     const [a, stock] = x.split('~');
@@ -437,7 +437,10 @@ function swaps(spec, after, who = 'viewer') {
     const P = pools.get(a);
     out.pools[a] = P.ready ? { p: P.p, tk: P.tk, sym: P.sym, kind: P.kind, usdq: STABLES.includes(P.quote), rate: P.times.filter((t) => now - t < 60000).length } : { pending: true, error: P.err };
     if (aft !== null) for (const e of P.events) if (e.s > aft) out.events.push(e);
+    // since=<unix s>: the trades kept since then (a viewer joining a round late seeds its start price from them)
+    if (since !== null && aft === null) for (const e of P.events) if (Number.isFinite(e.ts) && e.ts >= since) (out.history ||= []).push(e);
   }
+  if (out.history) out.history.sort((x, y) => x.s - y.s);
   out.events.sort((x, y) => x.s - y.s);
   if (out.events.length) out.cursor = String(out.events[out.events.length - 1].s);
   return out;
