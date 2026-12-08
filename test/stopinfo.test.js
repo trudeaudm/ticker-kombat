@@ -92,6 +92,20 @@ test('a stopped fight: kind, second, loser and the stopped round scored the cont
   srv.close();
 });
 
+test('a stop right after the bell: first second against the stop second, not overlapping 5s windows', async () => {
+  const srv = server({ result: 1 });
+  await new Promise((r) => srv.once('listening', r));
+  const provider = new ethers.JsonRpcProvider('http://127.0.0.1:' + srv.address().port, 8453, { staticNetwork: true });
+  const { scoreTo } = require('../keeper/stopinfo');
+  const c = new ethers.Contract(ROUNDS, I, provider);
+  const head = { number: 0x1000, timestamp: HEAD };
+  // B slides 126 ticks at second 10; start the "round" 8s before that so a stop at second 8 sees the whole drop
+  const s = await scoreTo({ c, provider, card: 12n, start: BELL + 2, sec: 8, head });
+  assert.ok(Math.abs(s.b + 0.0126) < 1e-9, String(s.b)); // full -1.26% at the stop second (old 5s windows gave -0.504%)
+  assert.equal(s.a, 0);
+  srv.close();
+});
+
 test('a fight still on: no stop info; the would-stop check falls through to the contract', async () => {
   const state = { result: 0 };
   const srv = server(state);
