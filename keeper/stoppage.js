@@ -101,6 +101,17 @@ async function checkStoppages({ contract, provider, book, state, log = console.l
 /** For the arena: would the contract stop this fight at this second right now? true / false (null = couldn't ask). */
 async function wouldStop(rounds, provider, id, sec) {
   const c = new ethers.Contract(rounds, ABI, provider);
+  // The keeper usually lands the stoppage first (it checks every 2s; the arena asks a few seconds late). The
+  // contract's stoppage() refuses a fight that is already over, which used to come back as "no": the screen said
+  // STILL STANDING on a fight the contract had already stopped. A fight already stopped is a yes.
+  try {
+    const f = await c.getFight(BigInt(id));
+    if (Number(f.result) !== 0) {
+      let k = 0;
+      try { k = Number(await c.finishKind(BigInt(id))); } catch (e) { /* contracts before knockdowns */ }
+      return k > 0;
+    }
+  } catch (e) { /* couldn't read the fight: ask the stoppage itself below */ }
   try {
     await c.stoppage.staticCall(BigInt(id), BigInt(sec));
     return true;

@@ -18,6 +18,9 @@
 //               ends that second. "So far" is how the round is scored at the bell: the last SPOT (5) seconds'
 //               average against the first 5 seconds' average. The bell second (59) is left to the round's scoring.
 //               rules.koFrom: check from this second on (the arena re-asks after the contract said not yet).
+//   rules.from  knockdowns, counts and one-hit KOs only from this second on (the arena, after the contract said a
+//               fighter it saw stopped was not: it keeps watching the rest of the round instead of switching off).
+// kd or one = 0 turns that rule off, as in the contract.
 // At most one fighter is down at a time (a swing that would drop the other one lifts the downed fighter first).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -28,7 +31,7 @@
   const TICK = 1e8; // contract units per tick
 
   // Is a swing of `t` ticks at least `bps` basis points of the KO lead `ko`? Exact for realistic sizes.
-  const atLeast = (t, ko, bps) => t * TICK * 1e4 >= ko * bps;
+  const atLeast = (t, ko, bps) => bps > 0 && t * TICK * 1e4 >= ko * bps;
 
   /**
    * @param {number[]} lead per-second lead of A over B, in ticks, for the seconds of the round seen so far
@@ -55,10 +58,11 @@
     };
     for (let i = 1; i < lead.length; i++) {
       if (!Number.isFinite(lead[i])) continue;
+      const kdOn = i >= (R.from || 0);
       // 1) one-hit KO: the bigger of the two swings, A checked first on an exact tie
       const oa = swing(i, R.oneWin, 'a'), ob = swing(i, R.oneWin, 'b');
       const hitA = atLeast(oa, ko, R.one), hitB = atLeast(ob, ko, R.one);
-      if (hitA || hitB) {
+      if (kdOn && (hitA || hitB)) {
         const who = hitA && (!hitB || oa >= ob) ? 'a' : 'b';
         events.push({ s: i, kind: 'out', who, swing: who === 'a' ? oa : ob });
         return { events, end: { s: i, kind: 'out', winner: other(who) }, down: null };
@@ -73,6 +77,7 @@
           return { events, end: { s: i, kind: 'ko', winner: other(who) }, down: null };
         }
       }
+      if (!kdOn) continue;
       // 2) the count: up if the lead came back far enough from where they landed, else out at the tenth second
       if (down) {
         const back = down.who === 'a' ? lead[i] - down.level : down.level - lead[i];

@@ -223,6 +223,8 @@ function winner(w){return w.result==='A'?w.A:w.result==='B'?w.B:''}
 function rounds(w){
  if(!w.rounds||!w.rounds.length)return '';
  return '<div class="rounds">'+w.rounds.map(r=>{const a=r.scoreA>r.scoreB,b=r.scoreB>r.scoreA;
+  if(r.stop){const wa=r.loser==='b',sw={ko:'KO',tko:'TKO',out:'KO · ONE HIT'}[r.stop]||'KO'; /* stopped: no onchain score, the move up to the stoppage */
+   return `<div class="rd"><b>ROUND ${r.round} · ${sw} AT ${r.second}s</b><span class="${wa?'w1':''}">${esc(w.A)} ${r.scoreA!=null?pct(r.scoreA):(wa?sw:'—')}</span><br><span class="${!wa?'w1':''}">${esc(w.B)} ${r.scoreB!=null?pct(r.scoreB):(!wa?sw:'—')}</span></div>`}
   return `<div class="rd"><b>ROUND ${r.round}${a||b?'':' · LEVEL'}</b><span class="${a?'w1':''}">${esc(w.A)} ${pct(r.scoreA)}</span><br><span class="${b?'w1':''}">${esc(w.B)} ${pct(r.scoreB)}</span></div>`}).join('')+'</div>';
 }
 function payLine(w){
@@ -247,7 +249,7 @@ const fightLink=w=>{try{const id=BigInt(w.id);return `/fight/${String(w.contract
    Phones get the share sheet with the animated GIF attached (it animates on X and Telegram); elsewhere copy or save. */
 function shareText(w){const side=w.stakeA>0&&w.stakeB>0?'':w.stakeA>0?w.A:w.B,win=winner(w);
  if(w.outcome==='won')return `I won ${money(w.returned||w.claimable||0)} backing ${side||win} in ${w.A} vs ${w.B} on Ticker Kombat 🏆`;
- if(w.outcome==='lost')return `${win} took ${w.A} vs ${w.B}${w.ko?' by KO':''} on Ticker Kombat. Rematch?`;
+ if(w.outcome==='lost')return `${win} took ${w.A} vs ${w.B}${w.ko?(w.finish==='tko'?' by TKO':' by KO'):''} on Ticker Kombat. Rematch?`;
  if(w.outcome==='refund')return `${w.A} vs ${w.B} on Ticker Kombat: no contest, every stake went back.`;
  return side?`I backed ${side} in ${w.A} vs ${w.B} on Ticker Kombat. Think you can beat me?`:`${w.A} vs ${w.B} on Ticker Kombat. Who you got?`}
 const GIFS={};
@@ -292,7 +294,7 @@ function card(w){
   <div class="top"><div class="vs"><span class="dot" style="background:${col(w.A)}"></span>${esc(w.A||'?')} <i>VS</i> <span class="dot" style="background:${col(w.B)}"></span>${esc(w.B||'?')}</div>
    <span class="tag${wild?' wild':''}">${KIND[w.kind]?KIND[w.kind](w):esc(w.kind)}</span>${w.liveContract?'':'<span class="tag old" title="A contract from before the latest upgrade">OLDER CONTRACT</span>'}
    <span class="when">${esc(when(w.t))}</span></div>
-  <div class="mid">${OUT[w.outcome]?OUT[w.outcome](w):''}<span>${pickLine(w)}</span>${score(w)}${win?`<span>${esc(win)} won${w.ko?' <span class="ko">BY KO</span>':w.kind==='rounds'&&w.bo===3&&w.winsA===w.winsB?' on total margin':''}</span>`:''}</div>
+  <div class="mid">${OUT[w.outcome]?OUT[w.outcome](w):''}<span>${pickLine(w)}</span>${score(w)}${win?`<span>${esc(win)} won${w.ko?` <span class="ko">${w.finish==='tko'?'BY TKO':w.finish==='out'?'BY KO · ONE HIT':'BY KO'}</span>`:w.kind==='rounds'&&w.bo===3&&w.winsA===w.winsB?' on total margin':''}</span>`:''}</div>
   ${rounds(w)}
   ${w.error?`<span class="note bad">Couldn't read this fight from Base just now.</span>`:''}
   <div class="acts">${links(w)}${payLine(w)}</div>

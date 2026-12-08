@@ -93,11 +93,27 @@ async function roundsFight(c, id, fromBlock) {
         }));
       } catch (e) { /* round detail is optional; read it again next time */ }
     }
+    // a stoppage (KO, TKO or one-hit KO) emits no RoundDone: its round box comes from keeper/stopinfo.js, which also
+    // reads that round's score up to the stoppage second (the contract stores none)
+    let kind = '';
+    if (f.ko && (result === 1 || result === 2)) {
+      try {
+        const R = require('./keeper/records');
+        const record = (fid) => { try { const b = R.read(R.fileOf(BigInt(fid), c)); const j = b && JSON.parse(b); return j && j.stop && j.stop.second != null ? j.stop : null; } catch (e) { return null; } };
+        const st = await require('./keeper/stopinfo').fightStop({ rounds: c, provider: prov(), id, record });
+        kind = (st && st.kind) || '';
+        if (st && st.second != null && !rounds.some((r) => r.round === st.round)) {
+          rounds.push({ round: st.round, stop: st.kind, second: st.second, loser: st.loser,
+            scoreA: st.score ? st.score.a : null, scoreB: st.score ? st.score.b : null, winsA: Number(f.winsA), winsB: Number(f.winsB) });
+          rounds.sort((a, b) => a.round - b.round);
+        }
+      } catch (e) { /* the box is optional; read it again next time */ }
+    }
     let settledAt = 0;
     if (result === 1 || result === 2) { try { settledAt = Number(await C.settledAt(id)); } catch (e) { /* old contract */ } }
     return {
       final: result !== 0 && Number(f.result) !== 0, // an abandoned fight reads as refund before anyone settles it
-      ...meta, card: Number(card), index: Number(id & MASK), result: RESULT[result], ko: f.ko,
+      ...meta, card: Number(card), index: Number(id & MASK), result: RESULT[result], ko: f.ko, finish: kind,
       winsA: Number(f.winsA), winsB: Number(f.winsB), roundsDone: Number(f.round), bell: Number(f.bell),
       potA: usd(f.amtA), potB: usd(f.amtB), rounds, settledAt,
       partial: rounds.length < Number(f.round), // round boxes not all read yet: don't cache this for good

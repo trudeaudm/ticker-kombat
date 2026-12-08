@@ -443,7 +443,7 @@ async function api(url, res) {
       // The live USDC cards, from the card book the keepers already keep (keeper/cards.js): one cached read for every
       // visitor instead of each browser reading every card ever created from a public RPC before it shows anything.
       if (!process.env.ROUNDS) return json(res, 200, { rounds: null, cards: [] });
-      return json(res, 200, await cached('liveCards', 5000, async () => {
+      const body = await cached('liveCards', 5000, async () => {
         const book = require('./keeper/cards').cardBook(process.env.ROUNDS, baseProvider());
         const cards = [];
         const SP = require('./keeper/stoppage');
@@ -459,8 +459,18 @@ async function api(url, res) {
             kd: kd && has, lk: lk && has, hot: k.i === hotI });
         }
         cards.sort((a, b) => b.hot - a.hot); // the hot fight first
-        return { rounds: process.env.ROUNDS.toLowerCase(), cards };
-      }));
+        // the contract's live knockdown rules (owner-tunable with setKnockdowns), so the arena scans with the same ones
+        let rules = null;
+        if (kd) {
+          try {
+            const R = new (require('ethers').Contract)(process.env.ROUNDS, ['function kdBps() view returns (uint16)', 'function oneBps() view returns (uint16)', 'function upBps() view returns (uint16)', 'function countSecs() view returns (uint8)', 'function kdWin() view returns (uint8)', 'function oneWin() view returns (uint8)'], baseProvider());
+            const [kdB, one, up, count, kdWin, oneWin] = (await Promise.all([R.kdBps(), R.oneBps(), R.upBps(), R.countSecs(), R.kdWin(), R.oneWin()])).map(Number);
+            rules = { kd: kdB, one, up, count, kdWin, oneWin };
+          } catch (e) { /* the arena falls back to web/knockdown.js defaults */ }
+        }
+        return { rounds: process.env.ROUNDS.toLowerCase(), cards, rules };
+      });
+      return json(res, 200, { ...body, now: Date.now() / 1000 }); // the server's clock: the arena times bells by it, not the phone's
     }
     if (url.pathname === '/api/deploy-ok') {
       // Deploy window (deploy.js): true when no fight with USDC stakes is running or about to start. The deploy
@@ -484,6 +494,19 @@ async function api(url, res) {
       const stop = await require('./keeper/stoppage').wouldStop(process.env.ROUNDS, baseProvider(), id, sec);
       return json(res, stop === null ? 503 : 200, { stop });
     }
+    // How a finished fight was stopped (KO / TKO / one-hit), at which second, and the stopped round's score from the
+    // pools' onchain price history (the contract stores no score for a stopped round). { result: 0 } while it is on.
+    if (url.pathname === '/api/fightstop') {
+      const id = url.searchParams.get('id') || '';
+      if (!process.env.ROUNDS || !/^\d{1,40}$/.test(id)) return json(res, 400, { error: 'id=<fight id>' });
+      const R = require('./keeper/records');
+      const rounds = process.env.ROUNDS;
+      const record = (fid) => { try { const b = R.read(R.fileOf(BigInt(fid), rounds)); const j = b && JSON.parse(b); return j && j.stop && j.stop.second != null ? j.stop : null; } catch (e) { return null; } };
+      try {
+        const body = await cached('fightstop:' + id, 2000, () => require('./keeper/stopinfo').fightStop({ rounds, provider: baseProvider(), id, record }));
+        return json(res, 200, body);
+      } catch (e) { return json(res, 503, { error: 'could not read the fight right now' }); }
+    }
     if (url.pathname === '/api/knockdowns') return json(res, 200, require('./keeper/knockdowns').report(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/fights') return json(res, 200, { fights: require('./keeper/records').list() });
     if (url.pathname.startsWith('/api/fights/')) {
@@ -500,7 +523,8 @@ async function api(url, res) {
       const after = url.searchParams.get('after') || '';
       const S = require('./swaps'), w = Math.min(10, Math.max(0, Number(url.searchParams.get('wait')) || 0));
       if (w && /^\d+$/.test(after)) { S.swaps(list, after); await S.wait(list, after, w * 1000); } // long poll: answer on the next trade
-      return json(res, 200, S.swaps(list, /^\d+$/.test(after) ? after : ''));
+      const since = /^\d{9,11}$/.test(url.searchParams.get('since') || '') ? Number(url.searchParams.get('since')) : null;
+      return json(res, 200, S.swaps(list, /^\d+$/.test(after) ? after : '', 'viewer', since));
     }
     if (url.pathname === '/api/pair') {
       // Live price of one specific Base pool (the exact pool a KombatRounds card reads onchain).

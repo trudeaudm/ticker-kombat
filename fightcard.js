@@ -137,7 +137,7 @@ function fightSpec(v) {
   const fmt = v.bo === 3 ? 'BEST OF 3' : 'WILDCARD · 1 ROUND';
   if (v.result === 1 || v.result === 2) {
     const w = v.result - 1, sc = v.bo === 3 && !v.ko ? ` ${Math.max(v.winsA, v.winsB)}-${Math.min(v.winsA, v.winsB)}` : '';
-    return { A: v.A, B: v.B, kind: 'win', winner: w, ko: v.ko, top: `FIGHT #${v.idx} · ${potTxt} · SETTLED ON BASE`, bottom: `${w ? v.B : v.A} WINS${v.ko ? ' BY KO' : sc}` };
+    return { A: v.A, B: v.B, kind: 'win', winner: w, ko: v.ko, top: `FIGHT #${v.idx} · ${potTxt} · SETTLED ON BASE`, bottom: `${w ? v.B : v.A} WINS${v.ko ? (v.kind === 'tko' ? ' BY TKO' : v.kind === 'out' ? ' BY KO · ONE HIT' : ' BY KO') : sc}` };
   }
   if (v.result === 3) return { A: v.A, B: v.B, kind: 'void', top: `FIGHT #${v.idx} · ${fmt}`, bottom: 'NO CONTEST · REFUNDED' };
   const now = Date.now() / 1000;
