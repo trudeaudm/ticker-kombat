@@ -61,6 +61,8 @@
     for its accounts without a popup (eth_accounts). Pages call restore() at start and treat a result like pick()
     followed by a successful eth_requestAccounts. disconnect: remember(null). */
  function remember(w){try{if(w)localStorage.setItem('tk.w',w);else localStorage.removeItem('tk.w')}catch(e){}}
+ /* Signed in with Base last time but that session is gone, inside a wallet's own browser: use that wallet instead. */
+ async function restoreInjected(){try{remember('injected:');const r=await restore();if(!r)remember('base');return r}catch(e){return null}}
  async function restore(){
   let w=null;try{w=localStorage.getItem('tk.w')}catch(e){}
   if(!w&&window.ethereum)w='injected:'; // a wallet's in-app browser (Base app, Coinbase Wallet, MetaMask) injects one
@@ -75,7 +77,7 @@
    }
    if(!p)return null;
    const a=await Promise.race([p.request({method:'eth_accounts'}),new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),6000))]);
-   if(!a||!a[0])return null;
+   if(!a||!a[0])return w==='base'&&inWalletBrowser()?restoreInjected():null;
    Object.assign(T,{kind,name,provider:p,main:null});T.setAccounts(a);
    return {provider:p,accounts:a};
   }catch(e){return null}
@@ -92,22 +94,39 @@
 .tkw .tkw-i{display:grid;place-items:center;background:#0000ff;color:#fff;font:800 18px/1 Inter,sans-serif}
 .tkw button.tkw-o small{display:block;font-weight:600;font-size:12px;opacity:.75;line-height:1.3}
 .tkw button.tkw-x{background:transparent;color:var(--mute,#b9c6ff);box-shadow:none;min-height:40px;width:100%}
+.tkw small.tkw-on{display:inline;margin-left:6px;font-size:11px;opacity:1;color:#0a7a2f}
 .tkw .tkw-h{margin:6px 0 8px;font:10px/1 'Press Start 2P',monospace;color:var(--mute,#b9c6ff)}`;document.head.appendChild(s)}
  const esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
  /* Opens the picker. Resolves to {provider,kind,name} or null if closed. */
+ /* The remembered choice: 'base', 'injected:<rdns or name>', or null. */
+ function chosen(){try{return localStorage.getItem('tk.w')}catch(e){return null}}
+ /* Inside a wallet's own browser (Coinbase Wallet, Base app, MetaMask mobile...) the page gets that wallet injected.
+    There it is the default, so a player who never picked Sign in with Base lands on the wallet they're already in. */
+ function inWalletBrowser(){const e=window.ethereum;return !!e&&(!!e.isCoinbaseBrowser||/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent||''))}
+ /* Opens the picker. Resolves to {provider,kind,name} or null if closed.
+    The wallet in use (or remembered) is listed first, highlighted and marked; in a wallet's in-app browser with no
+    explicit choice, that wallet comes first instead of Sign in with Base. */
  function pick(){
   style();warm();dispatchEvent(new Event('eip6963:requestProvider'));
   return new Promise(done=>{
    const list=[...found.values()];
    if(!list.length&&window.ethereum)list.push({info:{name:window.ethereum.isCoinbaseWallet?'Coinbase Wallet':window.ethereum.isMetaMask?'MetaMask':'Browser wallet',icon:''},provider:window.ethereum});
    const icon=i=>/^data:image\/(png|svg\+xml|webp|jpeg|gif);/.test(i||'')?`<img alt="" src="${esc(i)}">`:'<span class="tkw-i">◆</span>';
-   const quick=!!cfg.paymaster;
+   const quick=!!(cfg.paymaster&&cfg.quick),gas=!!cfg.paymaster;
+   const w=chosen(),wid=w&&w.startsWith('injected:')?w.slice(9):null;
+   const isCur=d=>(T.provider&&T.kind==='injected'&&d.provider===T.provider)||(wid!=null&&(wid===''?d.provider===window.ethereum:(d.info.rdns===wid||d.info.name===wid)));
+   let cur=list.findIndex(isCur);
+   const baseCur=T.kind==='base'||(w==='base'&&cur<0);
+   if(cur<0&&!baseCur&&list.length&&inWalletBrowser()){cur=list.findIndex(d=>d.provider===window.ethereum);if(cur<0)cur=0}
+   const walletsFirst=cur>=0&&!baseCur;
+   const tag=on=>on?' <small class="tkw-on">✓ '+(T.provider?'Connected':'Last used')+'</small>':'';
+   const baseBtn=`<button class="tkw-o${walletsFirst?' ghost':''}" data-k="base"><span class="tkw-i" style="background:#0000ff">■</span><span>Sign in with Base${tag(baseCur)}<small>New here? Create an account with a passkey in one tap, no app or seed phrase. Already have Base or Coinbase Wallet? Same button.${gas?' Gas is on us.':''}${quick?' Quick bets skip the popup after your first bet.':''}</small></span></button>`;
+   const walletBtns=list.length?`<div class="tkw-h">${walletsFirst&&inWalletBrowser()?'THIS APP\'S WALLET':'BROWSER WALLETS'}</div>`+list.map((d,i)=>`<button class="tkw-o${i===cur&&walletsFirst?'':' ghost'}" data-k="${i}">${icon(d.info.icon)}<span>${esc(d.info.name||'Wallet')}${tag(i===cur&&walletsFirst)}</span></button>`).join(''):'<p>Use MetaMask or another wallet? Open this page in its in-app browser, or install its extension.</p>';
    const bg=document.createElement('div');bg.className='tkw-bg';
    bg.innerHTML=`<div class="tkw" role="dialog" aria-modal="true" aria-labelledby="tkw-t">
     <h3 id="tkw-t">Connect to fight</h3>
     <p>Bets are real USDC on Base. Your keys stay with you; Ticker Kombat never holds your funds.</p>
-    <button class="tkw-o" data-k="base"><span class="tkw-i" style="background:#0000ff">■</span><span>Sign in with Base<small>New here? Create an account with a passkey in one tap, no app or seed phrase. Already have Base or Coinbase Wallet? Same button.${quick?' Gas is on us, and Quick bets skip the popup after your first bet.':''}</small></span></button>
-    ${list.length?`<div class="tkw-h">BROWSER WALLETS</div>`+list.map((d,i)=>`<button class="tkw-o ghost" data-k="${i}">${icon(d.info.icon)}<span>${esc(d.info.name||'Wallet')}</span></button>`).join(''):'<p>Use MetaMask or another wallet? Open this page in its in-app browser, or install its extension.</p>'}
+    ${walletsFirst?walletBtns+'<div class="tkw-h">OR</div>'+baseBtn:baseBtn+walletBtns}
     <button class="tkw-x" data-k="x">Not now</button></div>`;
    const close=v=>{bg.remove();removeEventListener('keydown',key);done(v)};
    const key=e=>{if(e.key==='Escape')close(null)};addEventListener('keydown',key);
@@ -115,10 +134,10 @@
     if(e.target===bg)return close(null);
     const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k;
     if(k==='x')return close(null);
-    if(k==='base'){b.disabled=true;try{const p=await baseProvider();Object.assign(T,{kind:'base',name:'Base Account',provider:p,main:null});try{localStorage.setItem('tk.base','1')}catch(e){}remember('base');close(T)}catch(err){b.disabled=false;b.querySelector('small').textContent='Base Account could not load. Check your connection and try again.'}return}
+    if(k==='base'){b.disabled=true;try{const p=await baseProvider();Object.assign(T,{kind:'base',name:'Base Account',provider:p,main:null});try{localStorage.setItem('tk.base','1')}catch(e){}remember('base');close(T)}catch(err){b.disabled=false;b.querySelector('small:last-child').textContent='Base Account could not load. Check your connection and try again.'}return}
     const d=list[+k];if(!d)return;Object.assign(T,{kind:'injected',name:d.info.name||'Wallet',provider:d.provider,main:null});remember('injected:'+(d.info.rdns||d.info.name||''));close(T);
    };
-   document.body.appendChild(bg);bg.querySelector('[data-k="base"]').focus();
+   document.body.appendChild(bg);(bg.querySelector(walletsFirst?`[data-k="${cur}"]`:'[data-k="base"]')||bg.querySelector('[data-k]')).focus();
   });
  }
 })();
