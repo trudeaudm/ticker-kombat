@@ -106,6 +106,21 @@ test('a stop right after the bell: first second against the stop second, not ove
   srv.close();
 });
 
+test('the numbers the contract stopped it on: a one-hit swing in whole ticks against the line', async () => {
+  const srv = server({ result: 1 });
+  await new Promise((r) => srv.once('listening', r));
+  const provider = new ethers.JsonRpcProvider('http://127.0.0.1:' + srv.address().port, 8453, { staticNetwork: true });
+  const { stopCall } = require('../keeper/stopinfo');
+  const c = new ethers.Contract(ROUNDS, I, provider);
+  const call = await stopCall({ c, provider, card: 12n, start: BELL, sec: 12, head: { number: 0x1000, timestamp: HEAD } });
+  assert.equal(call.kind, 'out');
+  assert.equal(call.who, 'b');
+  assert.equal(call.s, 10);
+  assert.equal(call.swing, 126); // ANT fell 126 ticks in a second
+  assert.equal(call.line, 15); // 75% of a 20-tick KO
+  srv.close();
+});
+
 test('a fight still on: no stop info; the would-stop check falls through to the contract', async () => {
   const state = { result: 0 };
   const srv = server(state);
