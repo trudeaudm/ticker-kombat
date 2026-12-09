@@ -933,14 +933,14 @@ function finHit(r){try{const ev=r.events||[],k=r.end.kind;let h=null;
  if(k==='out'){const e=ev.find(e=>e.kind==='out');h=e&&e.swing}
  else if(k==='ko'){const e=ev.find(e=>e.kind==='ko');h=e&&Math.abs(e.lead)}
  else{const e=[...ev].reverse().find(e=>e.kind==='down');h=e&&e.swing}
- return Number.isFinite(h)?h/1e12:null}catch(e){return null}}
+ return Number.isFinite(h)?h*1e-4:null}catch(e){return null}} /* ticks to a fraction */
 /* Health follows every way the contract can stop a fight, not just the round's lead. The lead is scored from the
    round's first 5 seconds (averaged), so a hit inside those seconds barely moves it: NVDA vs SNDK, Dec 8, SNDK fell
    0.17% at seconds 1-3 and the lead showed 0.03%. The bar also drops with the biggest swing against a fighter over the
    one-hit window, measured against the one-hit KO line, so a bar is empty when a one-hit KO lands. Display only. */
 function hitBars(){try{const WR=S.watch||S.replay;if(!WR||!WR.kd||!window.KD||!G.src||!G.src.lead)return;
  const L=G.src.lead(S.watch?S.watch.start:0);if(!L||L.length<2)return;
- const R_=(S.watch&&RC.rules)||KD.RULES,win=R_.oneWin||KD.RULES.oneWin,one=(R_.one||KD.RULES.one)/1e4,ko=G.src.ko*1e12;if(!(ko>0&&one>0))return;
+ const R_=(S.watch&&RC.rules)||KD.RULES,win=R_.oneWin||KD.RULES.oneWin,one=(R_.one||KD.RULES.one)/1e4,ko=G.src.ko*1e4;if(!(ko>0&&one>0))return; /* the lead is in ticks: the KO in ticks too */
  const i=G.fin&&G.fin.s>0?Math.min(L.length-1,G.fin.s):L.length-1;if(!Number.isFinite(L[i]))return; /* a called stop: the numbers at its second */
  for(const w of ['a','b']){let m=0;for(let j=Math.max(0,i-win);j<i;j++){if(!Number.isFinite(L[j]))continue;const d=L[i]-L[j],v=w==='a'?-d:d;if(v>m)m=v}
   const f=G[w];if(f)f.hp=Math.min(f.hp,100*(1-Math.min(1,m/(ko*one))))}}catch(e){}}
@@ -2210,7 +2210,7 @@ const sc12=v=>Number(BigInt(v))/1e12;
    stores no score for a stopped round, so its score (when the server could read it) goes in RSC like any other. */
 const RSTOP={};
 function noteStop(id,st){try{if(!st||!st.kind||st.second==null)return;const r=Number(st.round)-1;if(!(r>=0))return;
-  RSTOP[id.toString()]={r,kind:st.kind,sec:Number(st.second),winner:st.loser==='a'?'B':'A'};
+  RSTOP[id.toString()]={r,kind:st.kind,sec:Number(st.second),winner:st.loser==='a'?'B':'A',call:st.call&&st.call.kind?st.call:null};
   const h=RH[id.toString()]||(RH[id.toString()]=[]);while(h.length<r)h.push('?');h[r]=st.loser==='a'?'B':'A';
   if(st.score)noteScore(id,r,Number(st.score.a),Number(st.score.b))}catch(e){}}
 /* How a finished fight was stopped, from the server (/api/fightstop): null if it couldn't say. */
@@ -2242,8 +2242,16 @@ function scoreTable(c,id,tb){try{
  const head=`<tr><th>% MOVE</th>${Array.from({length:n},(_,r)=>`<th>R${r+1}${sp&&sp.r===r?` · ${STOPWORD[sp.kind]||'KO'} ${sp.sec}s`:''}</th>`).join('')}${tot?'<th class="tot">TOTAL</th>':''}</tr>`;
  const row=(si,t)=>`<tr><td>${esc(t)}</td>${Array.from({length:n},(_,r)=>{const x=h[r],v=x?x[si]:null,o=won(r),st=sp&&sp.r===r;
    return `<td class="${o==='D'?'lv':o===(si?'B':'A')?'w':''}">${st&&v==null?(o===(si?'B':'A')?STOPWORD[sp.kind]||'KO':'—'):p(v,r)}</td>`}).join('')}${tot?`<td class="tot${tb&&full&&tb===(si?'B':'A')?' w':''}">${full?p(si?tB:tA,-1):'?'}</td>`:''}</tr>`;
- const cap=sp?` R${sp.r+1} was stopped at ${sp.sec}s: its move runs from the bell to that second, read from each pool's onchain price history.`:'';
- return `<table class="rtab">${head}${row(0,c.A)}${row(1,c.B)}</table><p class="rcap">% price move in each round, start to end, scored onchain. Yellow = round winner${Array.from({length:n},(_,r)=>won(r)).includes('D')?'. Level = exactly equal onchain':''}.${cap}</p>`}catch(e){return ''}}
+ const cap=sp?` R${sp.r+1} was stopped at ${sp.sec}s: its move runs from the bell to that second (first 5s average to the last 5s), read from each pool's onchain price history.${sp.call&&sp.kind!=='ko'?' That is the round score, not what stopped it:':''}`:'';
+ const why=sp&&sp.call?callText(c,sp.call):'';
+ return `<table class="rtab">${head}${row(0,c.A)}${row(1,c.B)}</table><p class="rcap">% price move in each round, start to end, scored onchain. Yellow = round winner${Array.from({length:n},(_,r)=>won(r)).includes('D')?'. Level = exactly equal onchain':''}.${cap}</p>${why?`<p class="rcap" style="color:var(--y)">${esc(why)}</p>`:''}`}catch(e){return ''}}
+/* What the contract stopped the fight on, from the server's re-read of the same per-second pool prices (ticks: the
+   pools price in whole ticks, 1 tick is about 0.01%). */
+function callText(c,k){try{const tk=x=>{const v=Math.round(Number(x)*10)/10;return `${v} tick${v===1?'':'s'} (${(v*0.01).toFixed(v%1?3:2)}%)`},L=k.who==='a'?c.A:c.B;
+ if(k.kind==='tko')return `${L} went down at ${k.downAt}s: the lead swung ${tk(k.swing)} against it in one second, past the knockdown line of ${tk(k.kdLine)}. To beat the count it needed ${tk(k.need)} back within ${k.count}s; the most it got back was ${tk(k.back)}.`;
+ if(k.kind==='out')return `${L} was hit out cold at ${k.s}s: the lead swung ${tk(k.swing)} against it within ${k.win}s, past the one-hit line of ${tk(k.line)}.`;
+ if(k.kind==='ko'&&k.run!=null)return `At ${k.s}s the lead so far reached ${tk(k.run)} against ${L}: the KO line is ${tk(k.line)}.`;
+ return ''}catch(e){return ''}}
 /* Where a fight is, by the clock (the contract scores each round on its own minute and takes bets only
    before the bell and in the one-minute breaks): pre | live (round r scoring now) | break (before round r) | end */
 function phaseOf(c,s){const t=nowS(),bell=s.fbell||s.bell;
