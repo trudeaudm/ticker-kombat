@@ -132,24 +132,49 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
     const first = !F.cursor;
     F.cursor = r.cursor;
     for (const [p, info] of Object.entries(r.pools)) if (info && info.usdq && side.has(p)) F.hasUsd[side.get(p)] = true;
-    if (first) return; // start from now; nothing before the recorder joined
+    // each pool's latest price and oracle tick, kept through breaks and pre-bell trades too: a round's moves are
+    // measured from the price at its bell, and replays rebuild knockdowns from the same integer ticks the contract reads
+    if (!F.lastP) F.lastP = new Map();
+    if (!F.tk) F.tk = new Map();
+    if (first) {
+      for (const [p, info] of Object.entries(r.pools)) if (info && !info.pending) { if (info.p > 0) F.lastP.set(p, info.p); if (Number.isFinite(info.tk)) F.tk.set(p, info.tk); }
+      return; // start from now; nothing before the recorder joined
+    }
     const bell = s.bell;
+    // each side's dollar tick (its pool's tick plus its bridge's, as the contract adds them), or null if unknown
+    const dtk = (k) => { const a = F.tk.get(spec.find((x) => x.k === k).p); if (!Number.isFinite(a)) return null; if (!brs[k]) return a; const b = F.tk.get(brs[k]); return Number.isFinite(b) ? a + b : null; };
     for (const e of r.events) {
       if (!(e.p > 0)) continue;
+      const prevP = F.lastP.get(e.pool), prevTk = F.tk.get(e.pool);
+      F.lastP.set(e.pool, e.p);
+      if (Number.isFinite(e.tk)) F.tk.set(e.pool, e.tk);
+      const now = Number.isFinite(e.ts) ? e.ts : Date.now() / 1000; // the block's time decides the round, not when the recorder saw it
+      const ri = bell ? Math.floor((now - bell) / (2 * leg + brk)) : -1;
+      const inRound = bell && now >= bell && ri < rec.bo && now - bell - ri * (2 * leg + brk) < 2 * leg;
       const bs = bside.get(e.pool);
       if (bs) { // a bridge trade: the quote token's dollar price moved; it scales that side's move, no punch of its own
         if (!F.b0) F.b0 = new Map();
         if (!F.b0.has(e.pool)) F.b0.set(e.pool, e.p);
         F.rb = F.rb || [1, 1];
         for (const k of bs) F.rb[k] = e.p / F.b0.get(e.pool);
+        // it still moves the dollar ticks the contract reads: replays add these to the trades' own
+        if (inRound && ri === F.round && Number.isFinite(e.ts)) (rec.bticks = rec.bticks || []).push({ round: ri + 1, ts: e.ts, tkA: dtk(0), tkB: dtk(1) });
         continue;
       }
       const k = side.get(e.pool);
       if (k === undefined) continue;
-      const now = Date.now() / 1000;
-      const ri = bell ? Math.floor((now - bell) / (2 * leg + brk)) : -1;
-      const inRound = bell && now >= bell && ri < rec.bo && now - bell - ri * (2 * leg + brk) < 2 * leg;
-      if (inRound && ri !== F.round) { F.round = ri; F.p0 = new Map(); F.b0 = new Map(); F.rb = [1, 1]; F.ret = [0, 0]; F.gap = 0; F.vol = 0; F.nmv = 0; }
+      if (inRound && ri !== F.round) {
+        // a new round: moves are measured from each pool's price at its bell (the last trade before this one)
+        F.round = ri; F.p0 = new Map(); F.b0 = new Map(); F.rb = [1, 1]; F.ret = [0, 0]; F.gap = 0; F.vol = 0; F.nmv = 0;
+        for (const x of spec) { const p = x.p === e.pool ? prevP : F.lastP.get(x.p); if (p > 0) F.p0.set(x.p, p); }
+        for (const b of bside.keys()) { const p = F.lastP.get(b); if (p > 0) F.b0.set(b, p); }
+        // the dollar ticks at the bell, before this round's first trade (replays seed their per-second lead with them)
+        const cur = F.tk.get(e.pool);
+        if (Number.isFinite(prevTk)) F.tk.set(e.pool, prevTk); else F.tk.delete(e.pool);
+        rec.tk0 = rec.tk0 || {};
+        rec.tk0[ri + 1] = [dtk(0), dtk(1)];
+        if (Number.isFinite(cur)) F.tk.set(e.pool, cur);
+      }
       if (!inRound) continue; // only trades inside a round move the fight
       const t = { t: new Date().toISOString(), round: ri + 1,
         side: k ? rec.B : rec.A, pool: e.pool, block: +e.k.split(':')[0], logIndex: +e.k.split(':')[1], tx: e.tx || null,
@@ -161,7 +186,8 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
         if (moves) F.ret[k] = (e.p / F.p0.get(e.pool)) * ((F.rb || [1, 1])[k]) - 1; // in dollars when bridged
         const gap = F.ret[0] - F.ret[1], d = gap - F.gap;
         F.gap = gap;
-        Object.assign(t, { retA: +F.ret[0].toFixed(8), retB: +F.ret[1].toFixed(8), gap: +gap.toFixed(8), damage: +d.toFixed(8),
+        Object.assign(t, { tkA: dtk(0), tkB: dtk(1), // each side's dollar tick (pool oracle tick) after this trade
+          retA: +F.ret[0].toFixed(8), retB: +F.ret[1].toFixed(8), gap: +gap.toFixed(8), damage: +d.toFixed(8),
           move: move(F, d), by: d > 0 ? rec.A : d < 0 ? rec.B : (k ? rec.B : rec.A) });
       }
       rec.trades.push(t);
