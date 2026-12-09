@@ -113,26 +113,35 @@ main{padding-block:16px 40px}
 .chain{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--mute)}
 .chain input{width:20px;height:20px;accent-color:var(--y)}
 .res{text-align:center}
-.wbet{position:absolute;left:12px;right:12px;bottom:66px;margin:0 auto;max-width:620px;background:#00113deb;border:2px solid var(--y);border-radius:12px;padding:8px 10px;text-align:center;z-index:3}
-.wbet .mono{color:var(--y);font-size:11px;margin:0 0 6px}
-.wbet .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-.wbet button{min-height:40px;font-size:13px}
-.wbet .chip{min-height:30px;font-size:10px;padding:0 8px}
-@media(max-width:600px){.wbet{position:static;margin-top:8px;max-width:none}}
-/* desktop: a compact strip in the bottom bar between FIGHT CARDS and SHARE/CHEER, so the ring and the bell countdown stay visible */
-@media(min-width:601px){.wbet{left:150px;right:240px;bottom:8px;max-width:none;margin:0;padding:4px 8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px 8px;border-radius:10px}
- .wbet>p.mono{margin:0!important;font-size:9px;line-height:1.35}
- .wbet>p.mono:first-child{flex:0 1 auto;max-width:118px;text-align:left;font-size:8px}
- .wbet>p.mono:not(:first-child){flex:1 1 100%}
+/* wager strip: label + stake chips on one line, the two Back buttons side by side (payout on a small second line), your stake under them. Compact at every width, never over the HUD buttons. Cosmetic only: all of this is CSS. */
+.wbet{position:absolute;left:12px;right:12px;bottom:66px;margin:0 auto;max-width:620px;background:#00113deb;border:2px solid var(--y);border-radius:12px;padding:6px 8px;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;box-sizing:border-box}
+.wbet>*{margin:0!important}
+.wbet .mono{color:var(--y);font-size:10px;line-height:1.35;text-align:center}
+.wbet>p.mono:first-child{flex:1 1 0;min-width:0;text-align:left;order:0}
+.wbet>p.mono:not(:first-child){flex:1 1 100%;order:4}
+.wbet>.pnote{flex:1 1 100%;order:5;font-size:9px!important;line-height:1.3}
+.wbet .row{display:flex;gap:6px;flex-wrap:nowrap;justify-content:center}
+.wbet .row:has([data-wb]){flex:1 1 100%;order:3;padding-bottom:4px}
+.wbet .row:has(.chip){flex:0 0 auto;order:1;gap:4px}
+.wbet>p.mono[style*="color:#fff"]{order:2}
+.wbet [data-wb]{flex:1 1 0;min-width:0;min-height:38px;font-size:12px;line-height:1.15;padding:3px 8px;display:flex;align-items:center;justify-content:center;gap:6px;text-align:left}
+.wbet [data-wb] .lg,.wbet [data-wb] .lgb{flex:0 0 auto;margin:0!important}
+.wbet .wbx{display:flex;flex-direction:column;min-width:0}
+.wbet .wbx b{font-weight:800;white-space:nowrap}
+.wbet .wbx small{font-size:10px;font-weight:600;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wbet .chip{min-height:28px;min-width:44px;font-size:10px;padding:0 8px}
+@media(max-width:600px){.wbet{position:static;margin-top:8px;max-width:none}.wbet>p.mono:first-child{font-size:9px}.wbet .chip{min-width:38px;padding:0 6px}.wbet .wbx small{white-space:normal}}
+/* desktop: a compact strip in the bottom bar between FIGHT CARDS and CHEER, so the ring and the bell countdown stay visible */
+@media(min-width:601px){.wbet{left:150px;right:240px;bottom:8px;max-width:none;margin:0;padding:4px 8px 5px;gap:3px 8px;border-radius:10px}
+ .wbet .mono{font-size:8px}
  .wbet>.pnote{display:none}
- .wbet .row{gap:5px;margin:0!important;flex-wrap:nowrap}
- .wbet button{min-height:30px;font-size:10px;padding:0 7px;white-space:nowrap}
- .wbet .chip{min-height:19px;font-size:8px;padding:0 5px}
- .wbet .row:has(.chip){display:grid;grid-template-columns:1fr 1fr;gap:3px}
- .stage{container-type:inline-size}}
-@container (max-width:1060px){@media(min-width:601px){.wbet button:not(.chip){white-space:normal;max-width:126px;line-height:1.15;font-size:9px;padding:2px 5px}.wbet>p.mono:first-child{max-width:88px}}}
-@media(min-width:601px){
- .wbet>p.mono:not(:first-child){font-size:8px}}
+ .wbet [data-wb]{min-height:30px;font-size:10px;padding:2px 7px;gap:5px}
+ .wbet [data-wb] .lg{width:18px;height:18px}
+ .wbet .wbx small{font-size:8px}
+ .wbet .chip{min-height:20px;min-width:34px;font-size:8px;padding:0 6px}
+ .stage{container-type:inline-size}
+ .hud{align-items:flex-end}}
+@container (max-width:800px){@media(min-width:601px){.wbet{left:136px;right:208px}.hud{gap:6px}.hud button{font-size:12px;padding:0 10px}}}
 .res .big{font:400 clamp(34px,7vw,64px)/1 Bungee,sans-serif;color:var(--y);text-shadow:4px 4px 0 var(--red);margin:4px 0 8px}
 .res .line{font:12px/1.8 'Press Start 2P',monospace;color:#fff}
 .res .row{justify-content:center;margin-top:14px}
@@ -2546,10 +2555,10 @@ function watchBet(){clearInterval(WB);const el=$('#wbet');let busy=false;
   const P=phaseOf(c,s),left=P.left||0;if(!(P.k==='pre'||P.k==='break')||left<=5){el.hidden=true;return}
   const scored=P.k==='pre'||s.round>=P.r;
   const lead=P.k==='pre'?'BEFORE THE BELL':!scored?`BREAK · SCORING ROUND ${P.r}…`:'BREAK · '+leadOf(c,s).toUpperCase();
-  const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>scored?oddsTxt(c,s,k,RS.v):'';myStake(s.id);
+  const amt=v=>v<1?Math.round(v*100)+'¢':'$'+v,ow=k=>{const t=scored?oddsTxt(c,s,k,RS.v):'';return t?`<small>${t.replace(/^ · /,'')}</small>`:''};myStake(s.id);
   const RL=P.k==='break'?roundsLine(c,s.id):'';
   const h=`<p class="mono" title="Shared pool: winners split the pot by stake. Payouts shown are right now and change as bets come in.">${lead} · WAGERS CLOSE IN <span id="wbt">${mmss(left)}</span></p>${RL?`<p class="mono" style="color:#fff">${RL}</p>`:''}
-   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}Back ${esc(c.A)} ${amt(RS.v)}${ow(0)}</button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}Back ${esc(c.B)} ${amt(RS.v)}${ow(1)}</button></div>${poolNote()}
+   <div class="row"><button data-wb="0" ${scored&&c.bo===3&&s.round>0&&!s.wA?'disabled':''}>${logo(c.A)}<span class="wbx"><b>Back ${esc(c.A)} ${amt(RS.v)}</b>${ow(0)}</span></button><button data-wb="1" ${scored&&c.bo===3&&s.round>0&&!s.wB?'disabled':''}>${logo(c.B)}<span class="wbx"><b>Back ${esc(c.B)} ${amt(RS.v)}</b>${ow(1)}</span></button></div>${poolNote()}
    <div class="row" style="margin-top:6px">${[0.1,1,5,10].map(v=>`<button class="chip${v===RS.v?' on':''}" data-wv="${v}">${amt(v)}</button>`).join('')}</div>${stakeLine(c,s)}`;
   el.hidden=false;
   const key=h.replace(/<span id="wbt">[^<]*<\/span>/,'');if(el.__h!==key){el.__h=key;el.innerHTML=h}else{const t=$('#wbt');if(t)t.textContent=mmss(left)}};
