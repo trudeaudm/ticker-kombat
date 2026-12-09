@@ -11,12 +11,15 @@
 // the fight's record (keeper/records.js stores it when the fight ends). GET /api/fightstop?id=<fight id>.
 const { ethers } = require('ethers');
 const { orient } = require('./knockdowns');
+const KD = require('../web/knockdown');
 
 const ABI = [
   'function getFight(uint256) view returns (tuple(uint128 amtA, uint128 amtB, uint128 shA, uint128 shB, uint8 round, uint8 stage, uint8 winsA, uint8 winsB, uint8 result, bool ko, uint64 bell, int256 lastA, int256 lastB))',
   'function getCard(uint256) view returns (address poolA, address poolB, bytes8 tickA, bytes8 tickB, bool live, uint8 bo, uint64 ko)',
   'function getBridges(uint256) view returns (address, address)',
   'function finishKind(uint256) view returns (uint8)',
+  'function kdBps() view returns (uint16)', 'function oneBps() view returns (uint16)', 'function upBps() view returns (uint16)',
+  'function countSecs() view returns (uint8)', 'function kdWin() view returns (uint8)', 'function oneWin() view returns (uint8)',
   'event Stoppage(uint256 indexed id, uint8 round, uint8 kind, uint8 second, uint8 loser)',
 ];
 const POOL_ABI = ['function observe(uint32[] secondsAgos) view returns (int56[] tickCumulatives, uint160[] secondsPerLiquidityCumulativeX128s)'];
@@ -51,6 +54,57 @@ async function scoreTo({ c, provider, card, start, sec, head }) {
   };
   const [a, b] = await Promise.all([side(poolA, br[0]), side(poolB, br[1])]);
   return Number.isFinite(a) && Number.isFinite(b) ? { a, b } : null;
+}
+
+/**
+ * The numbers the contract stopped the fight on, re-read exactly as its stoppage check reads them: the per-second
+ * lead (A's dollar tick minus B's, whole ticks, 1 tick ~ 0.01%) from the round start to the stop second, scanned
+ * with the contract's own knockdown settings. Ticks throughout. null if it can't be read.
+ *   out: { kind:'out', s, who, swing, line, win }         a swing of `swing` ticks within `win` s; the line is `line`
+ *   tko: { kind:'tko', s, who, downAt, swing, kdLine, need, back, count }  down on `swing` (line kdLine); needed `need`
+ *        ticks back within `count` s, best was `back`
+ *   ko:  { kind:'ko', s, who, lead, line }                the lead so far (5s averages) against the KO
+ */
+async function stopCall({ c, provider, card, start, sec, head }) {
+  const [poolA, poolB, , , , , ko] = await c.getCard(card);
+  let br = [ethers.ZeroAddress, ethers.ZeroAddress];
+  try { br = await c.getBridges(card); } catch (e) { /* contracts before bridges */ }
+  const num = async (f, d) => { try { return Number(await c[f]()); } catch (e) { return d; } };
+  const R = { kd: await num('kdBps', 3300), one: await num('oneBps', 7500), up: await num('upBps', 500), count: await num('countSecs', 10),
+    kdWin: await num('kdWin', 1), oneWin: await num('oneWin', 2), lko: true };
+  const n = sec + 1;
+  const ago = [];
+  for (let i = 0; i <= n; i++) ago.push(head.timestamp - (start + i));
+  if (ago.some((x) => x < 0)) return null;
+  const side = async (pool, bridge) => {
+    const legs = [[pool, await orient(provider, pool, false)]];
+    if (bridge && bridge !== ethers.ZeroAddress) legs.push([bridge, await orient(provider, bridge, true)]);
+    let x = ago.map(() => 0n);
+    for (const [p, inv] of legs) {
+      const [tc] = await new ethers.Contract(p, POOL_ABI, provider).observe(ago, { blockTag: head.number });
+      x = x.map((v, i) => v + (inv ? -BigInt(tc[i]) : BigInt(tc[i])));
+    }
+    return KD.perSecond(x);
+  };
+  const [a, b] = await Promise.all([side(poolA, br[0]), side(poolB, br[1])]);
+  const lead = a.map((v, i) => v - b[i]);
+  const K = Number(ko), T = 1e8; // ko in 1e-12 units; 1 tick = 1e8
+  const r = KD.scan(lead, K, R, false);
+  if (!r.end) return { kind: '', lead };
+  const who = r.end.winner === 'a' ? 'b' : 'a';
+  const ev = r.events.filter((e) => e.who === who);
+  if (r.end.kind === 'out') {
+    const e = ev.find((x) => x.kind === 'out');
+    return { kind: 'out', s: r.end.s, who, swing: e.swing, line: (K * R.one) / 1e4 / T, win: R.oneWin, lead };
+  }
+  if (r.end.kind === 'tko') {
+    const d = [...ev].reverse().find((x) => x.kind === 'down');
+    let back = 0;
+    for (let i = d.s + 1; i <= r.end.s && i < lead.length; i++) back = Math.max(back, who === 'a' ? lead[i] - lead[d.s] : lead[d.s] - lead[i]);
+    return { kind: 'tko', s: r.end.s, who, downAt: d.s, swing: d.swing, kdLine: (K * R.kd) / 1e4 / T, need: (K * R.up) / 1e4 / T, back, count: R.count, lead };
+  }
+  const e = ev.find((x) => x.kind === 'ko');
+  return { kind: 'ko', s: r.end.s, who, lead: lead, run: e ? Math.abs(e.lead) : null, line: K / T };
 }
 
 async function findStop(c, provider, id, head) {
@@ -94,6 +148,7 @@ async function fightStop({ rounds, provider, id, record }) {
           Object.assign(out, { round: st.round, second: st.second, loser: st.loser, tx: st.tx, kind: KINDS[st.kind] || out.kind, score: null });
           const start = Number(f.bell) + (2 * LEG + BREAK) * (st.round - 1);
           try { out.score = await scoreTo({ c, provider, card: BigInt(id) >> 64n, start, sec: st.second, head }); } catch (e) { out.scoreError = String(e.shortMessage || e.message || e).slice(0, 120); }
+          try { out.call = await stopCall({ c, provider, card: BigInt(id) >> 64n, start, sec: st.second, head }); } catch (e) { out.call = null; }
           if (!out.score && head.timestamp - (start + st.second) > 900) out.score = false; // past the oracle's reach: no score, ever
         } else out.atBell = true;
       }
@@ -106,4 +161,4 @@ async function fightStop({ rounds, provider, id, record }) {
   return p;
 }
 
-module.exports = { fightStop, scoreTo, KINDS, _done: done };
+module.exports = { fightStop, scoreTo, stopCall, KINDS, _done: done };
