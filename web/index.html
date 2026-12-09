@@ -907,6 +907,7 @@ function kdStep(){try{
  const S0=S.watch?S.watch.start:S.replay?0:G.kdS,lead=G.src.lead(S0);if(!lead)return null;
  /* mid-round KO (card.lk: the contract ends a round the second its lead reaches the KO). Replays take it from the record. */
  const r=KD.scan(lead,Math.round(G.src.ko*1e12),{...(S.watch&&RC.rules||{}),...(S.watch&&S.watch.lk?{lko:true,koFrom:G.koFrom||0}:{}),from:G.kdFrom||0},false);
+ if(S.replay)rpAnchor(r,lead);
  /* each event shows once: a later re-scan (from a later second) can drop or re-number earlier ones */
  const seen=G.kdShown||(G.kdShown=new Set());for(const e of r.events){const k=e.kind+':'+e.s+':'+e.who;if(!seen.has(k)){seen.add(k);kdShow(e)}}G.kdSeen=r.events.length;
  G.kdDown=null;
@@ -979,6 +980,10 @@ function kdVerify(end){try{
 setInterval(async()=>{let W_=null,g=null;try{W_=S.watch;g=G;if(!W_||S.phase!=='fight'||!(W_.kd||W_.lk)||g.stopBusy||(g.kdV&&g.kdV.state==='ask'))return;
  g.stopBusy=1;const t0=g.t0,j=await fightStopInfo(W_.id);g.stopBusy=0;
  if(!j||G!==g||g.t0!==t0||S.watch!==W_||S.phase!=='fight')return;
+ /* a TKO while the screen is still counting that fighter (its knockdown view runs KD_LAG seconds behind the chain):
+    let the count reach the stoppage second first, so the screen shows the full count, not a cut-off one. Never more
+    than a few seconds; past that the stoppage below ends it anyway. */
+ if(j.kind==='tko'&&j.second!=null&&+j.round===W_.r+1&&g.kdDown&&g.kdDown.who===(j.loser||(j.winner==='a'?'b':'a'))&&g.src&&g.src.now&&g.src.now()-KD_LAG-W_.start<+j.second+2)return;
  if(j.kind&&j.second!=null&&+j.round===W_.r+1){g.kdV=null;g.kdDown=null;g.stopAt=+j.second;g.fin={loser:j.loser||(j.winner==='a'?'b':'a'),kind:j.kind,hit:g.fin&&g.fin.hit,s:+j.second};endWatched(j.winner,true)}
 }catch(e){if(g)g.stopBusy=0}},2500);
 /* ground and pound: while the other fighter is down, a trade against them has the standing fighter step in,
@@ -2670,7 +2675,12 @@ function rpPrep(rec){
   const stop=stp&&+stp.args.round===r+1?{kind:+stp.args.kind===3?'out':+stp.args.kind===1?'ko':'tko',sec:+stp.args.second,loser:+stp.args.loser===1?'a':'b',tx:stp.tx}:null;
   /* a stopped round has no onchain score (the contract stores 0 and 0): use the record's score up to the stoppage second */
   const ss=stop&&rec.stop&&+rec.stop.round===r+1&&rec.stop.score?{a:+rec.stop.score.a,b:+rec.stop.score.b,tx:null}:null;
-  rounds.push({trades:tr,score:stop?ss:score,stop})}
+  /* the contract's own per-second view, when the record has it (records from Dec 9 2026 on): each side's dollar tick
+     (integer pool-oracle ticks) after every trade, seeded with the ticks at the bell. Older records have no ticks. */
+  let tk=null;try{const z=(rec.tk0||{})[r+1],ok=x=>Number.isFinite(x.ts)&&Number.isFinite(x.tkA)&&Number.isFinite(x.tkB);
+   const pts=[...L.filter(ok),...(rec.bticks||[]).filter(x=>(x.round||1)===r+1&&ok(x))].map((x,k)=>[x.ts,x.tkA,x.tkB,k]).sort((p,q)=>p[0]-q[0]||p[3]-q[3]);
+   if(S0!=null&&(pts.length||z&&Number.isFinite(z[0])&&Number.isFinite(z[1])))tk={S0,z:z&&Number.isFinite(z[0])&&Number.isFinite(z[1])?z:null,pts}}catch(e){tk=null}
+  rounds.push({trades:tr,score:stop?ss:score,stop,tk})}
  const last=ST[ST.length-1]||{};
  return{bell,rounds,settled:set,pot:[last.usdA||0,last.usdB||0],backed:ev('Backed')};
 }
@@ -2688,6 +2698,11 @@ function rpSource(P,r){
   /* knockdowns: the per-second lead in ticks the record implies (the move each side had made by the end of that second) */
   now:()=>now()+KD_LAG,
   lead(S0){const n=Math.min(60,Math.floor(now()-S0));if(!(n>=2)||!window.KD)return null;const out=[];let j=0,g=0;
+   /* recorded ticks: second s's lead is the tick left by the last trade stamped at or before it, exactly as the
+      contract reads the pool oracles (a 6.5-tick move can be 7 whole ticks, and that decides a knockdown) */
+   const K=P.R.rounds[r].tk;if(K){const pts=K.pts;if(K.z)g=K.z[0]-K.z[1];else if(pts.length)g=pts[0][1]-pts[0][2];
+    for(let s=0;s<n;s++){while(j<pts.length&&pts[j][0]<=K.S0+s){g=pts[j][1]-pts[j][2];j++}out.push(g)}return out}
+   /* older records: approximate ticks from the recorded returns */
    for(let s=0;s<n;s++){while(j<T.length&&T[j].o<s+1){g=Math.log((1+ret(T[j],0))/(1+ret(T[j],1)))/Math.log(1.0001);j++}out.push(g)}return out},
   close(){}};
  return src;
@@ -2719,9 +2734,26 @@ function rpLaunch(){
   G.brk=null;G.src=rpSource(P,P.r);G.len=60000;G.a.p0=G.a.p=G.src.first[0];G.b.p0=G.b.p=G.src.first[1];
   $('#feedtag').textContent=G.src.label;play('fight');annBell(P.r,P.bo);S.phase='fight';G.start=performance.now()},wait);
 }
+/* A replay follows the record's Stoppage, not the arena's own read of the trades (which, on older records, is only
+   approximate). The stoppage ends the round at its second (rpStopCheck), so the scan never ends it. A TKO at second S
+   means the contract put the loser down at S-10 and they never got up (KombatRounds._scan: down at d, TKO when
+   i - d reaches the 10-second count), so the knockdown and the count play from S-10 whatever the trades suggest,
+   and nothing in the record contradicts that last count. Display only: any error leaves the scan as it was. */
+function rpAnchor(r,lead){try{const P=S.replay,st=P&&P.R.rounds[P.r].stop;
+ r.end=null;r.events=r.events.filter(e=>!['out','tko','ko'].includes(e.kind));
+ if(!st)return;
+ const cut=st.kind==='tko'?st.sec-((KD.RULES&&KD.RULES.count)||10):st.sec;
+ r.events=r.events.filter(e=>e.s<cut);
+ if(r.down&&r.down.s>=cut)r.down=null;
+ if(st.kind!=='tko'||cut<1||lead.length<=cut)return;
+ r.events.push({s:cut,kind:'down',who:st.loser});
+ r.down={who:st.loser,s:cut,level:Number.isFinite(lead[cut])?lead[cut]:0}}catch(e){flairErr('replay anchor',e)}}
 /* the record has a stoppage the arena's own read of it hasn't called yet: the ref steps in at its second */
 function rpStopCheck(){try{const P=S.replay,st=P&&P.R.rounds[P.r].stop;
- if(st&&!G.kdV&&!G.kdOff&&G.elapsed/1000>=st.sec+1)kdVerify({s:st.sec,kind:st.kind,winner:st.loser==='a'?'b':'a'})}catch(e){flairErr('replay stoppage',e)}}
+ if(st&&!G.kdV&&!G.kdOff&&G.elapsed/1000>=st.sec+1){
+  /* a KO or one-hit KO lands now (the blow); a TKO's fighter is already down, counted out */
+  if(st.kind!=='tko'){const k=st.kind+':'+st.sec+':'+st.loser,seen=G.kdShown||(G.kdShown=new Set());if(!seen.has(k)){seen.add(k);kdShow({s:st.sec,kind:st.kind,who:st.loser})}}
+  kdVerify({s:st.sec,kind:st.kind,winner:st.loser==='a'?'b':'a'})}}catch(e){flairErr('replay stoppage',e)}}
 /* the round is over (time, or a stoppage the ref confirmed): play the contract's call from the record */
 function rpOver(){
  const P=S.replay,t0=G.t0,R=P.R,rd=R.rounds[P.r],fin0=P.r>=R.rounds.length-1,res=P.rec.final||{};
