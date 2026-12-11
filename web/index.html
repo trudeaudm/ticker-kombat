@@ -2068,7 +2068,9 @@ const words=h=>h.replace(/^0x/,'').match(/.{64}/g)||[];
 const u=w=>BigInt('0x'+w);
 const b8=w=>{let t='';for(let i=0;i<16;i+=2){const c=parseInt(w.slice(i,i+2),16);if(c)t+=String.fromCharCode(c)}return t};
 const usd=x=>'$'+(Number(x)/1e6).toFixed(2);
-const send=(to,data)=>eth.request({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
+/* Base builder code on every transaction (web/wallet.js attributed(): falls back to a plain request) */
+const req=a=>window.TKWallet&&TKWallet.attributed?TKWallet.attributed(eth,a):eth.request(a);
+const send=(to,data)=>req({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
 async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
 /* ---------- anonymous play counts (counts only, never blocks the fight) ---------- */
 /* ---------- tester rewards (free points fights logged per wallet) ---------- */
@@ -2462,7 +2464,7 @@ async function sendBatch(calls,cp){
  const linked=calls.length>1&&calls.some(c=>c.need);
  if(!linked||await atomicOk())try{
   let r;
-  try{r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(cp?{capabilities:cp}:{})}]})}
+  try{r=await req({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(cp?{capabilities:cp}:{})}]})}
   catch(e){
    betDiag('sendCalls',e,{sponsored:!!cp,linked,atomic:true});
    if(!cp)throw e;
@@ -2470,7 +2472,7 @@ async function sendBatch(calls,cp){
     NOSPON=Date.now()+2*60*1000;try{e.tkRetry='Cancelled. If your wallet showed an error, tap again: the next try goes as a normal transaction (tiny Base ETH gas) instead of free gas.'}catch(_){}throw e}
    NOSPON=Date.now()+30*60*1000;console.log('[tk] free gas failed, sending as a normal transaction',e);
    try{setW('Free gas is unavailable right now, so this goes as a normal transaction (tiny Base ETH gas). Confirm in your wallet…')}catch(_){}
-   r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'}))}]})}
+   r=await req({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'}))}]})}
   const id=typeof r==='string'?r:r&&r.id;
   for(let i=0;i<60;i++){await new Promise(x=>setTimeout(x,1500));let st;try{st=await eth.request({method:'wallet_getCallsStatus',params:[id]})}catch(e){continue}
    const s=st&&st.status;if(s==='CONFIRMED'||s===200)return calls.map((_,k)=>!st.receipts||!st.receipts[k]||st.receipts[k].status==='0x1'||st.receipts[k].status===1);if(s==='FAILED'||(typeof s==='number'&&s>=400))return calls.map(()=>false)}

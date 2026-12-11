@@ -8,6 +8,7 @@
 // Logs: "[house] alive …" every 10 minutes with balances, "[house] … is one-sided" when it acts,
 // and "[house] <section> error" when an RPC call or transaction fails.
 const { ethers } = require('ethers');
+const { attribute } = require('./builder');
 const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 const { cardBook } = require('./cards');
 const { gasGuard } = require('./gas');
@@ -45,7 +46,7 @@ const TRACKS_EVERY = 60000; // how often to re-read the Marathon tracks (they ra
 
 function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', seedUsd = 0.5, dailyCapUsd = 10, everyMs = 4000, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
-  const wallet = new ethers.Wallet(key, provider);
+  const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const usdc = new ethers.Contract(USDC, ERC20, wallet);
   const R = rounds ? new ethers.Contract(rounds, ROUNDS_ABI, wallet) : null;
   const M = marathon ? new ethers.Contract(marathon, MARATHON_ABI, wallet) : null;

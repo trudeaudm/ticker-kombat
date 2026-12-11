@@ -381,15 +381,17 @@ function gapChart(cv,T,r){
 /* ---------- collect: claimMany per contract (the Main Event arena has claim(id) only), one tap where the wallet batches ---------- */
 async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
 const caps=()=>window.TKWallet&&TKWallet.provider===eth?TKWallet.caps():undefined;
+/* Base builder code on every transaction (web/wallet.js attributed(): falls back to a plain request) */
+const req=a=>window.TKWallet&&TKWallet.attributed?TKWallet.attributed(eth,a):eth.request(a);
 async function sendAll(calls){
  try{
-  const r=await eth.request({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(caps()?{capabilities:caps()}:{})}]});
+  const r=await req({method:'wallet_sendCalls',params:[{version:'1.0',chainId:MAIN,from:acct,calls:calls.map(c=>({to:c.to,data:c.data,value:'0x0'})),...(caps()?{capabilities:caps()}:{})}]});
   const id=typeof r==='string'?r:r&&r.id;
   for(let i=0;i<60;i++){await new Promise(x=>setTimeout(x,1500));let st;try{st=await eth.request({method:'wallet_getCallsStatus',params:[id]})}catch(e){continue}
    const s=st&&st.status;if(s==='CONFIRMED'||s===200)return calls.map((_,k)=>!st.receipts||!st.receipts[k]||st.receipts[k].status==='0x1'||st.receipts[k].status===1);if(s==='FAILED'||(typeof s==='number'&&s>=400))return calls.map(()=>false)}
   return calls.map(()=>false);
  }catch(e){if(e&&e.code===4001)throw e}
- const ok=[];for(const c of calls){try{ok.push(await waitTx(await eth.request({method:'eth_sendTransaction',params:[{from:acct,to:c.to,data:c.data}]})))}catch(e){if(e&&e.code===4001&&ok.length)ok.push(false);else throw e}}
+ const ok=[];for(const c of calls){try{ok.push(await waitTx(await req({method:'eth_sendTransaction',params:[{from:acct,to:c.to,data:c.data}]})))}catch(e){if(e&&e.code===4001&&ok.length)ok.push(false);else throw e}}
  return ok;
 }
 async function collect(list,btn){

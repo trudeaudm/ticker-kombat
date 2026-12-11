@@ -5,6 +5,7 @@
 // While Marathon is hidden on the site (MARATHON_VISIBLE unset), it only advances races that hold stakes, so an
 // empty race's odds marks every 2 minutes don't cost gas.
 const { ethers } = require('ethers');
+const { attribute } = require('./builder');
 const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 
 const ABI = [
@@ -15,7 +16,7 @@ const ABI = [
 
 function startMarathonKeeper({ marathon, key, rpc = 'https://mainnet.base.org', everyMs = 5000, onlyStaked = false, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
-  const wallet = new ethers.Wallet(key, provider);
+  const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const c = new ethers.Contract(marathon, ABI, wallet);
   let busy = false, fails = 0;
   log(`[marathon] ${wallet.address} watching races at ${marathon}${onlyStaked ? ' (hidden on the site: only races with stakes are advanced)' : ''}`);

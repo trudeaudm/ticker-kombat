@@ -861,4 +861,32 @@ contract KombatRoundsTest {
         _eq(wa, 1, "scored as a round");
         _eq(kr.finishKind(id), 1, "KO");
     }
+
+    // Base Builder Code (ERC-8021): the site and keeper append bc_td3eycyx's suffix to every call's calldata.
+    // Trailing calldata must not change approve, back, checkpoint (via _round) or claimMany.
+    bytes constant BUILDER = hex"62635f74643365796379780b0080218021802180218021802180218021";
+
+    function _tagged(address who, address to, bytes memory data) internal {
+        vm.prank(who);
+        (bool ok, bytes memory ret) = to.call(bytes.concat(data, BUILDER));
+        require(ok, string(ret));
+    }
+
+    function test_builderCodeSuffixIsIgnored() public {
+        address dave = address(0xDA7E);
+        usdc.mint(dave, 10e6);
+        _tagged(dave, address(usdc), abi.encodeCall(usdc.approve, (address(kr), 5e6)));
+        _eq(usdc.allowance(dave, address(kr)), 5e6, "approve");
+        (uint256 cur,) = kr.current(single);
+        uint256 id = kr.fightId(single, cur);
+        _tagged(dave, address(kr), abi.encodeCall(kr.back, (single, cur, 0, 2e6)));
+        _tagged(carol, address(kr), abi.encodeCall(kr.back, (single, cur, 0, 6e6)));
+        _bet(bob, single, 1, 10e6);
+        _round(id, 0, 1010, -1995);
+        _eq(kr.claimable(id, dave), 4_365000, "dave's share as if untagged");
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        _tagged(dave, address(kr), abi.encodeCall(kr.claimMany, (ids)));
+        _eq(usdc.balanceOf(dave), 8e6 + 4_365000, "paid");
+    }
 }

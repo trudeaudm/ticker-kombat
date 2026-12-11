@@ -596,7 +596,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/plays') return json(res, 200, require('./testers').report());
   if (url.pathname === '/api/paymaster' || url.pathname === '/api/paymaster/client') return require('./paymaster').handle(req, res, url);
   if (url.pathname === '/api/voice' || url.pathname === '/api/voice/status') return require('./voice').handle(req, res, url, json, { roster });
-  if (url.pathname === '/api/wallet/config') return json(res, 200, { paymaster: require('./paymaster').enabled(), quick: process.env.QUICK_BETS === '1' });
+  if (url.pathname === '/api/wallet/config') return json(res, 200, { paymaster: require('./paymaster').enabled(), quick: process.env.QUICK_BETS === '1', builder: require('./keeper/builder').suffix() });
   if (url.pathname.startsWith('/api/')) return api(url, res);
   if (url.pathname.startsWith('/og/')) return require('./fightcard').handle(req, res, url, baseProvider);
   if (url.pathname === '/fight' || url.pathname.startsWith('/fight/')) return require('./fightlink').handle(req, res, url, baseProvider);
