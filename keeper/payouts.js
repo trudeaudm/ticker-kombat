@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ethers } = require('ethers');
+const { attribute } = require('./builder');
 const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 
 const ABI = [
@@ -70,7 +71,7 @@ function save(saved) {
 
 function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainnet.base.org', everyMs = 20000, log = console.log }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
-  const wallet = new ethers.Wallet(key, provider);
+  const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const me = wallet.address.toLowerCase();
   const saved = load();
   // drain: earlier Rounds contracts (paused) whose open bets still need refunds and sweeps after a redeploy

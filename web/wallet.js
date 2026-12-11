@@ -48,7 +48,33 @@
  let used=false;try{used=localStorage.getItem('tk.base')==='1'}catch(e){}
  if(used){if('requestIdleCallback' in window)requestIdleCallback(warm,{timeout:4000});else setTimeout(warm,2500)}
 
- const T={kind:null,name:'',provider:null,main:null,
+ /* Base Builder Code bc_td3eycyx (ERC-8021): bets, approvals and claims end their calldata with this suffix so Base
+    attributes them to Ticker Kombat. Contracts ignore calldata past their arguments, so nothing else changes.
+    The server can change it (Render env BUILDER_CODE, "off" = none) through /api/wallet/config.
+    Attribution is auxiliary and never blocks a bet: if a wallet refuses the suffixed request, the same request goes
+    again without it, and later requests from that wallet skip the suffix. A cancel (4001) is never retried, but the
+    next 2 minutes go without the suffix, in case the wallet showed an error the player could only dismiss. */
+ const BUILDER='62635f74643365796379780b0080218021802180218021802180218021',MARK='80218021802180218021802180218021';
+ const sfx=()=>{const s=typeof cfg.builder==='string'?cfg.builder:BUILDER;return /^([0-9a-f]{2})+$/i.test(s)?s.toLowerCase():''};
+ const noSfx=new WeakSet(),pause=new WeakMap();
+ const tagData=(d,s)=>{d=d==null||d===''?'0x':String(d);if(!/^0x([0-9a-fA-F]{2})*$/.test(d))throw new Error('bad data');return d.toLowerCase().endsWith(MARK)?d:d+s};
+ function tagArgs(a,s){
+  const p=a.params&&a.params[0];if(!p||typeof p!=='object')return null;
+  if(a.method==='eth_sendTransaction')return {...a,params:[{...p,data:tagData(p.data,s)},...a.params.slice(1)]};
+  if(a.method==='wallet_sendCalls'&&Array.isArray(p.calls)){
+   const cap={...(p.capabilities||{}),dataSuffix:{value:'0x'+s,optional:true}};
+   return {...a,params:[{...p,calls:p.calls.map(c=>({...c,data:tagData(c.data,s)})),capabilities:cap},...a.params.slice(1)]}}
+  return null}
+ /* Use in place of provider.request(args) for eth_sendTransaction and wallet_sendCalls. */
+ function attributed(p,args){
+  let a2=null;try{const s=sfx();if(s&&p&&!noSfx.has(p)&&!(Date.now()<(pause.get(p)||0)))a2=tagArgs(args,s)}catch(e){a2=null}
+  if(!a2)return p.request(args);
+  return p.request(a2).catch(async e=>{
+   if(e&&(e.code===4001||e.code===4100)){try{pause.set(p,Date.now()+120000)}catch(_){}throw e}
+   console.log('[tk] wallet refused the builder code suffix, sending without it',e);
+   const r=await p.request(args);try{noSfx.add(p)}catch(_){}return r})}
+
+ const T={kind:null,name:'',provider:null,main:null,attributed,
   quick:()=>T.kind==='base'&&!!cfg.paymaster&&!!cfg.quick,
   /* EIP-5792 capabilities for wallet_sendCalls: free gas for Base Account when sponsorship is on. */
   caps:()=>T.kind==='base'&&cfg.paymaster?{paymasterService:{url:location.origin+'/api/paymaster'}}:undefined,

@@ -2,6 +2,7 @@
 // due (`dueRounds()`) and, if any, advances them all in one `checkpoint(ids)` transaction.
 // Minutes with no bets cost nothing. Runs inside server.js when ROUNDS and KEEPER_PRIVATE_KEY are set.
 const { ethers } = require('ethers');
+const { attribute } = require('./builder');
 const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 
 const { checkStoppages, supportsKnockdowns, ABI: STOP_ABI } = require('./stoppage');
@@ -18,7 +19,7 @@ const ABI = [
 // STOPPAGE=off disables it. Passes run every 2s then, so a stoppage lands within a few seconds.
 function startKeeper({ rounds, key, rpc = 'https://mainnet.base.org', everyMs = 4000, log = console.log, stoppage = process.env.STOPPAGE !== 'off' }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
-  const wallet = new ethers.Wallet(key, provider);
+  const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const c = new ethers.Contract(rounds, ABI, wallet);
   let busy = false, fails = 0, quietUntil = 0, kd = false;
   const tried = new Map();

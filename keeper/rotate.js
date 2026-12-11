@@ -27,6 +27,7 @@
 // most of the keeper's gas. Filling an empty slot doesn't count. Rotation also pauses while the keeper wallet is under
 // its ETH reserve (keeper/gas.js), so it never retires a card it can't afford to replace.
 const { ethers } = require('ethers');
+const { attribute } = require('./builder');
 const SD = require('./shutdown'); // graceful shutdown: no new pass once SIGTERM arrives
 const { cardBook } = require('./cards');
 const { gasGuard } = require('./gas');
@@ -140,7 +141,7 @@ const hotInfo = () => ({ ...HOT });
 
 function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000, maxPerHour = 4, guard, hot = null, hotFile = null }) {
   const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
-  const wallet = new ethers.Wallet(key, provider);
+  const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const c = contract || new ethers.Contract(rounds, ABI, wallet); // contract / book / prep are injectable for tests
   const book = book0 || cardBook(rounds, provider); // every card's fixed details read once, live flags in one call
   const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)

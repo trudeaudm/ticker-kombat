@@ -157,7 +157,9 @@ async function call(to,data){
  const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_call',params:[{to,data},'latest']})});
  const j=await r.json();if(j.error)throw new Error(j.error.message);return j.result;
 }
-const send=(to,data)=>eth.request({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
+/* Base builder code on every transaction (web/wallet.js attributed(): falls back to a plain request) */
+const req=a=>window.TKWallet&&TKWallet.attributed?TKWallet.attributed(eth,a):eth.request(a);
+const send=(to,data)=>req({method:'eth_sendTransaction',params:[{from:acct,to,data}]});
 async function waitTx(h){for(let i=0;i<60;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]});if(r)return r.status==='0x1';await new Promise(x=>setTimeout(x,1500))}return false}
 const setW=(m,c='')=>{$('#wstat').innerHTML=`<span class="${c}">${m}</span>`};
 const normC=c=>c==null?null:'0x'+(typeof c==='number'?c:String(c).startsWith('0x')?parseInt(c,16):parseInt(c,10)).toString(16);
