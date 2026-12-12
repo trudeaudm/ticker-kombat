@@ -41,6 +41,7 @@ async function rawRpc(method, params) {
   let last;
   for (const url of LOG_RPCS) {
     try {
+      require('../rpcstats').note(url, 'payouts', method, 1, params);
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method, params }), signal: AbortSignal.timeout(15000) });
       const j = await r.json();
       if (j.error) throw new Error(j.error.message || 'rpc error');
@@ -70,7 +71,7 @@ function save(saved) {
 }
 
 function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainnet.base.org', everyMs = 20000, log = console.log }) {
-  const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
+  const provider = require('../rpcstats').provider(rpc, 'payouts');
   const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const me = wallet.address.toLowerCase();
   const saved = load();
@@ -95,26 +96,33 @@ function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainne
   state.started = Date.now();
   log(`[payouts] ${wallet.address} sends refunds right away and winnings unclaimed after 24h, for ${books.map((b) => b.name).join(' + ')}`);
 
-  const scan = async (b, latest) => {
-    if (!b.next) b.next = Number(process.env.PAYOUT_FROM_BLOCK) || (await deployBlock(b.addr, latest));
-    let step = 2000;
-    while (b.next <= latest) {
-      const to = Math.min(latest, b.next + step - 1);
+  // New Backed logs on every contract at once: one eth_getLogs for all of them (was one per contract per pass).
+  // Each contract keeps its own scanned-to block; a log below it was already taken.
+  const scan = async (list, latest) => {
+    for (const b of list) if (!b.next) b.next = Number(process.env.PAYOUT_FROM_BLOCK) || (await deployBlock(b.addr, latest));
+    let from = Math.min(...list.map((b) => b.next)), step = 2000;
+    const byAddr = new Map(list.map((b) => [b.addr, b]));
+    while (from <= latest) {
+      const to = Math.min(latest, from + step - 1);
+      const addrs = list.filter((b) => b.next <= to).map((b) => b.addr);
       let logs;
       try {
-        logs = await rawRpc('eth_getLogs', [{ address: b.addr, fromBlock: '0x' + b.next.toString(16), toBlock: '0x' + to.toString(16), topics: [T_BACKED] }]);
+        logs = await rawRpc('eth_getLogs', [{ address: addrs, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [T_BACKED] }]);
       } catch (e) {
         if (step > 10) { step = Math.floor(step / 4); continue; }
         throw e;
       }
       for (const l of logs) {
+        const b = byAddr.get(String(l.address).toLowerCase());
+        if (!b || parseInt(l.blockNumber, 16) < b.next) continue;
         const id = BigInt(l.topics[1]).toString();
         const who = '0x' + l.topics[2].slice(26).toLowerCase();
         if (who === me) continue; // the house collects its own
         const k = id + ':' + who;
         if (!b.pending.has(k)) b.pending.set(k, { id, who, wait: 0 });
       }
-      b.next = to + 1;
+      for (const b of list) if (b.next <= to) b.next = to + 1;
+      from = to + 1;
     }
   };
 
@@ -168,10 +176,10 @@ function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainne
             log(`[payouts] ${b.name} at ${b.addr} has no claimForMany (deployed before auto-payouts); players claim there themselves`);
           }
         }
-        if (!b.ok) continue;
-        try { await scan(b, latest); } catch (e) { oops(b.name + ' scan', e); }
-        await settle(b);
       }
+      const ok = books.filter((b) => b.ok);
+      if (ok.length) { try { await scan(ok, latest); } catch (e) { oops('scan', e); } }
+      for (const b of ok) await settle(b);
       for (const b of books) {
         state.contracts[b.name] = { address: b.addr, enabled: b.ok, scannedTo: b.next - 1, watching: b.pending.size };
       }

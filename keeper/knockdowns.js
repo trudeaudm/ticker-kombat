@@ -44,7 +44,7 @@ async function readMinute(prov, pool, inv, M, ts, tag) {
 }
 
 function startKnockdowns({ rounds, rpc = 'https://mainnet.base.org', provider: prov, book: cards, everyMs = 15000, log = console.log, defaultKo = null } = {}) {
-  const provider = prov || new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
+  const provider = prov || require('../rpcstats').provider(rpc, 'kd-counter');
   const book = cards || cardBook(rounds, provider);
   const fallbackKo = BigInt(Math.round((defaultKo ?? (Number(process.env.KD_KO_BPS) > 0 ? Number(process.env.KD_KO_BPS) : 10)) * 1e8));
   const sides = new Map(); // card -> { pools: [[pool, inv], ...] per side }
@@ -70,6 +70,9 @@ function startKnockdowns({ rounds, rpc = 'https://mainnet.base.org', provider: p
     if (busy) return;
     busy = true;
     try {
+      // nothing new to scan until a new minute is over: only then ask for the head block (was every 15s)
+      const M0 = Math.floor((Date.now() / 1000 - 4) / 60) * 60 - 60;
+      if ((await book.live()).every((k) => (last.get(k.i) || 0) >= M0)) return;
       const b = await provider.getBlock('latest');
       const ts = Number(b.timestamp), tag = b.number;
       const M = Math.floor((ts - 2) / 60) * 60 - 60; // the last whole minute, with a couple of seconds of slack

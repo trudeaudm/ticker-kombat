@@ -10,6 +10,7 @@ const T_CLAIMED = '0x4ec90e965519d92681267467f775ada5bd214aa92c0dc93d90a5e880ce9
 
 let id = 0;
 async function rpc(method, params) {
+  require('./rpcstats').note(RPC, 'leaderboard', method, 1, params);
   const r = await fetch(RPC, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

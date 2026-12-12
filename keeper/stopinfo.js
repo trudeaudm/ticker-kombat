@@ -132,7 +132,8 @@ async function fightStop({ rounds, provider, id, record }) {
   if (inflight.has(key)) return inflight.get(key);
   const p = (async () => {
     const c = new ethers.Contract(rounds, ABI, provider);
-    const f = await c.getFight(BigInt(id));
+    const B = require('./board').existing(rounds); // the keeper's shared fight reads, when it runs here
+    const f = (B && await B.fight(BigInt(id), { maxAgeMs: 2000 })) || await c.getFight(BigInt(id));
     const result = Number(f.result);
     if (!result) return { result: 0 };
     let k = 0;

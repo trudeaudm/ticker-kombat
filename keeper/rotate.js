@@ -140,10 +140,37 @@ const HOT = { rounds: null, card: null, A: null, B: null, since: null, want: nul
 const hotInfo = () => ({ ...HOT });
 
 function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainnet.base.org', everyMs = 60000, idleWindows = 1, afterFights = 3, cooldownMin = 30, ko = koConfig(), log = console.log, contract = null, book: book0 = null, prep = null, firstMs = 15000, maxPerHour = 4, guard, hot = null, hotFile = null }) {
-  const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
+  const provider = require('../rpcstats').provider(rpc, 'rotate');
   const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const c = contract || new ethers.Contract(rounds, ABI, wallet); // contract / book / prep are injectable for tests
   const book = book0 || cardBook(rounds, provider); // every card's fixed details read once, live flags in one call
+  // shared reads (keeper/board.js): each live card's current fight comes from the keeper's status call, and the roles /
+  // maxLive (owner settings that change a few times ever) are re-read every few minutes, not every pass. Tests inject a
+  // contract and get the plain calls.
+  const board = contract ? null : require('./board').fightBoard(rounds, provider, { book });
+  const views = new Map();
+  const view = (name, ttlMs) => {
+    if (contract) return c[name]();
+    const v = views.get(name);
+    if (v && Date.now() - v.at < ttlMs) return v.p;
+    const p = c[name]();
+    views.set(name, { at: Date.now(), p });
+    p.catch(() => views.delete(name));
+    return p;
+  };
+  // [fight index, bell, fight] for a card's current fight
+  const curFight = async (i) => {
+    if (board) {
+      const snap = await board.read({ maxAgeMs: 5000 });
+      const k = snap.cards.find((x) => x.i === i);
+      if (k && k.status) {
+        const f = await board.fight(k.status.id, { maxAgeMs: 5000 });
+        if (f) return [k.status.id & ((1n << 64n) - 1n), BigInt(k.status.bell), f];
+      }
+    }
+    const [fi, bell] = await c.current(i);
+    return [fi, bell, await c.getFight((BigInt(i) << 64n) | fi)];
+  };
   const idle = new Map(); // card -> { fi, bell, empty, fi0 }  (consecutive empty windows seen; first fight seen)
   const recent = new Map(); // "A/B" -> when it was last live (card index for ones retired before this run)
   const cooling = new Map(); // "A/B" -> until (ms)
@@ -167,6 +194,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     log(`[rotate] ${what} tx ${tx.hash}`);
     await tx.wait(1, 60000);
     book.invalidate();
+    if (board) board.invalidate();
     if (guard) guard.spent();
   };
   const prepPool = prep || (async (addr) => {
@@ -215,7 +243,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     try {
       const me = wallet.address.toLowerCase();
       let cur, own;
-      try { [cur, own] = await Promise.all([c.curator(), c.owner()]); } catch (e) {
+      try { [cur, own] = await Promise.all([view('curator', 10 * 60000), view('owner', 10 * 60000)]); } catch (e) {
         if (!warned) log('[rotate] this Rounds contract has no curator role (deployed before card rotation); rotation is off');
         warned = true;
         return;
@@ -232,7 +260,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       const pk = (A, B) => [A, B].sort().join('/');
       for (const k of cards) { const q = pk(k.A, k.B); if (k.live) recent.set(q, now); else if (!recent.has(q)) recent.set(q, k.i); }
       const list = await roster();
-      const max = Number(await c.maxLive());
+      const max = Number(await view('maxLive', 5 * 60000));
       // the hot fight keeps one slot of its own; the other cards rotate in the rest as before
       const H = hotSlot(cards, list, max);
       const live = cards.filter((k) => k.live && !(H.card && k.i === H.card.i));
@@ -287,12 +315,11 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     if (card) {
       pend = pend.key === key ? { key, n: pend.n + 1 } : { key, n: 1 };
       if (pend.n < hot.confirm) return;
-      const [fi] = await c.current(card.i);
-      const f = await c.getFight((BigInt(card.i) << 64n) | fi);
+      const [, , f] = await curFight(card.i);
       if (f.amtA + f.amtB > 0n) return; // people bet on it: the fight runs, the change waits for the next one
       while (hotSwaps.length && hotSwaps[0] < now - 3600000) hotSwaps.shift();
       if (hot.maxPerHour > 0 && hotSwaps.length >= hot.maxPerHour) return;
-    } else if (live.length >= Number(await c.maxLive())) return;
+    } else if (live.length >= Number(await view('maxLive', 5 * 60000))) return;
     if (guard && !(await guard.extrasOk())) return;
     if (card) {
       await send('setCardLive', [card.i, false], `retire hot card ${card.i} ${card.A} vs ${card.B} (${want.A.t} vs ${want.B.t} is hotter now)`);
@@ -313,8 +340,7 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
       const due = [];
       const thinOf = (k) => [k.A, k.B].filter((t) => { const r = list.find((x) => x.t === t); return r && r.volOk === false; });
       for (const k of live) {
-        const [fi, bell] = await c.current(k.i);
-        const f = await c.getFight((BigInt(k.i) << 64n) | fi);
+        const [fi, bell, f] = await curFight(k.i);
         const staked = f.amtA + f.amtB > 0n;
         const s = idle.get(k.i) || { fi, bell: Number(bell), empty: 0, fi0: fi };
         if (staked || s.fi !== fi) s.empty = 0; // a staked fight, or a new fight after one finished: start counting again

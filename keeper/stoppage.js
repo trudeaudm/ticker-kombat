@@ -74,20 +74,37 @@ function nudge(rounds, id, sec) {
   if (fn) Promise.resolve().then(() => fn(BigInt(id), BigInt(sec))).catch(() => {});
 }
 
-async function checkStoppages({ contract, provider, book, state, log = console.log }) {
+/** Is any round of a card whose fight's first bell is `bell` in its scoring minute at chain time `now`? */
+const scoringNow = (now, bell, bo) => { for (let r = 0; r < Math.max(1, bo); r++) if (latestSecond(now, bell, r) >= 0) return true; return false; };
+
+async function checkStoppages({ contract, provider, book, state, log = console.log, board = null }) {
   if (!wildOf.has(contract)) {
     wildOf.set(contract, typeof contract.wildcardKnockdowns === 'function' ? contract.wildcardKnockdowns().then((v) => !!v, () => false) : Promise.resolve(false));
   }
   const wild = await wildOf.get(contract);
-  const cards = (await book.live()).filter((k) => cardHasKo(k, wild));
-  if (!cards.length) return 0;
-  const head = await provider.getBlock('latest');
-  const now = Number(head.timestamp);
+  // each candidate card with its current fight: [card, fight id, fight]
+  let now, rows = [];
+  if (board) {
+    // the shared fight board (keeper/board.js): every live card's status in one call, and getFight (one more call)
+    // only for cards that are in a scoring minute right now: the only time a stoppage can be asked for
+    const snap = await board.read({ maxAgeMs: 1000 });
+    now = snap.now;
+    const cand = snap.cards.filter((k) => cardHasKo(k, wild) && k.status && scoringNow(now, k.status.bell, k.bo));
+    if (!cand.length) return 0;
+    const fm = await board.fights(cand.map((k) => k.status.id), { maxAgeMs: 1000 });
+    rows = cand.map((k) => [k, k.status.id, fm.get(k.status.id.toString())]).filter((x) => x[2]);
+  } else {
+    const cards = (await book.live()).filter((k) => cardHasKo(k, wild));
+    if (!cards.length) return 0;
+    const head = await provider.getBlock('latest');
+    now = Number(head.timestamp);
+    for (const k of cards) {
+      const st = await contract.status(k.i);
+      rows.push([k, st.id, await contract.getFight(st.id)]);
+    }
+  }
   let sent = 0;
-  for (const k of cards) {
-    const st = await contract.status(k.i);
-    const id = st.id;
-    const f = await contract.getFight(id);
+  for (const [, id, f] of rows) {
     if (Number(f.result) !== 0 || f.amtA === 0n || f.amtB === 0n) continue;
     const sec = latestSecond(now, Number(f.bell), Number(f.round));
     if (sec < 0) continue;
@@ -114,13 +131,25 @@ async function checkStoppages({ contract, provider, book, state, log = console.l
 }
 
 /** For the arena: would the contract stop this fight at this second right now? true / false (null = couldn't ask). */
-async function wouldStop(rounds, provider, id, sec) {
+// Every viewer of a fight asks the same question at the same second: one answer per fight and second, shared.
+const asked = new Map(); // "rounds:id:sec" -> { at, p }
+function wouldStop(rounds, provider, id, sec) {
+  const k = `${String(rounds).toLowerCase()}:${id}:${sec}`, hit = asked.get(k);
+  if (hit && Date.now() - hit.at < 3000) return hit.p;
+  const p = wouldStopNow(rounds, provider, id, sec);
+  asked.set(k, { at: Date.now(), p });
+  p.then((v) => { if (v === null) asked.delete(k); }, () => asked.delete(k));
+  if (asked.size > 500) for (const x of [...asked.keys()].slice(0, 250)) asked.delete(x);
+  return p;
+}
+async function wouldStopNow(rounds, provider, id, sec) {
   const c = new ethers.Contract(rounds, ABI, provider);
+  const board = require('./board').existing(rounds); // the keeper's shared fight reads, when it runs here
   // The keeper usually lands the stoppage first (it checks every 2s; the arena asks a few seconds late). The
   // contract's stoppage() refuses a fight that is already over, which used to come back as "no": the screen said
   // STILL STANDING on a fight the contract had already stopped. A fight already stopped is a yes.
   try {
-    const f = await c.getFight(BigInt(id));
+    const f = (board && await board.fight(BigInt(id), { maxAgeMs: 1500 })) || await c.getFight(BigInt(id));
     if (Number(f.result) !== 0) {
       let k = 0;
       try { k = Number(await c.finishKind(BigInt(id))); } catch (e) { /* contracts before knockdowns */ }
@@ -137,4 +166,4 @@ async function wouldStop(rounds, provider, id, sec) {
   }
 }
 
-module.exports = { checkStoppages, wouldStop, onStoppage, nudge, supportsKnockdowns, supportsWildcardKnockdowns, supportsMidRoundKo, cardHasKo, latestSecond, ABI };
+module.exports = { scoringNow, checkStoppages, wouldStop, onStoppage, nudge, supportsKnockdowns, supportsWildcardKnockdowns, supportsMidRoundKo, cardHasKo, latestSecond, ABI };

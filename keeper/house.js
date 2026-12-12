@@ -45,7 +45,7 @@ const CLAIM_EVERY = 30000; // how often to check whether a seed has paid out (it
 const TRACKS_EVERY = 60000; // how often to re-read the Marathon tracks (they rarely change)
 
 function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', seedUsd = 0.5, dailyCapUsd = 10, everyMs = 4000, log = console.log }) {
-  const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
+  const provider = require('../rpcstats').provider(rpc, 'house');
   const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const usdc = new ethers.Contract(USDC, ERC20, wallet);
   const R = rounds ? new ethers.Contract(rounds, ROUNDS_ABI, wallet) : null;
@@ -53,9 +53,9 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
   const seed = BigInt(Math.round(seedUsd * 1e6));
   const cap = BigInt(Math.round(dailyCapUsd * 1e6));
   const book = rounds ? cardBook(rounds, provider) : null;
+  const board = rounds ? require('./board').fightBoard(rounds, provider, { book }) : null; // shared status / fight reads
   const guard = gasGuard(provider, wallet.address, { log }); // seeds pause while the wallet is under its ETH reserve
   const seeded = new Map(); // key -> {c, id, at, skip?, next?}  (skip: nothing to collect; kept only so it isn't seeded again)
-  const bells = new Map(); // card -> { bell (unix s), at (ms) } from its last status read
   let tracks = [], tracksAt = 0;
   const approved = new Set();
   const errs = new Map(); // section -> count, so a flaky RPC doesn't flood the log
@@ -121,20 +121,21 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
       const now = Math.floor(Date.now() / 1000);
       if (R) {
         try {
-          for (const { i: card } of await book.live()) { // retired cards take no wagers
-            // a card's next bell is known until it passes, so its status is only read again near the bell
-            // (and, once the bell has passed and the fight is running, every 20s to catch the next window)
-            const known = bells.get(card);
-            if (known && (known.bell > now ? known.bell - now > SEED_FROM : Date.now() - known.at < 20000)) continue;
-            const s = await R.status(card);
-            bells.set(card, { bell: Number(s.bell), at: Date.now() });
+          // every live card's status comes from the shared fight board (one call for all cards, reused by the keeper)
+          const snap = await board.read({ maxAgeMs: 4000 });
+          for (const k of snap.cards) { // retired cards take no wagers
+            const card = k.i, s = k.status;
+            if (!s) continue;
             const left = Number(s.bell) - now;
             if (!s.open || left > SEED_FROM || left < SEED_UNTIL) continue;
-            const f = await R.getFight(s.id);
+            const f = await board.fight(s.id, { maxAgeMs: 4000 });
+            if (!f) continue;
             if (Number(f.round) !== 0) continue;
             const a = BigInt(f.amtA), b = BigInt(f.amtB);
             if ((a === 0n) === (b === 0n)) continue; // nobody, or both sides already
+            if (seeded.has('r' + s.id)) continue;
             await place(`fight ${card}:${s.id & MASK} (${left}s to bell)`, R, [card, s.id & MASK, a === 0n ? 0 : 1, seed], 'r' + s.id, s.id);
+            board.invalidate();
           }
         } catch (e) { oops('rounds', e); }
       }

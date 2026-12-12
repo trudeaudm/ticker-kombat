@@ -41,7 +41,7 @@ const b8 = (h) => { try { return ethers.toUtf8String(ethers.getBytes(h)).replace
 const usd = (x) => +(Number(x) / 1e6).toFixed(6);
 
 let provider = null;
-const prov = () => provider || (provider = new ethers.JsonRpcProvider(RPC, 8453, { staticNetwork: true }));
+const prov = () => provider || (provider = require('./rpcstats').provider(RPC, 'wagers'));
 const handles = new Map();
 const contractOf = (kind, addr) => {
   const k = kind + addr;
