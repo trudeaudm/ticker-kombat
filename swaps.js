@@ -28,7 +28,9 @@ const T_SYNC_AERO = '0xcf2aa50876cdfbb541206f89af0ee78d44a2abf8d328e37fa4917f982
 const T_SWAP_AERO = '0xb3e2773606abfd36b5bd91394b3a54d1398336c65005baf7bf7a05efeffaf75b'; // Aerodrome v2: Swap(address,address,uint256,uint256,uint256,uint256)
 
 let rid = 0;
-async function rpc1(url, method, params) {
+const RS = require('./rpcstats');
+async function rpc1(url, method, params, who = 'trade-feed') {
+  RS.note(url, who, method, 1, params);
   const r = await fetch(url, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method, params }), signal: AbortSignal.timeout(6000),
@@ -39,12 +41,12 @@ async function rpc1(url, method, params) {
   if (j.result === undefined) throw new Error('empty result');
   return j.result;
 }
-async function rpc(method, params) {
+async function rpc(method, params, who) {
   let last;
   for (let n = 0; n < RPCS.length; n++) {
     const url = RPCS[n]; // always the preferred endpoint first (BASE_RPC when set); public ones are fallback only
     if ((rest.get(url) || 0) > Date.now()) continue;
-    try { const r = await rpc1(url, method, params); health.rpc = url; return r; } catch (e) {
+    try { const r = await rpc1(url, method, params, who); health.rpc = url; return r; } catch (e) {
       // a reverted eth_call is an answer, not an endpoint failure
       if (method === 'eth_call' && /revert|execution/i.test(String(e.message))) throw e;
       last = `${new URL(url).host}: ${e.message || e}`;
@@ -66,6 +68,7 @@ const pools = new Map(); // id -> { seen, ready, kind, stock0, quote, p, sym, ev
 // Base makes a block every 200ms, so a poll can cover several CHUNKs of blocks when it has fallen behind.
 const LAG = 1, OVERLAP = 8, CHUNK = 200, CHUNKS = 5;
 const SAFETY_MS = Math.max(5000, +process.env.SWAPS_SAFETY_MS || 30000); // getLogs safety poll while the websocket is live
+const TSREF_MS = 5 * 60 * 1000;
 const MISS_BLOCKS = 25; // a trade this many blocks (5s) old that only the safety poll saw was missed by the socket
 // Event sequence numbers start at this server's boot time in ms, so a cursor a browser kept from the previous server
 // (always below it) is recognised after a deploy or restart and the browser simply picks up from here.
@@ -83,7 +86,7 @@ async function blockTs(n, hint) {
   if (hint) { const t = parseInt(hint, 16); if (t > 0) return t; }
   if (bTs.has(n)) return bTs.get(n);
   try {
-    const b = await rpc('eth_getBlockByNumber', ['0x' + n.toString(16), false]);
+    const b = await rpc('eth_getBlockByNumber', ['0x' + n.toString(16), false], 'trade-feed block times');
     const t = b && b.timestamp ? parseInt(b.timestamp, 16) : 0;
     if (t > 0) { bTs.set(n, t); if (bTs.size > 800) bTs.delete(bTs.keys().next().value); return t; }
   } catch (e) { /* estimate below */ }
@@ -196,7 +199,8 @@ async function poll(why = 'poll') {
   try {
     const h = parseInt(await rpc('eth_blockNumber', []), 16);
     if (h > head) head = h;
-    if (!tsRef || Date.now() - tsRef.at > 30000) {
+    // the chain clock reference: Base's block rate is steady, so re-reading it every 5 minutes is plenty (was 30s)
+    if (!tsRef || Date.now() - tsRef.at > TSREF_MS) {
       try {
         const [b, o] = await Promise.all([rpc('eth_getBlockByNumber', ['0x' + h.toString(16), false]), rpc('eth_getBlockByNumber', ['0x' + (h - 600).toString(16), false])]);
         if (b && b.timestamp) {
@@ -319,6 +323,7 @@ function wsCall(method, params, ms = 10000) {
   return new Promise((resolve, reject) => {
     if (!W.sock || !W.open) return reject(new Error('socket not open'));
     const id = ++W.rid;
+    RS.note(WSS, 'trade-feed ws', method, 1, params);
     const t = setTimeout(() => { W.calls.delete(id); reject(new Error(method + ' timed out')); }, ms);
     W.calls.set(id, { resolve, reject, t });
     try { W.sock.send(JSON.stringify({ jsonrpc: '2.0', id, method, params })); } catch (e) { clearTimeout(t); W.calls.delete(id); reject(e); }
@@ -330,6 +335,7 @@ function wsMsg(data) {
   try { j = JSON.parse(String(data)); } catch (e) { return; }
   W.msgs++; W.lastMsgAt = Date.now();
   if (j.method === 'eth_subscription' && j.params && j.params.result) {
+    RS.note(WSS, 'trade-feed ws', 'eth_subscription (pushed log)');
     wsBuf.push(j.params.result);
     if (!wsFlushing) { wsFlushing = true; setImmediate(wsFlush); }
     return;
@@ -347,6 +353,8 @@ async function wsFlush() { // in arrival order, one batch at a time
   wsFlushing = false;
 }
 function wsPing() {
+  // a socket that delivered something in the last 20s is alive: only a quiet one is asked (saves a request every 15s)
+  if (W.lastMsgAt && Date.now() - W.lastMsgAt < 20000) return;
   wsCall('eth_blockNumber', []).then((h) => { const n = parseInt(h, 16); if (n > head) head = n; })
     .catch((e) => { if (W.open) wsRestart('keepalive: ' + (e.message || e)); });
 }

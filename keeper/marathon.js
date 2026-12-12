@@ -14,8 +14,10 @@ const ABI = [
   'function races(uint256) view returns (uint64 start, uint64 end, uint64 close, uint64 sigma, uint8 stage, uint8 result, uint128 stakeA, uint128 stakeB, uint128 ticketsA, uint128 ticketsB, int256 scoreA, int256 scoreB)',
 ];
 
-function startMarathonKeeper({ marathon, key, rpc = 'https://mainnet.base.org', everyMs = 5000, onlyStaked = false, log = console.log }) {
-  const provider = new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
+function startMarathonKeeper({ marathon, key, rpc = 'https://mainnet.base.org', everyMs, onlyStaked = false, log = console.log }) {
+  // hidden on the site, nobody is shown a race to bet on: asking every 15s (not 5s) is plenty for the odd staked one
+  everyMs ||= +process.env.MARATHON_EVERY_MS || (onlyStaked ? 15000 : 5000);
+  const provider = require('../rpcstats').provider(rpc, 'marathon');
   const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const c = new ethers.Contract(marathon, ABI, wallet);
   let busy = false, fails = 0;

@@ -80,7 +80,7 @@ function cached(key, ttlMs, fn) {
 let chainProv = null;
 const baseProvider = () => {
   const { ethers } = require('ethers');
-  return chainProv || (chainProv = new ethers.JsonRpcProvider(process.env.BASE_RPC || 'https://mainnet.base.org', 8453, { staticNetwork: true }));
+  return chainProv || (chainProv = require('./rpcstats').provider(process.env.BASE_RPC || 'https://mainnet.base.org', 'site'));
 };
 const cardSides = new Map(); // card index -> [side A, side B] without the live flag
 function cardStocks() {
@@ -411,12 +411,14 @@ async function api(url, res) {
       // Every wager on one KombatRounds fight, from its Backed events (the house wallet's seed is marked).
       const id = url.searchParams.get('id') || '';
       if (!/^\d{1,40}$/.test(id) || !process.env.ROUNDS) return json(res, 400, { error: 'id=<fight id>' });
-      return json(res, 200, await cached('fb' + id, 5000, async () => {
+      return json(res, 200, await cached('fb' + id, 8000, async () => {
         const { ethers } = require('ethers');
         const prov = baseProvider();
-        const head = await prov.getBlockNumber();
+        // the chain head from the keeper's shared reads when it runs here (no extra request), else asked once a minute
+        const B = require('./keeper/board').existing(process.env.ROUNDS);
+        const head = B ? (await B.read({ maxAgeMs: 10000 })).block : await cached('headBlock', 60000, () => prov.getBlockNumber());
         const topic = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256)
-        const logs = await prov.getLogs({ address: process.env.ROUNDS, topics: [topic, ethers.toBeHex(BigInt(id), 32)], fromBlock: Math.max(0, head - 9000), toBlock: head });
+        const logs = await prov.getLogs({ address: process.env.ROUNDS, topics: [topic, ethers.toBeHex(BigInt(id), 32)], fromBlock: Math.max(0, head - 9300), toBlock: 'latest' });
         let house = null;
         try { if (process.env.HOUSE_PRIVATE_KEY) house = new ethers.Wallet(process.env.HOUSE_PRIVATE_KEY).address.toLowerCase(); } catch (e) { /* no house */ }
         const bets = logs.map((l) => {
@@ -460,14 +462,15 @@ async function api(url, res) {
         }
         cards.sort((a, b) => b.hot - a.hot); // the hot fight first
         // the contract's live knockdown rules (owner-tunable with setKnockdowns), so the arena scans with the same ones
+        // (owner settings that change a few times ever: kept 10 minutes, not re-read every 5 seconds)
         let rules = null;
-        if (kd) {
+        if (kd) rules = await cached('kdRules', 10 * 60 * 1000, async () => {
           try {
             const R = new (require('ethers').Contract)(process.env.ROUNDS, ['function kdBps() view returns (uint16)', 'function oneBps() view returns (uint16)', 'function upBps() view returns (uint16)', 'function countSecs() view returns (uint8)', 'function kdWin() view returns (uint8)', 'function oneWin() view returns (uint8)'], baseProvider());
             const [kdB, one, up, count, kdWin, oneWin] = (await Promise.all([R.kdBps(), R.oneBps(), R.upBps(), R.countSecs(), R.kdWin(), R.oneWin()])).map(Number);
-            rules = { kd: kdB, one, up, count, kdWin, oneWin };
-          } catch (e) { /* the arena falls back to web/knockdown.js defaults */ }
-        }
+            return { kd: kdB, one, up, count, kdWin, oneWin };
+          } catch (e) { return null; /* the arena falls back to web/knockdown.js defaults */ }
+        });
         return { rounds: process.env.ROUNDS.toLowerCase(), cards, rules };
       });
       return json(res, 200, { ...body, now: Date.now() / 1000 }); // the server's clock: the arena times bells by it, not the phone's
@@ -486,6 +489,8 @@ async function api(url, res) {
       return json(res, 200, { ...info, config: R.hotConfig(), rule: 'heat = tx5 / busiest tx5 + vol5 / biggest vol5 on each fightable stock\'s scoring pool; top two fight' });
     }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
+    // every RPC request this server sent since it started, by part of the server and method (rpcstats.js)
+    if (url.pathname === '/api/rpc/stats') return json(res, 200, require('./rpcstats').stats());
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
     // The arena's "is he getting up?" moment: would the contract stop this fight at this second? (a free eth_call)
     if (url.pathname === '/api/stoppage') {
@@ -637,6 +642,15 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 
 // One-minute USDC rounds need a snapshot every ~30s while a round with bets is running.
 // The keeper runs here when configured. Rounds nobody advances become refundable on their own.
+// The live contract's shared reads (keeper/cards.js card book, keeper/board.js fight board), each on a provider of its
+// own so /api/rpc/stats shows what they cost. Created before the loops that share them.
+if (process.env.ROUNDS) {
+  try {
+    const RS = require('./rpcstats'), url = process.env.BASE_RPC || 'https://mainnet.base.org';
+    const book = require('./keeper/cards').cardBook(process.env.ROUNDS, RS.provider(url, 'card book'));
+    require('./keeper/board').fightBoard(process.env.ROUNDS, RS.provider(url, 'fight board'), { book });
+  } catch (e) { console.log('[board] not started:', e.message); }
+}
 if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY) {
   try {
     require('./keeper/rounds').startKeeper({ rounds: process.env.ROUNDS, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined });
@@ -650,7 +664,7 @@ const ROUNDS_DRAIN = require('./contracts').drainRounds();
 if (ROUNDS_DRAIN.length && process.env.KEEPER_PRIVATE_KEY) {
   for (const old of ROUNDS_DRAIN) {
     try {
-      require('./keeper/rounds').startKeeper({ rounds: old, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined, everyMs: 8000 });
+      require('./keeper/rounds').startKeeper({ rounds: old, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined, everyMs: +process.env.DRAIN_EVERY_MS || 15000, drain: true });
     } catch (e) {
       console.log('[keeper] drain not started:', e.message);
     }
@@ -670,7 +684,7 @@ if (process.env.ROUNDS && process.env.RECORDS !== 'off') {
 // one-hit KOs would happen (GET /api/knockdowns). Read-only; no transactions.
 if (process.env.ROUNDS && process.env.KD_COUNTER !== 'off') {
   try {
-    require('./keeper/knockdowns').startKnockdowns({ rounds: process.env.ROUNDS, provider: baseProvider() });
+    require('./keeper/knockdowns').startKnockdowns({ rounds: process.env.ROUNDS, provider: require('./rpcstats').provider(process.env.BASE_RPC || 'https://mainnet.base.org', 'kd-counter') });
   } catch (e) {
     console.log('[knockdowns] not started:', e.message);
   }
