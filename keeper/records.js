@@ -58,9 +58,12 @@ function move(F, d) {
 }
 
 function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, roster, everyMs = 3000, findEveryMs = 9000, log = console.log, provider: prov, contract, book: cards, swapsFn = swaps, leg = LEG, brk = BREAK }) {
-  const provider = prov || new ethers.JsonRpcProvider(rpc, 8453, { staticNetwork: true });
+  const provider = prov || require('../rpcstats').provider(rpc, 'records');
   const c = contract || new ethers.Contract(rounds, ABI, provider);
   const book = cards || cardBook(rounds, provider);
+  // the shared fight board (keeper/board.js): the keeper already reads every card's status and the running fights
+  // every couple of seconds, so the recorder reuses those reads instead of asking card by card (tests inject a contract)
+  const board = contract ? null : require('./board').fightBoard(rounds, provider, { book });
   let foundAt = 0;
   const live = new Map(); // fight id (bigint) -> { rec, F }
   let busy = false, fails = 0;
@@ -225,16 +228,27 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
       // being recorded are followed by id below on every tick.
       if (Date.now() - foundAt >= findEveryMs) {
         foundAt = Date.now();
-        for (const { i: card } of await book.live()) {
-          const st = await c.status(card);
-          const id = st.id;
-          if (live.has(id)) continue;
-          const f = await c.getFight(id);
-          if (f.amtA + f.amtB > 0n && Number(f.result) === 0) live.set(id, { rec: await begin(id, card), F: null });
+        if (board) {
+          const snap = await board.read({ maxAgeMs: 4000 });
+          const fresh = snap.cards.filter((k) => k.status && !live.has(k.status.id));
+          const fm = fresh.length ? await board.fights(fresh.map((k) => k.status.id), { maxAgeMs: 4000 }) : new Map();
+          for (const k of fresh) {
+            const f = fm.get(k.status.id.toString());
+            if (f && f.amtA + f.amtB > 0n && Number(f.result) === 0) live.set(k.status.id, { rec: await begin(k.status.id, k.i), F: null });
+          }
+        } else {
+          for (const { i: card } of await book.live()) {
+            const st = await c.status(card);
+            const id = st.id;
+            if (live.has(id)) continue;
+            const f = await c.getFight(id);
+            if (f.amtA + f.amtB > 0n && Number(f.result) === 0) live.set(id, { rec: await begin(id, card), F: null });
+          }
         }
       }
+      const fl = board && live.size ? await board.fights([...live.keys()], { maxAgeMs: 2500 }) : null;
       for (const [id, L] of live) {
-        const f = await c.getFight(id);
+        const f = (fl && fl.get(id.toString())) || await c.getFight(id);
         const s = fightState(L.rec, f);
         trades(L, s);
         if (Number(f.result) !== 0) { live.delete(id); await finish(L, f); } else save(L.rec);

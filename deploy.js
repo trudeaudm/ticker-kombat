@@ -50,6 +50,20 @@ async function deployOk({ rounds, provider, book }) {
   if (!rounds) return { ...base, ok: true, busy: [], reason: 'no USDC rounds contract configured' };
   const { ethers } = require('ethers');
   const c = new ethers.Contract(rounds, ABI, provider);
+  const board = require('./keeper/board').existing(rounds); // the keeper's shared reads, when it runs here
+  if (board) {
+    const snap = await board.read({ maxAgeMs: 5000 });
+    const ks = snap.cards.filter((k) => k.status);
+    const fm = await board.fights(ks.map((k) => k.status.id), { maxAgeMs: 5000 });
+    const fights = ks.filter((k) => fm.has(k.status.id.toString())).map((k) => {
+      const f = fm.get(k.status.id.toString());
+      return { card: k.i, A: k.A, B: k.B, bo: k.bo, bell: Number(f.bell || k.status.bell), staked: f.amtA + f.amtB > 0n, result: Number(f.result) };
+    });
+    if (fights.length === snap.cards.length) { // every live card read: else ask the plain way below
+      const out = judge(fights, now, cfg);
+      return { ...base, ...out, reason: out.ok ? 'no staked fight running or starting soon' : `${out.busy.length} staked fight(s) running or about to start` };
+    }
+  }
   const live = await book.live();
   const fights = await Promise.all(live.map(async (k) => {
     const st = await c.status(k.i);
