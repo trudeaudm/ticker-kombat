@@ -74,6 +74,8 @@ function cardBook(rounds, provider, { ttlMs = 20000 } = {}) {
     },
     /** Call after this server changes a card's live flag, so the next read sees it straight away. */
     invalidate() { at = 0; },
+    /** How long live flags may be kept (the fight watch lengthens it: it hears every CardLive event). */
+    setTtl(ms) { ttlMs = ms; },
   };
   books.set(k, book);
   return book;

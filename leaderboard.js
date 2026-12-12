@@ -127,7 +127,18 @@ function startLeaderboard() {
     if (process.env.HOUSE_PRIVATE_KEY) exclude.add(new (require('ethers').Wallet)(process.env.HOUSE_PRIVATE_KEY).address.toLowerCase());
   } catch (e) { /* ethers not installed locally */ }
   scan();
-  setInterval(scan, 60 * 1000);
+  // With the keeper's fight watch running, a bet or a claim on the live Rounds contract triggers a scan a few seconds
+  // later (its Backed / Claimed event), and the regular scan, which also covers the other contracts, runs every 5 min.
+  const W = process.env.ROUNDS ? require('./keeper/watch').existing(process.env.ROUNDS) : null;
+  if (W && W.events()) {
+    let t = null;
+    W.on((kind, info) => {
+      const topic = kind === 'log' && info && info.log && info.log.topics && info.log.topics[0];
+      if (topic !== T_BACKED5 && topic !== T_CLAIMED) return;
+      if (!t) t = setTimeout(() => { t = null; scan(); }, 3000);
+    });
+  }
+  setInterval(scan, (W && W.events() ? 5 : 1) * 60 * 1000);
 }
 
 /** A wallet's bets, newest first. `t` is the bet's time (from Base's 2-second blocks). Old pages read kind rounds/marathon only. */

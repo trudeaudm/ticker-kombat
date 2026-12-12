@@ -161,10 +161,12 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   // [fight index, bell, fight] for a card's current fight
   const curFight = async (i) => {
     if (board) {
-      const snap = await board.read({ maxAgeMs: 5000 });
+      // the fight watch's sweep re-reads every card and fight every 10s, so a regular pass uses those reads
+      const age = tickFresh ? 3000 : 11000;
+      const snap = await board.read({ maxAgeMs: age });
       const k = snap.cards.find((x) => x.i === i);
       if (k && k.status) {
-        const f = await board.fight(k.status.id, { maxAgeMs: 5000 });
+        const f = await board.fight(k.status.id, { maxAgeMs: age });
         if (f) return [k.status.id & ((1n << 64n) - 1n), BigInt(k.status.bell), f];
       }
     }
@@ -237,8 +239,10 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
     return index ? Number(await c.cardCount()) - 1 : null; // the card just added is the last one
   };
 
+  let fresh = false, tickFresh = false; // the next pass reads the cards fresh (a window rolled over or a fight ended)
   const tick = async () => {
     if (busy || SD.stopping) return;
+    tickFresh = fresh; fresh = false;
     busy = true; SD.hold(1);
     try {
       const me = wallet.address.toLowerCase();
@@ -411,7 +415,31 @@ function startRotation({ rounds, key, roster, pairs = null, rpc = 'https://mainn
   log(`[rotate] KO on new main cards ${ko.main} bp${ko.pairs.size ? `; per pair ${[...ko.pairs].map(([k, v]) => `${k} ${v} bp`).join(', ')}` : ''}; wildcards ${ko.wild ? `${ko.wild} bp` : 'no KO'}`);
   log(`[rotate] ${wallet.address} rotating cards on ${rounds} (out after ${idleWindows} empty window${idleWindows === 1 ? '' : 's'}${afterFights > 0 ? ` or ${afterFights} fights` : ''})`);
   setTimeout(tick, firstMs);
-  return setInterval(tick, everyMs);
+  const timer = setInterval(tick, everyMs);
+  // Event-driven (David, Dec 12 2026): besides the regular pass (which also follows the hot ranking), a pass runs right
+  // when a card's wager window rolls over (an empty window is what makes a card due) and right after a fight settles,
+  // so a slot never waits up to a minute for the next pass.
+  if (board) {
+    let soonT = null, soonAt = 0;
+    const soon = (ms) => {
+      const at = Date.now() + ms;
+      if (soonT && soonAt <= at) return;
+      clearTimeout(soonT);
+      soonAt = at;
+      soonT = setTimeout(() => { soonT = null; fresh = true; if (busy) setTimeout(tick, 3000); else tick(); }, ms);
+    };
+    const plan = () => {
+      const snap = board.peek();
+      if (!snap) return;
+      const now = snap.now + (Date.now() - snap.at) / 1000;
+      const next = Math.min(...snap.cards.filter((k) => k.status && k.status.bell > now).map((k) => k.status.bell));
+      if (Number.isFinite(next) && (next - now) * 1000 < everyMs) soon(Math.max(1000, (next - now + 3) * 1000));
+    };
+    setInterval(plan, 5000).unref();
+    const W = require('./watch').existing(rounds);
+    if (W) W.on((kind) => { if (kind === 'settled') soon(4000); });
+  }
+  return timer;
 }
 
 module.exports = { startRotation, pickPair, koConfig, koFor, hotConfig, hotRank, hotInfo };

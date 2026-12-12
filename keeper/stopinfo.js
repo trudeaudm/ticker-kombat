@@ -133,7 +133,9 @@ async function fightStop({ rounds, provider, id, record }) {
   const p = (async () => {
     const c = new ethers.Contract(rounds, ABI, provider);
     const B = require('./board').existing(rounds); // the keeper's shared fight reads, when it runs here
-    const f = (B && await B.fight(BigInt(id), { maxAgeMs: 2000 })) || await c.getFight(BigInt(id));
+    // a staked fight the keeper's watch follows is re-read on every event it emits (a stoppage, a settle): no read needed
+    const Wt = require('./watch').existing(rounds), w = Wt && Wt.staked().find((x) => x.id === BigInt(id));
+    const f = (w && w.f) || (B && await B.fight(BigInt(id), { maxAgeMs: 3000 })) || await c.getFight(BigInt(id));
     const result = Number(f.result);
     if (!result) return { result: 0 };
     let k = 0;
