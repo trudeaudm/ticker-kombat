@@ -70,7 +70,11 @@ function save(saved) {
   try { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(saved)); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { /* best effort */ }
 }
 
-function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainnet.base.org', everyMs = 20000, log = console.log }) {
+function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainnet.base.org', everyMs, log = console.log }) {
+  // a refund is sent the moment its fight settles (the keeper's fight watch passes on the Settled event), so the regular
+  // pass, which only finds new bets and the 24h sweeps, can be slow; without the watch it stays at 20s
+  const W = rounds ? require('./watch').existing(rounds) : null;
+  everyMs ||= +process.env.PAYOUTS_EVERY_MS || (W ? 60000 : 20000);
   const provider = require('../rpcstats').provider(rpc, 'payouts');
   const wallet = attribute(new ethers.Wallet(key, provider), { log }); // Base builder code on every tx (keeper/builder.js)
   const me = wallet.address.toLowerCase();
@@ -191,6 +195,7 @@ function startPayouts({ key, rounds, marathon, drain = [], rpc = 'https://mainne
     }
   };
   tick();
+  if (W) W.on((kind) => { if (kind === 'settled') setTimeout(() => { if (busy) setTimeout(tick, 5000); else tick(); }, 3000); });
   return setInterval(tick, everyMs);
 }
 

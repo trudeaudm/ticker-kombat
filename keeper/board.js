@@ -41,13 +41,16 @@ function fightBoard(rounds, provider, { book: book0 = null } = {}) {
     return res.map((r) => (r.success ? r.returnData : null));
   };
 
-  async function readNow() {
+  // also: fight ids (strings) whose getFight rides along in the same call (the watch's sweep: one request, not two)
+  async function readNow(also = []) {
     const live = await book.live();
     if (!noMc) {
       try {
         const calls = [[rounds, R.encodeFunctionData('dueRounds')], [MULTICALL3, MC.encodeFunctionData('getCurrentBlockTimestamp')],
-          [MULTICALL3, MC.encodeFunctionData('getBlockNumber')], ...live.map((k) => [rounds, R.encodeFunctionData('status', [k.i])])];
+          [MULTICALL3, MC.encodeFunctionData('getBlockNumber')], ...live.map((k) => [rounds, R.encodeFunctionData('status', [k.i])]),
+          ...also.map((k) => [rounds, R.encodeFunctionData('getFight', [BigInt(k)])])];
         const out = await agg(calls);
+        also.forEach((k, j) => { const d = out[3 + live.length + j]; if (d) fightCache.set(k, { at: Date.now(), f: R.decodeFunctionResult('getFight', d)[0] }); });
         if (!out[1] || !out[2]) throw new Error('multicall: no block');
         const due = out[0] ? [...R.decodeFunctionResult('dueRounds', out[0])[0]] : null;
         const cards = live.map((k, j) => {
@@ -74,9 +77,9 @@ function fightBoard(rounds, provider, { book: book0 = null } = {}) {
   const board = {
     book,
     /** dueRounds, chain time/block and every live card's status(), at most maxAgeMs old. */
-    async read({ maxAgeMs = 1000 } = {}) {
+    async read({ maxAgeMs = 1000, fights: also = [] } = {}) {
       if (snap && Date.now() - snap.at <= maxAgeMs) return snap;
-      pendingSnap ||= readNow().then((s) => { snap = s; return s; }).finally(() => { pendingSnap = null; });
+      pendingSnap ||= readNow(also.map((x) => BigInt(x).toString())).then((s) => { snap = s; return s; }).finally(() => { pendingSnap = null; });
       return pendingSnap;
     },
     /** getFight() for each id (bigint), each at most maxAgeMs old. Returns a Map id string -> fight. */
@@ -107,6 +110,8 @@ function fightBoard(rounds, provider, { book: book0 = null } = {}) {
     },
     /** One fight, at most maxAgeMs old (null if it couldn't be read). */
     async fight(id, opts) { return (await board.fights([id], opts)).get(BigInt(id).toString()) || null; },
+    /** The newest snapshot anyone read, without asking the chain (null if none yet). */
+    peek() { return snap; },
     /** Call after this server sends a transaction that changes fights, so the next read is fresh. */
     invalidate() { snap = null; fightCache.clear(); },
   };

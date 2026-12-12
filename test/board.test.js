@@ -99,3 +99,29 @@ test('rpcstats counts per part and method, splitting eth_call by function name',
   assert.equal(s.alchemy.byMethod['eth_call dueRounds'], 1);
   assert.equal(s.public.byWho.leaderboard, 2);
 });
+
+test('fight watch: due times from the fight, and a missed bet is found by the backup sweep', async () => {
+  const { dueAt, fightWatch, _reset } = require('../keeper/watch');
+  const f = (o) => ({ amtA: 5n, amtB: 5n, round: 0n, result: 0n, bell: 1000n, ...o });
+  assert.equal(dueAt(f({})), 1060); // round 1 ends a minute after the bell
+  assert.equal(dueAt(f({ round: 1n })), 1180); // round 2: a 2-minute cycle later
+  assert.equal(dueAt(f({ amtB: 0n })), 1000); // one-sided: refunded at the bell
+  assert.equal(dueAt(f({ result: 1n })), null);
+  assert.equal(dueAt(f({ amtA: 0n, amtB: 0n })), null);
+  _reset();
+  let stakedNow = false, reads = 0;
+  const board = {
+    book: { invalidate() {}, setTtl() {} }, invalidate() {}, peek() { return null; },
+    async read() { reads++; return { at: Date.now(), now: 1010, block: 1, due: [], cards: [{ i: 0, status: { id: 7n, bell: 1000 } }] }; },
+    async fights(ids) { return new Map(ids.map((k) => [String(k), stakedNow ? f({}) : f({ amtA: 0n, amtB: 0n })])); },
+  };
+  const W = fightWatch('0x' + '3'.repeat(40), board, { sweepMs: 300, socket: false, log: () => {} });
+  try {
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(W.staked().length, 0);
+    stakedNow = true; // a bet whose event never arrived
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.deepEqual(W.staked().map((x) => x.id), [7n]);
+    assert.ok(reads >= 2);
+  } finally { W.stop(); }
+});

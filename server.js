@@ -398,6 +398,7 @@ function stockPools(sym) {
   });
 }
 
+const nudgedAt = new Map(); // fight id -> last /api/nudge (ms)
 function json(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -416,7 +417,9 @@ async function api(url, res) {
         const prov = baseProvider();
         // the chain head from the keeper's shared reads when it runs here (no extra request), else asked once a minute
         const B = require('./keeper/board').existing(process.env.ROUNDS);
-        const head = B ? (await B.read({ maxAgeMs: 10000 })).block : await cached('headBlock', 60000, () => prov.getBlockNumber());
+        const snap = B && B.peek();
+        const head = snap && Date.now() - snap.at < 120000 ? snap.block + Math.floor((Date.now() - snap.at) / 200) // 200ms blocks since that read
+          : await cached('headBlock', 60000, () => prov.getBlockNumber());
         const topic = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256)
         const logs = await prov.getLogs({ address: process.env.ROUNDS, topics: [topic, ethers.toBeHex(BigInt(id), 32)], fromBlock: Math.max(0, head - 9300), toBlock: 'latest' });
         let house = null;
@@ -491,6 +494,20 @@ async function api(url, res) {
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     // every RPC request this server sent since it started, by part of the server and method (rpcstats.js)
     if (url.pathname === '/api/rpc/stats') return json(res, 200, require('./rpcstats').stats());
+    // the keeper's fight watch: staked fights it follows, when each is next due, its backup sweep and websocket
+    if (url.pathname === '/api/keeper/watch') { const W = process.env.ROUNDS && require('./keeper/watch').existing(process.env.ROUNDS); return json(res, 200, W ? W.status() : { off: true }); }
+    // a player's browser just placed a bet: the keeper reads that fight now (it also hears the contract's Backed event).
+    // Only a fight on a live card counts, at most once per fight every 2s.
+    if (url.pathname === '/api/nudge') {
+      const id = url.searchParams.get('id') || '';
+      const W = process.env.ROUNDS && require('./keeper/watch').existing(process.env.ROUNDS);
+      if (!W || !/^\d{1,40}$/.test(id)) return json(res, 200, { ok: false });
+      const B = require('./keeper/board').existing(process.env.ROUNDS), snap = B && B.peek();
+      const known = snap && snap.cards.some((k) => k.status && k.status.id === BigInt(id));
+      const last = nudgedAt.get(id) || 0;
+      if (known && Date.now() - last > 2000) { nudgedAt.set(id, Date.now()); if (nudgedAt.size > 200) nudgedAt.delete(nudgedAt.keys().next().value); W.nudge(id); }
+      return json(res, 200, { ok: !!known });
+    }
     if (url.pathname === '/api/pools') return json(res, 200, await stockPools(sym));
     // The arena's "is he getting up?" moment: would the contract stop this fight at this second? (a free eth_call)
     if (url.pathname === '/api/stoppage') {

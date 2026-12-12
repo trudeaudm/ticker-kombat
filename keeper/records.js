@@ -226,7 +226,12 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
       // Look for newly staked fights on the live cards only (a retired card can't hold one), every few ticks:
       // wagers open 5 minutes before the bell, so a few seconds' delay never misses a round. Fights already
       // being recorded are followed by id below on every tick.
-      if (Date.now() - foundAt >= findEveryMs) {
+      // the keeper's fight watch (keeper/watch.js) knows each staked fight the moment its first wager lands (contract
+      // events, backup sweep every 10s): the recorder starts on it right away and reads no status of its own
+      const W = board && require('./watch').existing(rounds);
+      if (W) {
+        for (const x of W.staked()) if (Number(x.f.result) === 0 && !live.has(x.id)) live.set(x.id, { rec: await begin(x.id, x.card), F: null });
+      } else if (Date.now() - foundAt >= findEveryMs) {
         foundAt = Date.now();
         if (board) {
           const snap = await board.read({ maxAgeMs: 4000 });
@@ -246,9 +251,13 @@ function startRecords({ rounds, rpc = 'https://mainnet.base.org', stockPools, ro
           }
         }
       }
-      const fl = board && live.size ? await board.fights([...live.keys()], { maxAgeMs: 2500 }) : null;
+      // each fight's state: the watch's copy (re-read on every event the fight emits, and every 10s), else a shared read
+      const wf = new Map(W ? W.staked().map((x) => [x.id.toString(), x.f]) : []);
+      const miss = [...live.keys()].filter((id) => !wf.has(id.toString()));
+      const fl = board && miss.length ? await board.fights(miss, { maxAgeMs: W ? 10000 : 2500 }) : null;
+      if (fl) for (const [k, f] of fl) wf.set(k, f);
       for (const [id, L] of live) {
-        const f = (fl && fl.get(id.toString())) || await c.getFight(id);
+        const f = wf.get(id.toString()) || await c.getFight(id);
         const s = fightState(L.rec, f);
         trades(L, s);
         if (Number(f.result) !== 0) { live.delete(id); await finish(L, f); } else save(L.rec);

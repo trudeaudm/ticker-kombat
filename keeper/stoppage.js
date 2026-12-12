@@ -77,14 +77,20 @@ function nudge(rounds, id, sec) {
 /** Is any round of a card whose fight's first bell is `bell` in its scoring minute at chain time `now`? */
 const scoringNow = (now, bell, bo) => { for (let r = 0; r < Math.max(1, bo); r++) if (latestSecond(now, bell, r) >= 0) return true; return false; };
 
-async function checkStoppages({ contract, provider, book, state, log = console.log, board = null }) {
+async function checkStoppages({ contract, provider, book, state, log = console.log, board = null, watch = null }) {
   if (!wildOf.has(contract)) {
     wildOf.set(contract, typeof contract.wildcardKnockdowns === 'function' ? contract.wildcardKnockdowns().then((v) => !!v, () => false) : Promise.resolve(false));
   }
   const wild = await wildOf.get(contract);
   // each candidate card with its current fight: [card, fight id, fight]
   let now, rows = [];
-  if (board) {
+  if (watch) {
+    // the keeper's fight watch already holds each staked fight as of its latest event (re-read on every Backed,
+    // RoundDone, Stoppage, Settled, and every 10s), and the chain's clock: the only request left is the stoppage ask
+    now = Math.floor(watch.now());
+    const cards = new Map((await book.live()).map((k) => [k.i, k]));
+    rows = watch.staked().map((x) => [cards.get(x.card), x.id, x.f]).filter(([k]) => k && cardHasKo(k, wild));
+  } else if (board) {
     // the shared fight board (keeper/board.js): every live card's status in one call, and getFight (one more call)
     // only for cards that are in a scoring minute right now: the only time a stoppage can be asked for
     const snap = await board.read({ maxAgeMs: 1000 });

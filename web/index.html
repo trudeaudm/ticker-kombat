@@ -2391,7 +2391,7 @@ async function backRound(ci,side){
    calls.push({to:RADDR,data:'0xdfdf7ca7'+pad(hx(ci))+pad(hx(idx))+pad(hx(side))+pad(hx(amt)),need:al<amt?1:0});
    setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)} in your wallet (no gas fee)…`);
    const res=await sendBatch(calls,cp),ok=res[res.length-1];
-   if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w:1});saveR();play('select')}
+   if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w:1});saveR();play('select');betNudge(s.id)}
    setW(ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).',ok?'ok':'bad');
    loadStatus().then(renderRounds);renderMine();return}
   if(al<amt){setW('Approve USDC in your wallet (up to $100, so later bets need no approval)…');const cap=amt>100000000n?amt:100000000n;if(!(await waitTx(await send(tok,'0x095ea7b3'+pad(RADDR)+pad(hx(cap)))))){setW('Approval failed.','bad');return}}
@@ -2400,12 +2400,14 @@ async function backRound(ci,side){
   setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)}${w!==1?' at '+w.toFixed(2)+'x':''} in your wallet…`);
   const tx=await send(RADDR,'0xdfdf7ca7'+pad(hx(ci))+pad(hx(idx))+pad(hx(side))+pad(hx(amt)));
   const ok=await waitTx(tx);
-  if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select');
+  if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select');betNudge(s.id);
    const me=side?c.B:c.A;toast(`Backed ${esc(me)} with $${v.toFixed(2)}. Send this fight to a friend:`,{card:ci,idx:idx.toString(),text:`I backed ${me} in ${c.A} vs ${c.B} on Ticker Kombat. Think you can beat me?`},20000)}
   setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>`,ok?'ok':'bad');
   loadStatus().then(renderRounds);renderMine();
  }catch(e){betDiag('back',e);setW(e&&e.tkRetry?esc(e.tkRetry):'Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
 }
+/* A bet just landed: tell the server, so its keeper starts on the fight now (it also hears the contract's own event). Never blocks. */
+function betNudge(id){try{fetch('/api/nudge?id='+BigInt(id).toString(),{method:'POST',keepalive:true}).catch(()=>{})}catch(e){}}
 /* ---------- stock rewards: swap USDC winnings into the winning stock (StockSwapper) ---------- */
 const SWAPPER_ADDR='0xfe70f02c632d819d6e63c13b95d0097d0bd4868e';/* set after deploying StockSwapper (or ?swapper=0x… for testing) */
 const STOCK_DEFAULT=false;/* flip to true to make stock payouts the default */

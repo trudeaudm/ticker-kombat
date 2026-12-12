@@ -121,14 +121,18 @@ function startHouse({ key, rounds, marathon, rpc = 'https://mainnet.base.org', s
       const now = Math.floor(Date.now() / 1000);
       if (R) {
         try {
-          // every live card's status comes from the shared fight board (one call for all cards, reused by the keeper)
-          const snap = await board.read({ maxAgeMs: 4000 });
-          for (const k of snap.cards) { // retired cards take no wagers
-            const card = k.i, s = k.status;
+          // A one-sided fight has a wager, so the keeper's fight watch (keeper/watch.js, contract events + 10s sweep) already
+          // knows it: no reads of its own until it is about to seed, and then one fresh read of that fight.
+          const W = require('./watch').existing(rounds);
+          const rows = W ? W.staked().filter((x) => Number(x.f.result) === 0 && Number(x.f.round) === 0 && (x.f.amtA === 0n) !== (x.f.amtB === 0n))
+            .map((x) => ({ card: x.card, s: { id: x.id, bell: Number(x.f.bell), open: true } }))
+            : (await board.read({ maxAgeMs: 4000 })).cards.map((k) => ({ card: k.i, s: k.status })); // every live card's status, shared
+          for (const { card, s } of rows) { // retired cards take no wagers
             if (!s) continue;
             const left = Number(s.bell) - now;
             if (!s.open || left > SEED_FROM || left < SEED_UNTIL) continue;
-            const f = await board.fight(s.id, { maxAgeMs: 4000 });
+            if (seeded.has('r' + s.id)) continue;
+            const f = await board.fight(s.id, { maxAgeMs: W ? 0 : 4000 });
             if (!f) continue;
             if (Number(f.round) !== 0) continue;
             const a = BigInt(f.amtA), b = BigInt(f.amtB);
