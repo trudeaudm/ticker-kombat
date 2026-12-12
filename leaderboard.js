@@ -7,6 +7,12 @@ const CONTRACTS = allContracts();
 const T_BACKED5 = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256): rounds, marathon
 const T_BACKED4 = '0xb4927522049a4d0c858d4101e3fae8646754eda3c5cb9455905d84ef9c03ea6a'; // Backed(uint256,address,uint8,uint256): arena
 const T_CLAIMED = '0x4ec90e965519d92681267467f775ada5bd214aa92c0dc93d90a5e880ce9ed026'; // Claimed(uint256,address,uint256)
+// Base makes a block every 200ms (5 a second) since Nov 5 2026, not every 2 seconds.
+const BLOCK_SEC = 0.2;
+// How far back the deploy-block search looks: 30 days of 200ms blocks, well before the first contract (Nov 29 2026).
+const SEARCH_BLOCKS = 30 * 86400 / BLOCK_SEC;
+// eth_getLogs range per call: starts here, doubles while the RPC accepts it (up to MAX_STEP), halves when it refuses.
+const START_STEP = 2000, MAX_STEP = 100000;
 
 let id = 0;
 async function rpc(method, params) {
@@ -21,9 +27,9 @@ async function rpc(method, params) {
   return j.result;
 }
 
-/** First block where any of the contracts has code (binary search over the last ~10 days). */
+/** First block where any of the contracts has code (binary search over the last 30 days). */
 async function deployBlock(latest) {
-  let lo = Math.max(0, latest - 450000), hi = latest;
+  let lo = Math.max(0, latest - SEARCH_BLOCKS), hi = latest;
   const has = async (b) => {
     for (const a of CONTRACTS) if ((await rpc('eth_getCode', [a, '0x' + b.toString(16)])) !== '0x') return true;
     return false;
@@ -40,7 +46,8 @@ async function deployBlock(latest) {
 // contract list) and a restart goes straight to scanning.
 const FIRST = require('path').join(process.env.DATA_DIR || require('path').join(__dirname, 'data'), 'leaderboard-start.json');
 async function firstBlock(latest) {
-  const fs = require('fs'), key = CONTRACTS.join(',');
+  // v2: blocks saved before this fix came from a search that only reached ~25 hours back (it assumed 2-second blocks).
+  const fs = require('fs'), key = 'v2:' + CONTRACTS.join(',');
   try { const j = JSON.parse(fs.readFileSync(FIRST, 'utf8')); if (j.key === key && j.block > 0) return j.block; } catch (e) { /* not saved yet */ }
   const block = await deployBlock(latest);
   try { fs.mkdirSync(require('path').dirname(FIRST), { recursive: true }); fs.writeFileSync(FIRST, JSON.stringify({ key, block })); } catch (e) { /* best effort */ }
@@ -53,6 +60,7 @@ const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side,
 const claimedBy = new Map(); // addr -> Map(contract:id -> USDC paid out by Claimed events)
 let head = { block: 0, t: 0 }; // latest scanned block and its timestamp (to date bets)
 let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
+let step = START_STEP, ceil = MAX_STEP; // ceil: largest range the RPC has not refused
 
 async function scan() {
   if (busy) return;
@@ -61,16 +69,16 @@ async function scan() {
     const top = await rpc('eth_getBlockByNumber', ['latest', false]);
     const latest = parseInt(top.number, 16);
     if (!next) next = await firstBlock(latest);
-    let step = 2000;
     while (next <= latest) {
       const to = Math.min(latest, next + step - 1);
       let logs;
       try {
         logs = await rpc('eth_getLogs', [{ address: CONTRACTS, fromBlock: '0x' + next.toString(16), toBlock: '0x' + to.toString(16), topics: [[T_BACKED5, T_BACKED4, T_CLAIMED]] }]);
       } catch (e) {
-        if (step > 100) { step = Math.floor(step / 2); continue; }
+        if (step > 100) { step = ceil = Math.max(100, Math.floor(step / 2)); continue; }
         throw e;
       }
+      step = Math.min(step * 2, ceil);
       for (const l of logs) {
         const who = '0x' + l.topics[2].slice(26).toLowerCase();
         const w = l.data.slice(2).match(/.{64}/g) || [];
@@ -91,7 +99,7 @@ async function scan() {
             const id = BigInt(l.topics[1]).toString(), side = Number(BigInt('0x' + w[0]));
             const m = betsBy.get(who) || new Map();
             const k = c + ':' + id + ':' + side;
-            const b = m.get(k) || { c, kind, id, side, amt: 0, at: parseInt(l.blockNumber, 16), tx: l.transactionHash };
+            const b = m.get(k) || { c, kind, id, side, amt: 0, at: parseInt(l.blockNumber, 16), ts: l.blockTimestamp ? parseInt(l.blockTimestamp, 16) : 0, tx: l.transactionHash };
             b.amt = +(b.amt + Number(BigInt('0x' + w[1])) / 1e6).toFixed(6);
             m.set(k, b);
             betsBy.set(who, m);
@@ -129,11 +137,12 @@ function startLeaderboard() {
   setInterval(scan, 60 * 1000);
 }
 
-/** A wallet's bets, newest first. `t` is the bet's time (from Base's 2-second blocks). Old pages read kind rounds/marathon only. */
+/** A wallet's bets, newest first. `t` is the bet's time: the log's block timestamp when the RPC gave one, else estimated
+ *  from the block number (200ms blocks). Old pages read kind rounds/marathon only. */
 function betsOf(addr, limit = 60) {
   const m = betsBy.get(String(addr || '').toLowerCase());
-  const at = (b) => (head.t ? head.t - (head.block - b) * 2 : 0);
-  const bets = m ? [...m.values()].sort((a, b) => b.at - a.at).slice(0, limit).map((b) => ({ ...b, t: at(b.at) })) : [];
+  const at = (b) => b.ts || (head.t ? Math.round(head.t - (head.block - b.at) * BLOCK_SEC) : 0);
+  const bets = m ? [...m.values()].sort((a, b) => b.at - a.at).slice(0, limit).map(({ ts, ...b }) => ({ ...b, t: at({ ts, at: b.at }) })) : [];
   return { bets, updated, error: updated ? undefined : lastErr || 'loading' };
 }
 
@@ -144,4 +153,4 @@ function claimsOf(addr) {
 
 function statsMap() { return new Map([...stats].filter(([a]) => !exclude.has(a))); }
 
-module.exports = { startLeaderboard, board, betsOf, claimsOf, stats: statsMap };
+module.exports = { startLeaderboard, board, betsOf, claimsOf, stats: statsMap, scan };

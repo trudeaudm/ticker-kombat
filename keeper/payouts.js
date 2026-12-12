@@ -49,9 +49,9 @@ async function rawRpc(method, params) {
   throw last || new Error('no RPC');
 }
 
-/** First block where `addr` has code (binary search over the last ~20 days). */
+/** First block where `addr` has code (binary search over the last 30 days of Base's 200ms blocks). */
 async function deployBlock(addr, latest) {
-  let lo = Math.max(0, latest - 900000), hi = latest;
+  let lo = Math.max(0, latest - 30 * 86400 * 5), hi = latest;
   const has = async (b) => (await rawRpc('eth_getCode', [addr, '0x' + b.toString(16)])) !== '0x';
   if (await has(lo)) return lo;
   while (hi - lo > 1) {
