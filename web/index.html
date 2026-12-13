@@ -199,7 +199,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
     <div class="ov" id="sel">
       <div class="card">
         <h2>Tonight's fight card</h2>
-        <div class="row" id="herotabs" role="tablist" style="margin:4px 0 10px"><button class="chip on" data-h="pts" role="tab">POINTS · FREE</button><button class="chip" data-h="usdc" role="tab">REAL USDC 💵</button></div>
+        <div class="row" id="herotabs" role="tablist" style="margin:4px 0 10px"><button class="chip on" data-h="pts" role="tab">PRACTICE · FREE</button><button class="chip" data-h="usdc" role="tab">REAL FIGHTS 💵</button></div>
         <div id="heropts">
         <p>Pick a bout, back a fighter, set your stake. Whoever outperforms on each tick lands the hit. Open a big enough lead and it's a knockout.</p>
         <p class="mono" style="color:var(--y)" id="feedtag">CHECKING PRICE FEED…</p>
@@ -208,7 +208,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
         <div class="sides" id="sides"></div>
         <div class="row" id="stakes"></div>
         <div class="row" style="margin-top:12px"><span id="odds" class="mono" style="color:var(--mute)"></span><button class="go" id="go">FIGHT</button></div>
-        <div class="tester" id="tester"><span id="tmsg">🎁 <b>Tester rewards.</b> Join with your wallet and the points and USDC you wager and win count toward the airdrop.</span> <button class="chip" id="tjoin">JOIN</button></div>
+        <div class="tester" id="tester"><span id="tmsg">🎁 <b>Airdrop.</b> Solo fights here are practice. Join with your wallet to get 1,000 points for the real fights (REAL FIGHTS tab): points and USDC you wager and win there count toward the airdrop.</span> <button class="chip" id="tjoin">JOIN</button></div>
         </div>
         <div id="heroreal" hidden>
         <p>Real fights on Base, 24/7. Pick a live fight, back a stock with USDC before the bell. Winners split the pot. Main card is best of three with betting in the breaks.</p>
@@ -219,6 +219,7 @@ details.how summary h3{margin:0}details.how summary::after{content:'＋';color:v
         <div class="row" id="rstakes"></div>
         <input id="ramt" type="hidden" value="1">
         <div class="row" style="margin-top:12px"><span id="rodds" class="mono" style="color:var(--mute)"></span><button class="ghost" id="rshare" style="margin-left:auto" aria-label="Share this fight">SHARE ↗</button><button class="ghost" id="rwatch" style="margin-left:0">WATCH ▶</button><button class="go" id="rgo" style="margin-left:0">BACK</button></div>
+        <div id="pbox" class="tester" style="display:block;margin-top:10px"><span id="pmsg"></span><div class="row" id="pstakes" style="margin-top:6px"></div></div>
         <p class="note" id="hstat"></p>
       <label id="stockbox" class="tester" style="cursor:pointer">
         <input type="checkbox" id="stockmode" style="width:22px;height:22px;accent-color:var(--y)">
@@ -2081,13 +2082,14 @@ let TT=null,TFID=null,TSHOWN=null;
 /* Referral links: ?ref=0xwallet is remembered until this browser joins. The new tester gets 2,000 points on joining; the referrer gets 4,000 once the new tester logs a fight. */
 try{const r=(new URLSearchParams(location.search).get('ref')||'').toLowerCase();if(/^0x[0-9a-f]{40}$/.test(r)&&!Object.keys(store.tts).length){store.ref=r;save()}}catch(e){}
 function tref(){if(!TT)return;const u=location.origin+'/?ref='+TT.addr;const ok=()=>{$('#tref').textContent='LINK COPIED'};try{navigator.clipboard.writeText(u).then(ok,()=>prompt('Your invite link',u))}catch(e){}}
-const TDEF='🎁 <b>Tester rewards.</b> Join with your wallet and the points and USDC you wager and win count toward the airdrop.';
+const TDEF='🎁 <b>Airdrop.</b> Solo fights here are practice. Join with your wallet to get 1,000 points for the real fights (REAL FIGHTS tab): points and USDC you wager and win there count toward the airdrop.';
 function syncTester(){const a=(typeof acct==='string'&&acct||'').toLowerCase();if(TSHOWN===a)return;TSHOWN=a;TFID=null;
  TT=a&&store.tts[a]||null;$('#tjoin').hidden=!!TT;$('#tjoin').textContent=a?'JOIN':'CONNECT & JOIN';
  if(TT)fetch('/api/tester/me?addr='+TT.addr).then(r=>r.json()).then(j=>{if(TT&&TT.addr===a)tshow(j)}).catch(()=>{});else $('#tmsg').innerHTML=TDEF}
 const tpost=async(op,b)=>{const r=await fetch('/api/tester/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json().then(j=>({ok:r.ok,status:r.status,...j}))};
-function tbonus(j){try{store.tbp=store.tbp||{};const got=store.tbp[TT.addr]||0,b=+(j&&j.bonusPts)||0;if(b>got){S.pts+=b-got;store.pts=S.pts;store.tbp[TT.addr]=b;save();$('#pts').textContent=fmt(S.pts);renderSel();toast(`🎁 Referral bonus: +${fmt(b-got)} points`)}}catch(e){}}
-function tshow(j){if(!TT)return;tbonus(j);$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.airdrop?.score||0)} airdrop pts · ${j?.fights||0} fight${j?.fights===1?"":"s"} logged. Points and USDC you wager and win count toward the airdrop. <button class="chip" id="tref" onclick="tref()">INVITE · +4,000 PTS</button>${j?.refs?` · ${j.refs} invited`:''}`;$('#tjoin').hidden=true}
+/* Referral bonuses go to the wallet's real-fight points on the server (points.js); the browser only says so. */
+function tbonus(j){try{store.tbp=store.tbp||{};const got=store.tbp[TT.addr]||0,b=+(j&&j.bonusPts)||0;if(b>got){store.tbp[TT.addr]=b;save();PT.at=0;toast(`🎁 Referral bonus: +${fmt(b-got)} points for real fights`)}}catch(e){}}
+function tshow(j){if(!TT)return;tbonus(j);$('#tmsg').innerHTML=`🎁 <b>Tester ${esc(short(TT.addr))}</b> · ${fmt(j?.airdrop?.score||0)} airdrop pts · ${j?.fights||0} practice fight${j?.fights===1?"":"s"}. Points and USDC you wager and win on REAL FIGHTS count toward the airdrop. <button class="chip" id="tref" onclick="tref()">INVITE · +4,000 PTS</button>${j?.refs?` · ${j.refs} invited`:''}`;$('#tjoin').hidden=true}
 async function tjoin(){
  if(!acct)await connect();if(!acct)return;
  try{const n=await (await fetch('/api/tester/nonce')).json();
@@ -2115,7 +2117,7 @@ async function loadMain(){syncTester();
   const fmtT=t=>new Date(t*1000).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'});
   const state=b.result?(b.result===3?'Refunded':`${b.result===1?b.A:b.B} won${b.isKo?' by KO':''}`):now<b.start?`Bell ${fmtT(b.start)}`:now<b.end?`Fighting until ${fmtT(b.end)}`:'Awaiting result';
   const stale=!(now<b.end&&!b.result);
-  box.innerHTML=stale?'Real USDC fights run nonstop on the fight cards above. Tap <b style="color:#fff">REAL USDC</b>, pick a bout and back a side.':`<b style="color:#fff">${esc(b.A)} vs ${esc(b.B)}</b> · ${esc(state)}<br>Pools ${usd(b.poolA)} / ${usd(b.poolB)} · KO at ${(b.ko/100).toFixed(1)}%`;
+  box.innerHTML=stale?'Real USDC fights run nonstop on the fight cards above. Tap <b style="color:#fff">REAL FIGHTS</b>, pick a bout and back a side with USDC or points.':`<b style="color:#fff">${esc(b.A)} vs ${esc(b.B)}</b> · ${esc(state)}<br>Pools ${usd(b.poolA)} / ${usd(b.poolB)} · KO at ${(b.ko/100).toFixed(1)}%`;
   $('#meA').textContent='Back '+b.A;$('#meB').textContent='Back '+b.B;
   $('#mebet').hidden=!(now<b.start&&!b.result);
   if(acct&&b.result){const c=u(words(await call(ARENA,'0xa0c7f71c'+pad(id.toString(16))+pad(acct)))[0]);$('#meclaim').hidden=c===0n;$('#meclaim').textContent='Claim '+usd(c)}
@@ -2327,7 +2329,36 @@ function renderRounds(){
  const w=RS.side?s.wB:s.wA,other=Number(RS.side?s.amtA:s.amtB)/1e6;
  $('#rodds').textContent=dis?'':other>0?`PAYS ~${paysX(s,RS.side,RS.v).toFixed(2)}x RIGHT NOW · CHANGES AS BETS COME IN`:'SHARED POOL · PAYOUT SET BY BETS ON BOTH SIDES';
  const g=$('#rgo');g.disabled=dis||!w;g.textContent=dis?(s.open?'CLOSING…':'WAGERS CLOSED'):`BACK ${c[RS.side?'B':'A']} · $${RS.v<1?RS.v.toFixed(2):RS.v}`;
+ try{renderPts(c,dis)}catch(e){console.warn('[points]',e)}
 }
+/* Points bets on the real fights (David, Dec 13 2026): the server keeps the balance and settles each bet from the
+   contract's result. A win returns the stake plus 40%. Only joined (signed) wallets can bet. */
+const PT={bal:null,open:[],v:100,at:0,busy:false,seen:{}};
+async function loadPts(force){if(!TT||PT.busy||(!force&&Date.now()-PT.at<15000))return;PT.busy=true;PT.at=Date.now();
+ try{const j=await (await fetch('/api/points/me?addr='+TT.addr,{cache:'no-store',signal:AbortSignal.timeout(6000)})).json();
+  if(PT.addr!==TT.addr){PT.addr=TT.addr;PT.open=[];PT.bal=null}
+  if(j&&j.joined&&j.addr===TT.addr){const was=PT.open;PT.bal=j.bal;PT.open=j.open||[];
+   for(const b of was)if(!PT.open.some(o=>o.fight===b.fight)&&!PT.seen[b.fight]){PT.seen[b.fight]=1;toast(`Points fight settled · balance ${fmt(j.bal)} points`)}}
+ }catch(e){}finally{PT.busy=false}
+ if(RS.card!=null)renderRounds()}
+function renderPts(c,dis){
+ if(TT&&PT.addr!==TT.addr){PT.addr=TT.addr;PT.open=[];PT.bal=null;PT.at=0}
+ if(!TT){setHTML($('#pmsg'),'🎯 <b>Back real fights with points.</b> Join with your wallet (free, one signature) to get 1,000 points. A win pays your stake plus 40%, and points you wager and win count toward the airdrop. <button class="chip" onclick="tjoin()">JOIN</button>');setHTML($('#pstakes'),'');return}
+ if(Date.now()-PT.at>15000)loadPts();
+ const mine=PT.open.filter(o=>o.card===c.i);
+ setHTML($('#pmsg'),`🎯 <b>${PT.bal==null?'…':fmt(PT.bal)} points</b> for real fights · a win pays your stake + 40% · counts toward the airdrop${mine.length?`<br>On this fight: ${mine.map(o=>`${fmt(o.amt)} on ${esc(o.side?c.B:c.A)} (pays ${fmt(o.pays)})`).join(', ')}`:''}${PT.open.length>mine.length?` · ${PT.open.length-mine.length} other fight${PT.open.length-mine.length>1?'s':''} open`:''}`);
+ const v=PT.v,ok=!dis&&PT.bal!=null&&PT.bal>=v;
+ setHTML($('#pstakes'),'<span class="mono" style="color:var(--mute)">POINTS</span>'+[50,100,250,500].map(x=>`<button class="chip${x===v?' on':''}" data-pv="${x}">${x}</button>`).join('')+`<button class="go" id="pgo" style="margin-left:auto"${ok?'':' disabled'}>${dis?'WAGERS CLOSED':`BACK ${esc(c[RS.side?'B':'A'])} · ${v} PTS`}</button>`);
+}
+$('#pstakes').onclick=async e=>{const b=e.target.closest('[data-pv]');if(b){PT.v=Number(b.dataset.pv);play('select');renderRounds();return}
+ if(!e.target.closest('#pgo')||!TT||RS.card==null)return;audioInit();
+ const c=RC.cards.find(x=>x.i===RS.card),side=RS.side,v=PT.v;if(!c)return;
+ try{const r=await fetch('/api/points/bet',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:TT.token,card:c.i,side,amt:v})});const j=await r.json();
+  if(r.status===401){delete store.tts[TT.addr];TT=null;TSHOWN=null;save();syncTester();setW('Sign in again: press JOIN.','bad');return}
+  if(j&&j.joined){PT.bal=j.bal;PT.open=j.open||[];PT.at=Date.now()}
+  if(!r.ok){setW('Points bet not placed: '+esc(j.error||'try again'),'bad');renderRounds();return}
+  play('select');setW(`Backed ${esc(side?c.B:c.A)} with ${fmt(v)} points. A win pays ${fmt(Math.round(v*1.4))}.`,'ok');renderRounds();
+ }catch(err){setW('Points bet failed: '+esc(String(err.message||err).slice(0,80)),'bad')}};
 $('#rbouts').onclick=e=>{const b=e.target.closest('[data-rb]');if(!b)return;RS.card=Number(b.dataset.rb);play('select');renderRounds();lobbyArena();
  const c=RC.cards.find(x=>x.i===RS.card),s=RC.st[RS.card];if(c&&s&&inFight(c,s)){audioInit();watchCard(RS.card)}};
 $('#rsides').onclick=e=>{const b=e.target.closest('[data-rside]');if(b){RS.side=Number(b.dataset.rside);play('select');renderRounds()}};

@@ -615,6 +615,7 @@ const server = http.createServer((req, res) => {
       keeperPasses: require('./keeper/shutdown').running });
   }
   if (url.pathname.startsWith('/api/tester/')) return require('./testers').handle(req, res, url, json);
+  if (url.pathname.startsWith('/api/points/')) return require('./points').handle(req, res, url, json);
   if (url.pathname === '/api/plays') return json(res, 200, require('./testers').report());
   if (url.pathname === '/api/paymaster' || url.pathname === '/api/paymaster/client') return require('./paymaster').handle(req, res, url);
   if (url.pathname === '/api/voice' || url.pathname === '/api/voice/status') return require('./voice').handle(req, res, url, json, { roster });
@@ -649,6 +650,7 @@ function shutdown(sig) {
   server.close(); // stop accepting; open requests (long polls end within 10s) finish on their own
   const done = (clean) => {
     try { if (require.cache[require.resolve('./testers')]) require('./testers').flush(); } catch (e) { /* best effort */ }
+    try { if (require.cache[require.resolve('./points')]) require('./points').flush(); } catch (e) { /* best effort */ }
     console.log(`[shutdown] ${clean ? 'keeper idle' : 'timed out waiting for the keeper'}; exiting`);
     process.exit(0);
   };
@@ -757,3 +759,5 @@ if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON
 }
 
 require('./leaderboard').startLeaderboard();
+// Points bets on real fights settle from the contract's result (points.js).
+try { require('./points').start(); } catch (e) { console.error('[points] not started:', e.message); }
