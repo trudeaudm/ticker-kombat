@@ -493,6 +493,7 @@ async function api(url, res) {
     }
     if (url.pathname === '/api/swaps/status') return json(res, 200, require('./swaps').status());
     // every RPC request this server sent since it started, by part of the server and method (rpcstats.js)
+    if (url.pathname === '/api/telegram/status') return json(res, 200, require('./telegram').status());
     if (url.pathname === '/api/rpc/stats') return json(res, 200, require('./rpcstats').stats());
     // the keeper's fight watch: staked fights it follows, when each is next due, its backup sweep and websocket
     if (url.pathname === '/api/keeper/watch') { const W = process.env.ROUNDS && require('./keeper/watch').existing(process.env.ROUNDS); return json(res, 200, W ? W.status() : { off: true }); }
@@ -646,6 +647,7 @@ function shutdown(sig) {
   draining = true;
   const SD = require('./keeper/shutdown');
   SD.stop();
+  try { if (require.cache[require.resolve('./telegram')]) require('./telegram').stop(); } catch (e) { /* flair */ }
   console.log(`[shutdown] ${sig}: ${SD.running} keeper pass(es) running; finishing up`);
   server.close(); // stop accepting; open requests (long polls end within 10s) finish on their own
   const done = (clean) => {
@@ -761,3 +763,9 @@ if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON
 require('./leaderboard').startLeaderboard();
 // Points bets on real fights settle from the contract's result (points.js).
 try { require('./points').start(); } catch (e) { console.error('[points] not started:', e.message); }
+
+// Telegram community bot (telegram.js): fight news to the group, /points and leaderboard commands. Flair: it only
+// listens to the keeper's fight watch and never blocks anything; off unless TELEGRAM_BOT_TOKEN is set.
+if (process.env.TELEGRAM_BOT_TOKEN) {
+  try { require('./telegram').start(); } catch (e) { console.log('[telegram] not started:', e.message); }
+}
