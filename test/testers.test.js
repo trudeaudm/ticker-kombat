@@ -47,14 +47,13 @@ test('no self-referral, unknown referrer, or re-referral of an existing wallet',
   assert.equal(t.publicStats('0x' + 'd'.repeat(40)).bonusPts, 0, 'no bonus for an unknown referrer');
 });
 
-test('airdrop score is points wagered + won, clamped to the arena limits', () => {
+test('solo points fights are practice: they log XP but add nothing to the airdrop score', () => {
   const E = '0x' + '1'.repeat(40);
   t.join(E);
   t.logFight(E, 'win', false, Date.now(), 100, 180);
-  t.logFight(E, 'loss', false, Date.now(), 250, 0);
-  t.logFight(E, 'win', false, Date.now(), 1e9, 1e12); // tampered client: stake capped at 500, win at 20x
-  const a = t.publicStats(E).airdrop;
-  assert.equal(a.ptsWagered, 100 + 250 + 500);
-  assert.equal(a.ptsWon, 180 + 0 + 10000);
-  assert.equal(a.score, a.ptsWagered + a.ptsWon, 'no USDC bets for this wallet');
+  t.logFight(E, 'win', false, Date.now(), 1e9, 1e12); // a tampered client gains nothing
+  const s = t.publicStats(E);
+  assert.equal(s.fights, 2);
+  assert.equal(s.airdrop.ptsWagered, 0);
+  assert.equal(s.airdrop.score, 0);
 });
