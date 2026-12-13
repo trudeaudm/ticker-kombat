@@ -21,6 +21,8 @@ const REF_PTS = { referrer: 4000, referred: 2000 };
 // Airdrop standing (David, Dec 4 2026): volume, not balance. Points wagered + points won, plus USDC
 // wagered + USDC collected onchain (leaderboard.js), with $1 of USDC worth AIRDROP_USDC_RATE points.
 const USDC_RATE = Number(process.env.AIRDROP_USDC_RATE) || 10000; // David, Dec 4 2026: $1 = 10,000 points
+// Reward cap (David, Dec 13 2026): points volume past this earns nothing more toward the airdrop. 0 = no cap.
+const MAX_PTS = process.env.AIRDROP_MAX_PTS != null && process.env.AIRDROP_MAX_PTS !== '' ? Number(process.env.AIRDROP_MAX_PTS) || 0 : 250000;
 const MAX_STAKE = 500; // the arena's biggest points chip
 const MAX_WIN_X = 20; // a points payout can't be more than 20x its stake
 const REFS_PER_DAY = 10; // most referral bonuses one wallet can earn in a UTC day
@@ -139,15 +141,17 @@ async function body(req) {
   return s ? JSON.parse(s) : {};
 }
 
+/** USDC that counts toward the airdrop: only fights settled with a winner and bets on both sides (leaderboard.js). */
 function usdcOf(addr) {
-  try { const s = require('./leaderboard').stats().get(addr); return s ? { wagered: s.wagered, won: s.collected } : { wagered: 0, won: 0 }; } catch (e) { return { wagered: 0, won: 0 }; }
+  try { const s = require('./leaderboard').airdropUsdc(addr); return { wagered: s.wagered, won: s.collected, fights: s.fights }; } catch (e) { return { wagered: 0, won: 0, fights: 0 }; }
 }
-/** Airdrop score for a joined wallet: points volume plus USDC volume at USDC_RATE. */
+/** Airdrop score for a joined wallet: points volume (capped at MAX_PTS) plus counted USDC volume at USDC_RATE. */
 function airdrop(addr) {
   const w = db.wallets[addr] || {}, u = usdcOf(addr);
   const ptsWagered = w.ptsWagered || 0, ptsWon = w.ptsWon || 0;
+  const pts = MAX_PTS > 0 ? Math.min(ptsWagered + ptsWon, MAX_PTS) : ptsWagered + ptsWon;
   const usdcWagered = +u.wagered.toFixed(2), usdcWon = +u.won.toFixed(2);
-  return { score: Math.round(ptsWagered + ptsWon + (u.wagered + u.won) * USDC_RATE), ptsWagered, ptsWon, usdcWagered, usdcWon };
+  return { score: Math.round(pts + (u.wagered + u.won) * USDC_RATE), ptsWagered, ptsWon, ptsCounted: pts, ptsCap: MAX_PTS, usdcWagered, usdcWon, usdcFights: u.fights };
 }
 
 function publicStats(addr) {
@@ -174,18 +178,18 @@ async function handle(req, res, url, json) {
     }
     if (op === 'board') {
       const rows = Object.entries(db.wallets).map(([a]) => publicStats(a)).sort((x, y) => y.airdrop.score - x.airdrop.score).slice(0, 10);
-      return json(res, 200, { rows, testers: Object.keys(db.wallets).length, usdcRate: USDC_RATE, scoring: `airdrop score = points wagered + points won + (USDC wagered + USDC won) x ${USDC_RATE}` }), true;
+      return json(res, 200, { rows, testers: Object.keys(db.wallets).length, usdcRate: USDC_RATE, scoring: `airdrop score = points wagered + points won${MAX_PTS > 0 ? ` (capped at ${MAX_PTS})` : ''} + (USDC wagered + USDC won) x ${USDC_RATE}, counting only USDC fights settled with a winner and bets on both sides` }), true;
     }
     if (op === 'export.csv') {
       const key = process.env.ADMIN_TOKEN;
       if (!key || url.searchParams.get('key') !== key) return json(res, 403, { error: 'forbidden' }), true;
       const lb = require('./leaderboard').stats();
       const addrs = new Set([...Object.keys(db.wallets), ...lb.keys()]);
-      const rows = ['wallet,airdrop_score,pts_wagered,pts_won,usdc_won,xp,points_fights,points_wins,kos,active_days,referrals,referred_by,bonus_pts,usdc_wagered,usdc_bets,first_seen'];
+      const rows = ['wallet,airdrop_score,pts_wagered,pts_won,pts_counted,usdc_wagered_counted,usdc_won_counted,usdc_fights_counted,xp,points_fights,points_wins,kos,active_days,referrals,referred_by,bonus_pts,usdc_wagered_all,usdc_bets_all,first_seen'];
       for (const a of addrs) {
         const w = db.wallets[a] || {}, s = lb.get(a) || {};
         const ad = airdrop(a);
-        rows.push([a, db.wallets[a] ? ad.score : '', ad.ptsWagered, ad.ptsWon, ad.usdcWon.toFixed(2), w.xp || 0, w.fights || 0, w.wins || 0, w.kos || 0, (w.days || []).length, w.refs || 0, w.ref || '', w.bonusPts || 0, (s.wagered || 0).toFixed(2), s.bets || 0, w.first ? new Date(w.first).toISOString() : ''].join(','));
+        rows.push([a, db.wallets[a] ? ad.score : '', ad.ptsWagered, ad.ptsWon, ad.ptsCounted, ad.usdcWagered.toFixed(2), ad.usdcWon.toFixed(2), ad.usdcFights, w.xp || 0, w.fights || 0, w.wins || 0, w.kos || 0, (w.days || []).length, w.refs || 0, w.ref || '', w.bonusPts || 0, (s.wagered || 0).toFixed(2), s.bets || 0, w.first ? new Date(w.first).toISOString() : ''].join(','));
       }
       res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="ticker-kombat-testers.csv"', 'Cache-Control': 'no-store' });
       res.end(rows.join('\n') + '\n');

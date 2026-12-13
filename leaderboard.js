@@ -7,6 +7,12 @@ const CONTRACTS = allContracts();
 const T_BACKED5 = '0x08361e36193139e0306347cfe6ee9e4701ec41a620b17deac31b488519aa0fcd'; // Backed(uint256,address,uint8,uint256,uint256): rounds, marathon
 const T_BACKED4 = '0xb4927522049a4d0c858d4101e3fae8646754eda3c5cb9455905d84ef9c03ea6a'; // Backed(uint256,address,uint8,uint256): arena
 const T_CLAIMED = '0x4ec90e965519d92681267467f775ada5bd214aa92c0dc93d90a5e880ce9ed026'; // Claimed(uint256,address,uint256)
+// Settled(id, result, ...): result 1 = A won, 2 = B won, 3 = refund. Rounds, arena and marathon each have their own shape.
+const T_SETTLED = [
+  '0xcf6e67be3c184887fc081d3b000ac881f96e89e6fe97a5d86c58e8bbc2bb9e78', // Settled(uint256,uint8,bool): rounds
+  '0x526ebc9d1f1ad0068926c793e222f99011a255f0588f6a5c0b95986367ba8097', // Settled(uint256,uint8,bool,int256): arena
+  '0xc5cc82e4eefc362da0aec63a2c0045dfb35a9cbe945db97ac90dc2620f9bf216', // Settled(uint256,uint8,int256,int256): marathon
+];
 // Base makes a block every 200ms (5 a second) since Nov 5 2026, not every 2 seconds.
 const BLOCK_SEC = 0.2;
 // How far back the deploy-block search looks: 30 days of 200ms blocks, well before the first contract (Nov 29 2026).
@@ -59,6 +65,10 @@ const stats = new Map(); // addr -> {wagered, collected, bets}
 // Every bet per wallet (rounds, marathon and arena), so the pages can list (and claim) bets this browser never saw.
 const betsBy = new Map(); // addr -> Map(contract:id:side -> {c, kind, id, side, amt, at, tx})
 const claimedBy = new Map(); // addr -> Map(contract:id -> USDC paid out by Claimed events)
+// Every fight's money per side (all wallets) and its result, so the airdrop counts only real fights (David, Dec 13 2026):
+// settled with a winner, with bets on both sides. Refunds and one-sided fights earn nothing.
+const fights = new Map(); // contract:id -> {a, b, result}
+const fightOf = (k) => { let f = fights.get(k); if (!f) fights.set(k, (f = { a: 0, b: 0, result: 0 })); return f; };
 let head = { block: 0, t: 0 }; // latest scanned block and its timestamp (to date bets)
 let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
 let step = START_STEP, ceil = MAX_STEP; // ceil: largest range the RPC has not refused
@@ -74,13 +84,17 @@ async function scan() {
       const to = Math.min(latest, next + step - 1);
       let logs;
       try {
-        logs = await rpc('eth_getLogs', [{ address: CONTRACTS, fromBlock: '0x' + next.toString(16), toBlock: '0x' + to.toString(16), topics: [[T_BACKED5, T_BACKED4, T_CLAIMED]] }]);
+        logs = await rpc('eth_getLogs', [{ address: CONTRACTS, fromBlock: '0x' + next.toString(16), toBlock: '0x' + to.toString(16), topics: [[T_BACKED5, T_BACKED4, T_CLAIMED, ...T_SETTLED]] }]);
       } catch (e) {
         if (step > 100) { step = ceil = Math.max(100, Math.floor(step / 2)); continue; }
         throw e;
       }
       step = Math.min(step * 2, ceil);
       for (const l of logs) {
+        if (T_SETTLED.includes(l.topics[0])) {
+          fightOf(l.address.toLowerCase() + ':' + BigInt(l.topics[1]).toString()).result = Number(BigInt('0x' + l.data.slice(2, 66)));
+          continue;
+        }
         const who = '0x' + l.topics[2].slice(26).toLowerCase();
         const w = l.data.slice(2).match(/.{64}/g) || [];
         const s = stats.get(who) || { wagered: 0, collected: 0, bets: 0 };
@@ -95,6 +109,8 @@ async function scan() {
         } else {
           s.wagered += Number(BigInt('0x' + w[1])) / 1e6;
           s.bets += 1;
+          const f = fightOf(c + ':' + BigInt(l.topics[1]).toString());
+          f[Number(BigInt('0x' + w[0])) ? 'b' : 'a'] += Number(BigInt('0x' + w[1])) / 1e6;
           const kind = kindOf(c);
           if (kind) {
             const id = BigInt(l.topics[1]).toString(), side = Number(BigInt('0x' + w[0]));
@@ -163,6 +179,25 @@ function claimsOf(addr) {
   return claimedBy.get(String(addr || '').toLowerCase()) || new Map();
 }
 
+/** True when a fight counts toward the airdrop: settled with a winner and money on both sides. */
+const counts = (f) => !!f && (f.result === 1 || f.result === 2) && f.a > 0 && f.b > 0;
+
+/** A wallet's USDC for the airdrop: wagered and paid back, only in fights that count. */
+function airdropUsdc(addr) {
+  const who = String(addr || '').toLowerCase(), out = { wagered: 0, collected: 0, fights: 0 };
+  if (exclude.has(who)) return out;
+  const seen = new Set();
+  for (const b of (betsBy.get(who) || new Map()).values()) {
+    const k = b.c + ':' + b.id;
+    if (!counts(fights.get(k))) continue;
+    out.wagered += b.amt;
+    if (!seen.has(k)) { seen.add(k); out.fights++; }
+  }
+  for (const [k, paid] of claimsOf(who)) if (counts(fights.get(k))) out.collected += paid;
+  out.wagered = +out.wagered.toFixed(6); out.collected = +out.collected.toFixed(6);
+  return out;
+}
+
 function statsMap() { return new Map([...stats].filter(([a]) => !exclude.has(a))); }
 
-module.exports = { startLeaderboard, board, betsOf, claimsOf, stats: statsMap, scan };
+module.exports = { startLeaderboard, board, betsOf, claimsOf, stats: statsMap, airdropUsdc, scan };
