@@ -15,8 +15,9 @@ test('anonymous counts file from PR 123 is removed', () => {
 });
 
 test('referrer is paid once, only after the new tester logs a fight', () => {
-  t.join(A);
-  t.join(B, A);
+  const realNow = Date.now;
+  Date.now = () => Date.parse('2026-12-04T11:00:00Z'); // join day must match the fight day below
+  try { t.join(A); t.join(B, A); } finally { Date.now = realNow; }
   assert.equal(t.report().totals.referralsPaid, 0, 'nothing paid for an empty sign-up');
   assert.equal(t.publicStats(A).bonusPts, 0);
   assert.equal(t.publicStats(B).bonusPts, 2000, 'referred tester is credited on joining');

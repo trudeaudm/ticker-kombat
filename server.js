@@ -606,7 +606,19 @@ const SECURITY_HEADERS = {
 };
 
 let draining = false; // set on SIGTERM: health turns 503 while the server finishes up
+// One bad request must never take the server (and the keepers running in it) down: a malformed URL such as /%E0
+// used to throw out of the handler and crash the process. Errors become a 400/500 for that request only.
+function fail(res, e) {
+  console.error('[http]', e && e.message ? e.message : e);
+  try { if (!res.headersSent) { res.writeHead(e instanceof URIError ? 400 : 500); } res.end(); } catch (e2) { /* socket gone */ }
+}
 const server = http.createServer((req, res) => {
+  try {
+    const out = route(req, res);
+    if (out && typeof out.catch === 'function') out.catch((e) => fail(res, e));
+  } catch (e) { fail(res, e); }
+});
+function route(req, res) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const url = new URL(req.url, 'http://x');
   // Render's health check (render.yaml healthCheckPath): cheap, no upstream calls. 503 once a shutdown has begun.
@@ -631,7 +643,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream' });
     res.end(buf);
   });
-});
+}
 server.keepAliveTimeout = 15000; // longer than the 10s swap long poll, so a poll never lands on a closing socket
 server.listen(PORT, () => console.log('ticker-kombat on :' + PORT));
 
@@ -656,6 +668,8 @@ function shutdown(sig) {
   };
   SD.idle(20000).then(done, () => done(false));
 }
+// A stray rejected promise is logged instead of exiting Node mid-fight. (A true uncaught exception still exits, so Render restarts a broken process.)
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e && e.stack ? e.stack : e));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
