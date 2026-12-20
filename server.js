@@ -606,7 +606,19 @@ const SECURITY_HEADERS = {
 };
 
 let draining = false; // set on SIGTERM: health turns 503 while the server finishes up
+// One bad request must never take the server (and the keepers running in it) down: a malformed URL such as /%E0
+// used to throw out of the handler and crash the process. Errors become a 400/500 for that request only.
+function fail(res, e) {
+  console.error('[http]', e && e.message ? e.message : e);
+  try { if (!res.headersSent) { res.writeHead(e instanceof URIError ? 400 : 500); } res.end(); } catch (e2) { /* socket gone */ }
+}
 const server = http.createServer((req, res) => {
+  try {
+    const out = route(req, res);
+    if (out && typeof out.catch === 'function') out.catch((e) => fail(res, e));
+  } catch (e) { fail(res, e); }
+});
+function route(req, res) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const url = new URL(req.url, 'http://x');
   // Render's health check (render.yaml healthCheckPath): cheap, no upstream calls. 503 once a shutdown has begun.
@@ -631,7 +643,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream' });
     res.end(buf);
   });
-});
+}
 server.keepAliveTimeout = 15000; // longer than the 10s swap long poll, so a poll never lands on a closing socket
 server.listen(PORT, () => console.log('ticker-kombat on :' + PORT));
 
@@ -656,6 +668,8 @@ function shutdown(sig) {
   };
   SD.idle(20000).then(done, () => done(false));
 }
+// A stray rejected promise is logged instead of exiting Node mid-fight. (A true uncaught exception still exits, so Render restarts a broken process.)
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e && e.stack ? e.stack : e));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
@@ -723,7 +737,12 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !
     console.log('[rotate] not started:', e.message);
   }
 }
-if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
+// Paused while Marathon is hidden (David, Dec 20 2026: "we don't even use it right now"): its hidden keeper and the
+// house's race checks made most of the Alchemy requests for no races. MARATHON_VISIBLE=1 or MARATHON_KEEPER=on brings
+// both back. Payouts still watch the Marathon contract (one shared log query), so any leftover refund is still sent.
+const MARATHON_ON = !!process.env.MARATHON && (process.env.MARATHON_VISIBLE === '1' || process.env.MARATHON_KEEPER === 'on');
+if (process.env.MARATHON && !MARATHON_ON) console.log('[marathon] keeper paused (Marathon hidden; set MARATHON_KEEPER=on to run it)');
+if (MARATHON_ON && process.env.KEEPER_PRIVATE_KEY) {
   try {
     require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined,
       onlyStaked: process.env.MARATHON_VISIBLE !== '1' }); // hidden: no gas on empty races
@@ -743,12 +762,12 @@ if (process.env.KEEPER_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHO
 }
 
 // House seed: back the empty side of one-sided fights and races with a small stake (see keeper/house.js).
-if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON)) {
+if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || MARATHON_ON)) {
   try {
     require('./keeper/house').startHouse({
       key: process.env.HOUSE_PRIVATE_KEY,
       rounds: process.env.ROUNDS,
-      marathon: process.env.MARATHON,
+      marathon: MARATHON_ON ? process.env.MARATHON : undefined,
       rpc: process.env.BASE_RPC || undefined,
       seedUsd: +process.env.HOUSE_SEED || 0.5,
       dailyCapUsd: +process.env.HOUSE_DAILY_CAP || 10,
