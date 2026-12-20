@@ -737,7 +737,12 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !
     console.log('[rotate] not started:', e.message);
   }
 }
-if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
+// Paused while Marathon is hidden (David, Dec 20 2026: "we don't even use it right now"): its hidden keeper and the
+// house's race checks made most of the Alchemy requests for no races. MARATHON_VISIBLE=1 or MARATHON_KEEPER=on brings
+// both back. Payouts still watch the Marathon contract (one shared log query), so any leftover refund is still sent.
+const MARATHON_ON = !!process.env.MARATHON && (process.env.MARATHON_VISIBLE === '1' || process.env.MARATHON_KEEPER === 'on');
+if (process.env.MARATHON && !MARATHON_ON) console.log('[marathon] keeper paused (Marathon hidden; set MARATHON_KEEPER=on to run it)');
+if (MARATHON_ON && process.env.KEEPER_PRIVATE_KEY) {
   try {
     require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined,
       onlyStaked: process.env.MARATHON_VISIBLE !== '1' }); // hidden: no gas on empty races
@@ -757,12 +762,12 @@ if (process.env.KEEPER_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHO
 }
 
 // House seed: back the empty side of one-sided fights and races with a small stake (see keeper/house.js).
-if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON)) {
+if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || MARATHON_ON)) {
   try {
     require('./keeper/house').startHouse({
       key: process.env.HOUSE_PRIVATE_KEY,
       rounds: process.env.ROUNDS,
-      marathon: process.env.MARATHON,
+      marathon: MARATHON_ON ? process.env.MARATHON : undefined,
       rpc: process.env.BASE_RPC || undefined,
       seedUsd: +process.env.HOUSE_SEED || 0.5,
       dailyCapUsd: +process.env.HOUSE_DAILY_CAP || 10,
