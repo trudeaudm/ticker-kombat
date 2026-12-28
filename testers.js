@@ -23,15 +23,19 @@ const REF_PTS = { referrer: 4000, referred: 2000 };
 const USDC_RATE = Number(process.env.AIRDROP_USDC_RATE) || 10000; // David, Dec 4 2026: $1 = 10,000 points
 // Reward cap (David, Dec 13 2026): points volume past this earns nothing more toward the airdrop. 0 = no cap.
 const MAX_PTS = process.env.AIRDROP_MAX_PTS != null && process.env.AIRDROP_MAX_PTS !== '' ? Number(process.env.AIRDROP_MAX_PTS) || 0 : 250000;
+const SESSION_MS = 30 * 86400000; // a sign-in lasts 30 days, then the wallet signs again (free); points and stats are kept
 const REFS_PER_DAY = 10; // most referral bonuses one wallet can earn in a UTC day
 
 let db = { wallets: {}, sessions: {} };
 try { db = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) { /* first run */ }
 db.wallets ||= {}; db.sessions ||= {}; db.daily ||= {};
+db.sessionExp ||= {}; // token -> expiry (ms), beside sessions so that map keeps its token -> wallet shape
+let dirty = false;
+// Sign-ins from before expiry existed get one full term from the first start with this code.
+for (const t of Object.keys(db.sessions)) if (!db.sessionExp[t]) { db.sessionExp[t] = Date.now() + SESSION_MS; dirty = true; }
 // Only opted-in wallets are tracked. Anonymous per-browser counts (PR #123) were dropped; clear their file.
 try { fs.unlinkSync(path.join(DIR, 'plays.json')); } catch (e) { /* not there */ }
 
-let dirty = false;
 function flush() {
   if (!dirty) return;
   dirty = false;
@@ -51,6 +55,7 @@ const hits = new Map(); // ip -> [timestamps]
 function limited(ip, n = 60) {
   const now = Date.now(), arr = (hits.get(ip) || []).filter((t) => now - t < 60000);
   arr.push(now); hits.set(ip, arr);
+  if (hits.size > 5000) for (const [k, v] of hits) if (now - v[v.length - 1] >= 60000) hits.delete(k);
   return arr.length > n;
 }
 const message = (nonce) => `Ticker Kombat tester\n\nSign to log your free points fights for future tester rewards. This costs nothing and sends no transaction.\n\nNonce: ${nonce}`;
@@ -61,6 +66,20 @@ function wallet(addr) {
   return (db.wallets[addr] ||= { fights: 0, wins: 0, kos: 0, xp: 0, first: Date.now(), last: 0, days: [], today: '', todayFights: 0 });
 }
 const daily = (d) => (db.daily[d] ||= { fights: 0 });
+
+function dropSession(token) { delete db.sessions[token]; delete db.sessionExp[token]; dirty = true; }
+function openSession(token, addr, now = Date.now()) {
+  for (const [t, exp] of Object.entries(db.sessionExp)) if (exp <= now) dropSession(t);
+  db.sessions[token] = addr; db.sessionExp[token] = now + SESSION_MS;
+  dirty = true;
+}
+/** The wallet a session token belongs to, or null when the token is unknown or expired. */
+function sessionAddr(token) {
+  token = String(token || '');
+  if (!Object.hasOwn(db.sessions, token)) return null; // own keys only: "constructor" is not a session
+  if (!(db.sessionExp[token] > Date.now())) { dropSession(token); return null; }
+  return db.sessions[token];
+}
 
 /** Opts a wallet in. A brand-new wallet can name the tester who referred it; the referrer is paid
  *  once the new wallet logs its first fight, so empty sign-ups earn the referrer nothing. */
@@ -166,7 +185,7 @@ function publicStats(addr) {
 /** Handles /api/tester/*. Returns true when it answered. */
 async function handle(req, res, url, json) {
   if (!url.pathname.startsWith('/api/tester/')) return false;
-  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = require('./clientip').clientIp(req);
   if (limited(ip)) return json(res, 429, { error: 'slow down' }), true;
   const op = url.pathname.slice('/api/tester/'.length);
   try {
@@ -208,10 +227,10 @@ async function handle(req, res, url, json) {
       const addr = await verify(message(b.nonce), String(b.sig || ''), String(b.addr || '').toLowerCase());
       if (!addr || addr !== String(b.addr || '').toLowerCase()) return json(res, 401, { error: 'signature does not match' }), true;
       const token = crypto.randomBytes(24).toString('hex');
-      db.sessions[token] = addr; join(addr, b.ref);
+      openSession(token, addr); join(addr, b.ref);
       return json(res, 200, { token, ...publicStats(addr) }), true;
     }
-    const addr = db.sessions[String(b.token || '')];
+    const addr = sessionAddr(b.token);
     if (!addr) return json(res, 401, { error: 'sign in again' }), true;
     if (op === 'start') {
       const fid = crypto.randomBytes(8).toString('hex');
@@ -235,6 +254,5 @@ async function handle(req, res, url, json) {
 }
 
 const walletOf = (addr) => db.wallets[String(addr || '').toLowerCase()] || null;
-const sessionAddr = (token) => db.sessions[String(token || '')] || null;
 
 module.exports = { handle, flush, report, join, logFight, publicStats, walletOf, sessionAddr };

@@ -181,7 +181,7 @@ async function handle(req, res, url, json, { roster } = {}) {
       voiceList: VOICES().map((id) => { const b = bench.get(id); return { id, ok: !b || b.until < now, ...(b ? { err: b.err, at: b.at } : {}) }; }),
       dailyChars: DAILY(), cachedClips: files, ...stats, lastRefused: stats.lastRefused || null });
   }
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = require('./clientip').clientIp(req);
   const out = await clip(url.searchParams.get('s'), url.searchParams.get('v'), ip, roster, url.searchParams.get('a'));
   if (!out.buf) return json(res, out.code, { error: out.error });
   res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': out.buf.length, 'Cache-Control': 'public, max-age=31536000, immutable' });
