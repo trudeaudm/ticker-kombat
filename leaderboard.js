@@ -19,6 +19,11 @@ const BLOCK_SEC = 0.2;
 const SEARCH_BLOCKS = 30 * 86400 / BLOCK_SEC;
 // eth_getLogs range per call: starts here, doubles while the RPC accepts it (up to MAX_STEP), halves when it refuses.
 const START_STEP = 2000, MAX_STEP = 100000;
+// "Slow down" / "out of credits" answers and dead connections say nothing about the range: halving on them once shrank every
+// later call to 100 blocks (~5,000 Alchemy requests a minute after a restart, Dec 23 2026). They end the scan instead,
+// and the next one carries on from the same block with the same range.
+const NOT_RANGE = /capacity|rate.?limit|too many requests|throughput|compute units|billing|\b429\b|fetch failed|unauthorized|forbidden/i;
+const GROW_AFTER = 20; // calls in a row that worked before a range the RPC once refused is tried again
 
 let id = 0;
 async function rpc(method, params) {
@@ -29,6 +34,7 @@ async function rpc(method, params) {
     body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     signal: AbortSignal.timeout(15000),
   });
+  if (r.status === 429) { await r.text().catch(() => ''); throw new Error('HTTP 429: too many requests'); }
   const j = await r.json();
   if (j.error) throw new Error(j.error.message || 'rpc error');
   return j.result;
@@ -71,7 +77,7 @@ const fights = new Map(); // contract:id -> {a, b, result}
 const fightOf = (k) => { let f = fights.get(k); if (!f) fights.set(k, (f = { a: 0, b: 0, result: 0 })); return f; };
 let head = { block: 0, t: 0 }; // latest scanned block and its timestamp (to date bets)
 let next = 0, exclude = new Set(), updated = 0, busy = false, lastErr = '';
-let step = START_STEP, ceil = MAX_STEP; // ceil: largest range the RPC has not refused
+let step = START_STEP, ceil = MAX_STEP, okRun = 0; // ceil: largest range the RPC has not refused lately
 
 async function scan() {
   if (busy) return;
@@ -86,9 +92,11 @@ async function scan() {
       try {
         logs = await rpc('eth_getLogs', [{ address: CONTRACTS, fromBlock: '0x' + next.toString(16), toBlock: '0x' + to.toString(16), topics: [[T_BACKED5, T_BACKED4, T_CLAIMED, ...T_SETTLED]] }]);
       } catch (e) {
-        if (step > 100) { step = ceil = Math.max(100, Math.floor(step / 2)); continue; }
+        okRun = 0;
+        if (step > 100 && !NOT_RANGE.test(String(e.message || e))) { step = ceil = Math.max(100, Math.floor(step / 2)); continue; }
         throw e;
       }
+      if (++okRun >= GROW_AFTER) { okRun = 0; ceil = Math.min(ceil * 2, MAX_STEP); }
       step = Math.min(step * 2, ceil);
       for (const l of logs) {
         if (T_SETTLED.includes(l.topics[0])) {
@@ -150,7 +158,10 @@ function startLeaderboard() {
   try {
     if (process.env.HOUSE_PRIVATE_KEY) exclude.add(new (require('ethers').Wallet)(process.env.HOUSE_PRIVATE_KEY).address.toLowerCase());
   } catch (e) { /* ethers not installed locally */ }
-  scan();
+  // a scan the RPC cut short (busy, out of credits) carries on 30s later instead of at the next regular one
+  let again = null;
+  const run = () => scan().then(() => { if (lastErr && !again) again = setTimeout(() => { again = null; run(); }, 30000); });
+  run();
   // With the keeper's fight watch running, a bet or a claim on the live Rounds contract triggers a scan a few seconds
   // later (its Backed / Claimed event), and the regular scan, which also covers the other contracts, runs every 5 min.
   const W = process.env.ROUNDS ? require('./keeper/watch').existing(process.env.ROUNDS) : null;
@@ -159,10 +170,10 @@ function startLeaderboard() {
     W.on((kind, info) => {
       const topic = kind === 'log' && info && info.log && info.log.topics && info.log.topics[0];
       if (topic !== T_BACKED5 && topic !== T_CLAIMED) return;
-      if (!t) t = setTimeout(() => { t = null; scan(); }, 3000);
+      if (!t) t = setTimeout(() => { t = null; run(); }, 3000);
     });
   }
-  setInterval(scan, (W && W.events() ? 5 : 1) * 60 * 1000);
+  setInterval(run, (W && W.events() ? 5 : 1) * 60 * 1000);
 }
 
 /** A wallet's bets, newest first. `t` is the bet's time: the log's block timestamp when the RPC gave one, else estimated

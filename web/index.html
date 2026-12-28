@@ -2098,11 +2098,14 @@ async function tjoin(){
   const j=await tpost('session',{nonce:n.nonce,sig,addr:acct,ref:store.ref&&store.ref!==acct.toLowerCase()?store.ref:undefined});
   if(!j.ok){$('#tmsg').textContent='Could not join: '+(j.error||'try again');return}
   TT={addr:acct.toLowerCase(),token:j.token};store.tts[TT.addr]=TT;TSHOWN=TT.addr;delete store.ref;save();tshow(j);
+  try{if($('#wstat').innerHTML.includes('airdrop credit'))setW('Joined. USDC you wager and win from this wallet now counts toward the airdrop.','ok')}catch(e){}
  }catch(e){$('#tmsg').textContent='Signature declined. Points still work without joining.'}
 }
 async function testerStart(){TFID=null;if(!TT)return;try{const j=await tpost('start',{token:TT.token});if(j.status===401){delete store.tts[TT.addr];TT=null;TSHOWN=null;save();syncTester()}else TFID=j.fid}catch(e){}}
 async function testerEnd(outcome,ko,stake,won){if(!TT||!TFID)return;const fid=TFID;TFID=null;try{const j=await tpost('end',{token:TT.token,fid,outcome,ko:!!ko,stake,won});if(j.xp!=null)tshow(j)}catch(e){}}
 $('#tjoin').onclick=tjoin;
+/* Inline JOIN buttons call tkJoin(): the name tjoin is taken on window by the #tjoin button itself (element ids become globals). */
+window.tkJoin=tjoin;
 syncTester();
 let ME=null;
 async function loadMain(){syncTester();
@@ -2343,7 +2346,7 @@ async function loadPts(force){if(!TT||PT.busy||(!force&&Date.now()-PT.at<15000))
  if(RS.card!=null)renderRounds()}
 function renderPts(c,dis){
  if(TT&&PT.addr!==TT.addr){PT.addr=TT.addr;PT.open=[];PT.bal=null;PT.at=0}
- if(!TT){setHTML($('#pmsg'),'🎯 <b>Back real fights with points.</b> Join with your wallet (free, one signature) to get 1,000 points. A win pays your stake plus 40%, and points you wager and win count toward the airdrop. <button class="chip" onclick="tjoin()">JOIN</button>');setHTML($('#pstakes'),'');return}
+ if(!TT){setHTML($('#pmsg'),'🎯 <b>Back real fights with points.</b> Join with your wallet (free, one signature) to get 1,000 points. A win pays your stake plus 40%, and points you wager and win count toward the airdrop. <button class="chip" onclick="tkJoin()">JOIN</button>');setHTML($('#pstakes'),'');return}
  if(Date.now()-PT.at>15000)loadPts();
  const mine=PT.open.filter(o=>o.card===c.i);
  setHTML($('#pmsg'),`🎯 <b>${PT.bal==null?'…':fmt(PT.bal)} points</b> for real fights · a win pays your stake + 40% · counts toward the airdrop${mine.length?`<br>On this fight: ${mine.map(o=>`${fmt(o.amt)} on ${esc(o.side?c.B:c.A)} (pays ${fmt(o.pays)})`).join(', ')}`:''}${PT.open.length>mine.length?` · ${PT.open.length-mine.length} other fight${PT.open.length-mine.length>1?'s':''} open`:''}`);
@@ -2423,7 +2426,7 @@ async function backRound(ci,side){
    setW(`Confirm $${v.toFixed(2)} on ${esc(side?c.B:c.A)} in your wallet (no gas fee)…`);
    const res=await sendBatch(calls,cp),ok=res[res.length-1];
    if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w:1});saveR();play('select');betNudge(s.id)}
-   setW(ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).',ok?'ok':'bad');
+   setW(ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.'+joinHint():'Stake failed (wagers may have closed first).',ok?'ok':'bad');
    loadStatus().then(renderRounds);renderMine();return}
   if(al<amt){setW('Approve USDC in your wallet (up to $100, so later bets need no approval)…');const cap=amt>100000000n?amt:100000000n;if(!(await waitTx(await send(tok,'0x095ea7b3'+pad(RADDR)+pad(hx(cap)))))){setW('Approval failed.','bad');return}}
   await loadStatus();const s=RC.st[ci];if(!s||!s.open){setW('Wagers just closed for this fight. Try the next window.','bad');renderRounds();return}
@@ -2433,10 +2436,13 @@ async function backRound(ci,side){
   const ok=await waitTx(tx);
   if(ok){myR.push({id:s.id.toString(),c:RADDR.toLowerCase(),A:c.A,B:c.B,side,amt:v,w});saveR();play('select');betNudge(s.id);
    const me=side?c.B:c.A;toast(`Backed ${esc(me)} with $${v.toFixed(2)}. Send this fight to a friend:`,{card:ci,idx:idx.toString(),text:`I backed ${me} in ${c.A} vs ${c.B} on Ticker Kombat. Think you can beat me?`},20000)}
-  setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>`,ok?'ok':'bad');
+  setW(`${ok?'Backed '+esc(side?c.B:c.A)+' with $'+v.toFixed(2)+'.':'Stake failed (wagers may have closed first).'} <a style="color:#ffd60a" href="${SCAN}/tx/${esc(tx)}" target="_blank" rel="noopener">Basescan</a>${ok?joinHint():''}`,ok?'ok':'bad');
   loadStatus().then(renderRounds);renderMine();
  }catch(e){betDiag('back',e);setW(e&&e.tkRetry?esc(e.tkRetry):'Stake declined or failed: '+esc(String(e.message||e).slice(0,90)),'bad')}
 }
+/* After a USDC bet from a wallet that hasn't joined: its USDC only shows on the airdrop board once the wallet signs in
+   (JOIN). Joining later still counts this bet, since the server reads USDC volume from the chain. Never blocks the bet. */
+function joinHint(){try{if(TT||!acct)return '';return ' <br>🎁 <b>Get airdrop credit for this bet:</b> join with your wallet (free, one signature, no transaction). <button class="chip" onclick="tkJoin()">JOIN</button>'}catch(e){return ''}}
 /* A bet just landed: tell the server, so its keeper starts on the fight now (it also hears the contract's own event). Never blocks. */
 function betNudge(id){try{fetch('/api/nudge?id='+BigInt(id).toString(),{method:'POST',keepalive:true}).catch(()=>{})}catch(e){}}
 /* ---------- stock rewards: swap USDC winnings into the winning stock (StockSwapper) ---------- */

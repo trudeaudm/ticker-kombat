@@ -16,9 +16,14 @@ if (process.env.ROSTER_MOCK) { // preloaded into the server: answer its upstream
     [A.AMZN]: [pair(SLIP.AMZN, A.AMZN, 'AMZN', 'aero', undefined, 1000, 30)],
   };
   globalThis.__calls = [];
+  let asked = 0;
   globalThis.fetch = async (url) => {
     url = String(url); globalThis.__calls.push(url);
     const ok = (j) => ({ ok: true, status: 200, json: async () => j });
+    if (process.env.ROSTER_MOCK === 'crowd') { // 400 stocks nobody trades listed ahead of AMZN; DexScreener refuses past 100 lists
+      if (url.startsWith('https://api.coinbase.com')) return ok({ tokens: [...Array(400)].map((_, i) => ({ symbol: 'Z' + i + 'c', contract_address: '0xa1' + String(i).padStart(38, '0') })) });
+      if (url.includes('/token-pairs/v1/') && url.includes('/0x') && !url.endsWith('0006') && !url.endsWith('33bf') && ++asked > 100) { console.log('MOCK429'); return { ok: false, status: 429, body: null }; }
+    }
     if (url === 'https://api.coinbase.com/v1/tokenized-stocks') return ok({ tokens: [{ symbol: 'AMDc', contract_address: A.AMD }], next_page_token: 'p2' });
     if (url === 'https://api.coinbase.com/v1/tokenized-stocks?page_token=p2') return ok({ tokens: [{ symbol: 'ANTc', contract_address: A.ANT }] });
     if (url.startsWith('https://api.dexscreener.com/tokens/v1/')) throw new Error('batch tokens/v1 should not be used');
@@ -59,6 +64,26 @@ test('roster finds every stock and its scoreable pool', async () => {
     assert.equal(by.AMD.vol1h, 12000);
     assert.ok(by.MSFT && by.MU, 'known stocks listed');
     assert.match(log, /2 stocks from Coinbase in 2 page\(s\)/);
+  } finally { srv.kill(); }
+});
+
+test('a long stock list never floods DexScreener: known stocks first, and a refusal stops the rest', async () => {
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const env = { ...process.env, PORT: String(port), ROUNDS: '', FIGHTERS: '', PAIRS: '', MIN_TX1H: '120', MIN_VOL5M_USD: '1000', ROSTER_MOCK: 'crowd' };
+  const srv = spawn(process.execPath, ['-r', __filename, path.join(__dirname, '..', 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
+  try {
+    let j;
+    for (let i = 0; i < 50 && !j; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      try { const r = await fetch(`http://127.0.0.1:${port}/api/roster`); if (r.ok) j = await r.json(); } catch (e) { /* not up yet */ }
+    }
+    assert.ok(j, 'roster answered\n' + log);
+    assert.equal(j.stocks.find((s) => s.t === 'AMZN').pair, '0x532e0f46d1e528507fc9454d5847c231f23bddf6'); // listed last, read first
+    assert.equal(j.stocks[0].t, 'Z0'); // still in Coinbase's order
+    assert.ok(log.split('MOCK429').length - 1 <= 6, 'only the requests already under way are refused');
+    assert.equal(log.split('\n').filter((l) => /no pool list yet/.test(l)).length, 1, 'one log line, not hundreds');
   } finally { srv.kill(); }
 });
 }

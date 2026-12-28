@@ -58,7 +58,7 @@ const cache = new Map();
 
 async function getJSON(url, ms = 8000) {
   const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(ms) });
-  if (!r.ok) throw new Error(`${new URL(url).hostname} HTTP ${r.status}`);
+  if (!r.ok) { if (r.body) r.body.cancel().catch(() => {}); throw new Error(`${new URL(url).hostname} HTTP ${r.status}`); } // free its connection
   return r.json();
 }
 function cached(key, ttlMs, fn) {
@@ -72,6 +72,8 @@ function cached(key, ttlMs, fn) {
   cache.set(key, { ...(hit || {}), pending });
   return pending;
 }
+// Some keys come from the address bar (a pool, a fight id), so entries nobody has refreshed for an hour are dropped.
+setInterval(() => { const old = Date.now() - 3600000; for (const [k, v] of cache) if (!v.pending && v.at < old) cache.delete(k); }, 10 * 60000).unref();
 
 // Stocks on the live fight cards, read from the contract itself: ticker -> token address (the non-USDC side of
 // each card's pool). Keeps a card stock on the site even when Coinbase's list drops it (as happened to AAPL).
@@ -202,12 +204,32 @@ function coinbaseStocks() {
 // returned ONE pair per token, often a small Uniswap v4 pool, which hid the deep Slipstream USDC pools of AMD, ANT,
 // TSLA, MSTR, NFLX and others. Pool lists change slowly, so each is kept POOL_LIST_MIN minutes (default 5); the
 // pools that could be scored then get fresh numbers on every roster pass, 30 at a time (freshPairs).
+//
+// DexScreener allows about 300 requests a minute, and Coinbase now lists 300+ stocks, so asking for every list at once
+// (a restart did) got most of them refused with HTTP 429. So at most POOL_LISTS_PER_MIN lists are asked for a minute, the
+// stocks that matter first (roster() orders them), a refusal pauses them for 30s, and a stock with no pool at all is
+// looked at again only every NO_POOL_MS. A list not refreshed yet keeps its last answer; a stock never read yet waits
+// for the next pass a minute later.
 const POOL_LIST_MS = (+process.env.POOL_LIST_MIN || 5) * 60000;
+const NO_POOL_MS = Math.max(POOL_LIST_MS, 30 * 60000);
+const POOL_LISTS_PER_MIN = +process.env.POOL_LISTS_PER_MIN || 180;
+let listSent = [], listCoolUntil = 0; // when each list was asked for (last minute)
+let listMiss = { waiting: 0, failed: 0, err: '' }; // stocks without a list in this roster pass, for one log line
 function tokenPairs(addr) {
-  return cached('tp' + addr, POOL_LIST_MS, async () => {
-    const j = await getJSON('https://api.dexscreener.com/token-pairs/v1/base/' + addr);
-    return Array.isArray(j) ? j : (j && j.pairs) || [];
-  }).catch((e) => { console.log(`[roster] pools of ${addr} unavailable:`, e.message); return []; });
+  const hit = cache.get('tp' + addr);
+  return cached('tp' + addr, hit && hit.data && !hit.data.length ? NO_POOL_MS : POOL_LIST_MS, async () => {
+    const now = Date.now();
+    listSent = listSent.filter((t) => now - t < 60000);
+    if (now < listCoolUntil || listSent.length >= POOL_LISTS_PER_MIN) throw Object.assign(new Error('waiting its turn'), { waiting: true });
+    listSent.push(now);
+    try {
+      const j = await getJSON('https://api.dexscreener.com/token-pairs/v1/base/' + addr);
+      return Array.isArray(j) ? j : (j && j.pairs) || [];
+    } catch (e) {
+      if (/HTTP 429/.test(e.message)) listCoolUntil = Date.now() + 30000;
+      throw e;
+    }
+  }).catch((e) => { if (e.waiting) listMiss.waiting++; else { listMiss.failed++; listMiss.err = e.message; } return []; });
 }
 async function mapLimit(items, n, fn) {
   const out = new Array(items.length);
@@ -246,8 +268,16 @@ function roster() {
     const bridges = {};
     for (const b of BRIDGE_TOKENS) { try { bridges[b] = await bridgePool(b); } catch (e) { bridges[b] = null; } }
     const out = [];
-    for (let i = 0; i < toks.length; i += 30) {
-      const chunk = toks.slice(i, i + 30);
+    // stocks on cards, David's picks, the known busy ones and any with pools go first: they get their lists if DexScreener runs short
+    const known = new Set(Object.values(KNOWN_STOCKS));
+    const rank = (t) => {
+      const a = t.contract_address.toLowerCase(), sym = t.symbol.replace(/c$/, ''), hit = cache.get('tp' + a);
+      return cardPool[sym] ? 0 : (FIGHTERS && (FIGHTERS.has(a) || FIGHTERS.has(sym))) || known.has(a) ? 1 : hit && hit.data ? (hit.data.length ? 2 : 4) : 3;
+    };
+    const order = toks.map((t) => [rank(t), t]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+    listMiss = { waiting: 0, failed: 0, err: '' };
+    for (let i = 0; i < order.length; i += 30) {
+      const chunk = order.slice(i, i + 30);
       // every pool of every stock in the chunk (one list per stock), then fresh numbers for the ones that could be scored
       const lists = await mapLimit(chunk, 6, (t) => tokenPairs(t.contract_address.toLowerCase()));
       const scoreQuote = (p) => [(p.baseToken || {}).address, (p.quoteToken || {}).address].some((x) => { x = String(x || '').toLowerCase(); return x === USDC || !!(bridges[x] && bridges[x].pair); });
@@ -291,7 +321,9 @@ function roster() {
         });
       }
     }
-    return out;
+    if (listMiss.waiting || listMiss.failed) console.log(`[roster] ${listMiss.waiting + listMiss.failed} of ${order.length} stocks have no pool list yet, trying again next pass${listMiss.failed ? ` (${listMiss.failed} refused: ${listMiss.err})` : ''}`);
+    const at = new Map(toks.map((t, i) => [t.contract_address, i])); // back in Coinbase's order
+    return out.sort((x, y) => at.get(x.addr) - at.get(y.addr));
   });
 }
 
@@ -607,7 +639,19 @@ const SECURITY_HEADERS = {
 };
 
 let draining = false; // set on SIGTERM: health turns 503 while the server finishes up
+// One bad request must never take the server (and the keepers running in it) down: a malformed URL such as /%E0
+// used to throw out of the handler and crash the process. Errors become a 400/500 for that request only.
+function fail(res, e) {
+  console.error('[http]', e && e.message ? e.message : e);
+  try { if (!res.headersSent) { res.writeHead(e instanceof URIError ? 400 : 500); } res.end(); } catch (e2) { /* socket gone */ }
+}
 const server = http.createServer((req, res) => {
+  try {
+    const out = route(req, res);
+    if (out && typeof out.catch === 'function') out.catch((e) => fail(res, e));
+  } catch (e) { fail(res, e); }
+});
+function route(req, res) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const url = new URL(req.url, 'http://x');
   // Render's health check (render.yaml healthCheckPath): cheap, no upstream calls. 503 once a shutdown has begun.
@@ -632,7 +676,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream' });
     res.end(buf);
   });
-});
+}
 server.keepAliveTimeout = 15000; // longer than the 10s swap long poll, so a poll never lands on a closing socket
 server.listen(PORT, () => console.log('ticker-kombat on :' + PORT));
 
@@ -658,6 +702,8 @@ function shutdown(sig) {
   };
   SD.idle(20000).then(done, () => done(false));
 }
+// A stray rejected promise is logged instead of exiting Node mid-fight. (A true uncaught exception still exits, so Render restarts a broken process.)
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e && e.stack ? e.stack : e));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
@@ -725,7 +771,12 @@ if (process.env.ROUNDS && process.env.KEEPER_PRIVATE_KEY && process.env.ROTATE !
     console.log('[rotate] not started:', e.message);
   }
 }
-if (process.env.MARATHON && process.env.KEEPER_PRIVATE_KEY) {
+// Paused while Marathon is hidden (David, Dec 20 2026: "we don't even use it right now"): its hidden keeper and the
+// house's race checks made most of the Alchemy requests for no races. MARATHON_VISIBLE=1 or MARATHON_KEEPER=on brings
+// both back. Payouts still watch the Marathon contract (one shared log query), so any leftover refund is still sent.
+const MARATHON_ON = !!process.env.MARATHON && (process.env.MARATHON_VISIBLE === '1' || process.env.MARATHON_KEEPER === 'on');
+if (process.env.MARATHON && !MARATHON_ON) console.log('[marathon] keeper paused (Marathon hidden; set MARATHON_KEEPER=on to run it)');
+if (MARATHON_ON && process.env.KEEPER_PRIVATE_KEY) {
   try {
     require('./keeper/marathon').startMarathonKeeper({ marathon: process.env.MARATHON, key: process.env.KEEPER_PRIVATE_KEY, rpc: process.env.BASE_RPC || undefined,
       onlyStaked: process.env.MARATHON_VISIBLE !== '1' }); // hidden: no gas on empty races
@@ -745,12 +796,12 @@ if (process.env.KEEPER_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHO
 }
 
 // House seed: back the empty side of one-sided fights and races with a small stake (see keeper/house.js).
-if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || process.env.MARATHON)) {
+if (process.env.HOUSE_PRIVATE_KEY && (process.env.ROUNDS || MARATHON_ON)) {
   try {
     require('./keeper/house').startHouse({
       key: process.env.HOUSE_PRIVATE_KEY,
       rounds: process.env.ROUNDS,
-      marathon: process.env.MARATHON,
+      marathon: MARATHON_ON ? process.env.MARATHON : undefined,
       rpc: process.env.BASE_RPC || undefined,
       seedUsd: +process.env.HOUSE_SEED || 0.5,
       dailyCapUsd: +process.env.HOUSE_DAILY_CAP || 10,

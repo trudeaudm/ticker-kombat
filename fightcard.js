@@ -12,7 +12,7 @@ const path = require('path');
 
 const DIR = path.join(__dirname, 'assets', 'fighters');
 let lib = null, index = null;
-const sheets = new Map();
+const sheets = new Map(); // fine to keep: these live only as long as one drawing process (see draw below)
 function canvasLib() {
   if (lib) return lib;
   lib = require('@napi-rs/canvas');
@@ -153,14 +153,42 @@ function vsSpec(A, B, q) {
   return { A, B, kind: 'win', winner: w, ko, top: `TICKER KOMBAT${secs ? ` · ${secs}S` : ''} · PRICE TICKS THROW THE PUNCHES`, bottom: `${w ? B : A} ${ko ? "KO'D" : 'BEAT'} ${w ? A : B}` };
 }
 
+// Each image is drawn in a short-lived process of its own (this file run with "draw"). A fighter's sheet is ~17 MB of
+// pixels once decoded and there are 27+ of them; drawn inside the server they stayed in memory (~470 MB, and the canvas
+// library never hands all of it back even when they are dropped), which got the server killed on Render's 512 MB on
+// Dec 23 2026. A process gives everything back when it exits, takes ~0.1-0.3s, and can't take the keepers down with it.
+const DRAW_MS = 15000;
+function draw(kind, spec) {
+  return new Promise((resolve, reject) => {
+    const kid = require('child_process').execFile(process.execPath, [__filename, 'draw', kind], {
+      encoding: 'buffer', maxBuffer: 8 << 20, timeout: DRAW_MS, killSignal: 'SIGKILL', env: { PATH: process.env.PATH || '' }, // none of the server's keys
+    }, (e, buf, err) => {
+      if (e) return reject(new Error('drawing failed: ' + (String(err || '').trim().split('\n').pop() || e.message)));
+      if (!buf.length) return reject(new Error('drawing failed: empty image'));
+      resolve(buf);
+    });
+    kid.stdin.on('error', () => {}); // it died before reading: the callback above reports it
+    kid.stdin.end(JSON.stringify(spec));
+  });
+}
+
 const out = new Map(); // key -> { at, buf, ttl }
+const making = new Map(); // key -> Promise<Buffer>: everyone asking for the same image shares one drawing
+const MAX_WAITING = 20; // past this, link previews get the plain site image instead of piling up
+let last = Promise.resolve();
 async function cachedImage(key, ttl, make) {
   const hit = out.get(key);
   if (hit && Date.now() - hit.at < hit.ttl) return hit.buf;
-  const buf = await make();
-  out.set(key, { at: Date.now(), buf, ttl });
-  if (out.size > 80) out.delete(out.keys().next().value);
-  return buf;
+  if (making.has(key)) return making.get(key);
+  if (making.size >= MAX_WAITING) throw new Error('too many images waiting to be drawn');
+  const p = last.then(make).then((buf) => {
+    out.set(key, { at: Date.now(), buf, ttl });
+    if (out.size > 80) out.delete(out.keys().next().value);
+    return buf;
+  }).finally(() => making.delete(key));
+  making.set(key, p);
+  last = p.catch(() => {}); // one at a time, and a failed one doesn't stop the next
+  return p;
 }
 
 /** GET /og/... */
@@ -175,13 +203,13 @@ async function handle(req, res, url, provider) {
       const v = await fl.info(provider(), link);
       const spec = fightSpec(v), done = v.result !== 0;
       const key = `${m[4]}:${link.rounds}:${link.card}:${link.idx}:${JSON.stringify(spec)}`;
-      const buf = await cachedImage(key, done ? 864e5 : 30000, () => (m[4] === 'png' ? png(spec) : gif(spec)));
+      const buf = await cachedImage(key, done ? 864e5 : 30000, () => draw(m[4], spec));
       return send(buf, m[4] === 'png' ? 'image/png' : 'image/gif', done ? 86400 : 30);
     }
     m = /^\/og\/vs\/([A-Za-z.]{1,8})\/([A-Za-z.]{1,8})\.(png|gif)$/.exec(url.pathname);
     if (m) {
       const spec = vsSpec(m[1].toUpperCase(), m[2].toUpperCase(), url.searchParams);
-      const buf = await cachedImage(`${m[3]}:${JSON.stringify(spec)}`, 864e5, () => (m[3] === 'png' ? png(spec) : gif(spec)));
+      const buf = await cachedImage(`${m[3]}:${JSON.stringify(spec)}`, 864e5, () => draw(m[3], spec));
       return send(buf, m[3] === 'png' ? 'image/png' : 'image/gif', 86400);
     }
     res.writeHead(404); res.end('not found');
@@ -191,4 +219,11 @@ async function handle(req, res, url, provider) {
   }
 }
 
-module.exports = { handle, png, gif, fightSpec, vsSpec };
+module.exports = { handle, png, gif, draw, cachedImage, fightSpec, vsSpec };
+
+if (require.main === module && process.argv[2] === 'draw') { // the drawing process: spec on stdin, image on stdout
+  (async () => {
+    const spec = JSON.parse(fs.readFileSync(0, 'utf8'));
+    process.stdout.write(await (process.argv[3] === 'gif' ? gif : png)(spec));
+  })().catch((e) => { console.error(e && e.message ? e.message : e); process.exitCode = 1; });
+}
