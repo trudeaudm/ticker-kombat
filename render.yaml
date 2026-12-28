@@ -37,6 +37,10 @@ services:
         sync: false
       - key: ELEVENLABS_VOICE_ID # optional: the announcer voice id, or several comma-separated (Name:id ok) to rotate announcers per fight
         sync: false
+      - key: TELEGRAM_BOT_TOKEN # optional: the community bot's token from @BotFather (unset = bot off)
+        sync: false
+      - key: TELEGRAM_CHAT_ID # optional: the group to announce fights in (send /chatid to the bot in the group to see it)
+        sync: false
       - key: DATA_DIR
         value: /var/data
       - key: ADMIN_TOKEN
